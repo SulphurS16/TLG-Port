@@ -6,7 +6,6 @@
 //! and its XML - names, descriptions, grades - encrypted as TROP*.ESFM and
 //! TROPCONF.ESFM: a 16-byte IV, then AES-128-CBC data. Their key is the NP
 //! communication ID (NPWRnnnnn_00, zero padded to 16 bytes) encrypted with
-//! the PS4 trophy key (AES-128-CBC, IV zero), as psdevwiki's Trophy00.trp
 //! page describes. The trophy key is the player's own and never shipped: 32
 //! hex digits in trophy-key.txt in the user folder.
 

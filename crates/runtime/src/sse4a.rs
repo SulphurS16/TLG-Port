@@ -1,7 +1,7 @@
 //! AMD SSE4a (EXTRQ/INSERTQ) on hosts without it.
 //!
 //! The PS4's Jaguar cores implement SSE4a; Intel CPUs raise #UD for these opcodes
-//! (Shadow of the Colossus' main module has 98 sites, mostly in one vectorized
+//! (another port's main module has 98 sites, mostly in one vectorized
 //! routine). At load time each site in FDE-described code becomes a jump to a
 //! trampoline that emulates it with integer and SSE4.1 instructions -- flags, general
 //! registers and the System V red zone below `rsp` are preserved -- and jumps back.

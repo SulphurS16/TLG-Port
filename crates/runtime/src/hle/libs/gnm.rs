@@ -218,7 +218,7 @@ sysv! {
 }
 
 /// Defensive bound on DCBs per submission (guards against garbage counts).
-/// Titles submit one DCB per recorded command-list segment; Bloodborne's
+/// Titles submit one DCB per recorded command-list segment; another port's
 /// end-of-frame submitter does not split its list, so the bound must be well
 /// above typical counts (an earlier cap of 32 silently dropped whole frames'
 /// worth of command lists, leaking the title's command-memory pool).
@@ -271,7 +271,7 @@ fn submit(count: u32, dcb: *const u64, dcb_sizes: *const u32, ccb: *const u64, c
 }
 
 // ---------------------------------------------------------------------------
-// Builder functions Shadow of the Colossus calls (SDK 4.5). Each requires the
+// Builder functions another port calls (SDK 4.5). Each requires the
 // exact reserved size the real driver checks and fills it completely: its
 // packet(s), then a trailing NOP over the rest.
 
@@ -726,7 +726,7 @@ pub fn register(r: &mut Registry) {
         sceGnmDriverCaptureInProgress, sceGnmDriverTriggerCapture, sceRazorIsLoaded, sceRazorCaptureImmediate,
         sceRazorCaptureCommandBuffersOnlyImmediate, sceRazorCaptureSinceLastFlip,
         sceRazorCaptureCommandBuffersOnlySinceLastFlip,
-        // Shadow of the Colossus additions.
+        // another port additions.
         sceGnmDrawInitDefaultHardwareState350, sceGnmDrawInitToDefaultContextState400, sceGnmDrawIndex,
         sceGnmDrawIndexAuto, sceGnmDrawIndexOffset, sceGnmDrawIndexIndirect, sceGnmDrawIndirect,
         sceGnmDrawIndexIndirectCountMulti, sceGnmDispatchDirect, sceGnmDispatchIndirect, sceGnmDispatchIndirectOnMec,

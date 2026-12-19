@@ -697,7 +697,7 @@ pub enum Utility {
     /// per workgroup) gets the 4-dword value read from `value` (offset 0),
     /// stored through the destination's format.
     Fill { value: usize, dst: usize, per_group: u64 },
-    /// SOTC's pattern copy: thread t (64 per workgroup) below `count` and the
+    /// another port's pattern copy: thread t (64 per workgroup) below `count` and the
     /// destination's records stores element `t & m` (`modulo`: `t % m`) of
     /// `src` to element t of `dst` (format x loads and stores); count and m
     /// are dwords 0 and 1 of `params`. m = 0 (1) is a fill, a period at
@@ -711,7 +711,7 @@ fn match_utility(code: &[gcn::Inst], plan: &Plan) -> Option<Utility> {
     let is = |p: &[&str]| names.len() == p.len() && names.iter().zip(p).all(|(a, b)| a == b);
     let res = |k: usize| plan.inst_res.get(&insts[k].pc).map(|r| r.0);
     // Pattern copy: count check, m, (t & m | t % m), load, bound check, store.
-    // Heads: SOTC's (with trace markers) and TLG's; the params loads (count at
+    // Heads: another port's (with trace markers) and TLG's; the params loads (count at
     // offset 0, m at 4) and the group-size multiply by their position.
     const PATTERN_HEADS: [(&[&str], usize, usize, usize); 2] = [
         (&["s_mov_b32", "s_mov_b32", "s_ttracedata", "s_mul_i32", "s_buffer_load_dword", "v_add_i32", "v_cmpx_gt_u32", "s_cbranch_execz", "s_buffer_load_dword"], 4, 8, 3),

@@ -6214,7 +6214,7 @@ impl Renderer {
     /// other sizes kept coherent by recency.) Returns false to run the kernel.
     fn elide_utility(&mut self, cs: &Prepared, u: shaders::Utility, groups: u64) -> Result<bool, String> {
         if let shaders::Utility::Pattern { src, dst, params, modulo } = u {
-            // SOTC's pattern copy as the fill or copy it amounts to.
+            // another port's pattern copy as the fill or copy it amounts to.
             let (ResolvedRes::Buffer(sv), ResolvedRes::Buffer(dv), ResolvedRes::Buffer(pv)) = (&cs.resources[src], &cs.resources[dst], &cs.resources[params]) else { return Ok(false) };
             // (Same element format both ways: the elements are copied as they are.)
             if sv.stride != dv.stride || sv.dfmt != dv.dfmt || sv.nfmt != dv.nfmt || !matches!(dv.stride, 1 | 2 | 4) || resources::element_bits(dv.dfmt).0 != dv.stride * 8 {
@@ -11744,10 +11744,10 @@ impl Renderer {
         let cs_addr = ((cp.regs.sh(0x2E0C) as u64) | ((cp.regs.sh(0x2E0D) as u64) << 32)) << 8;
         super::set_phase(super::phase::DISPATCH, cs_addr);
         if SKIP_ANY.load(std::sync::atomic::Ordering::Relaxed) {
-            if let Some(c) = COUNT_CS.lock().iter_mut().find(|c| c.0 == cs_addr) {
+            if let Some(c) = COUNT_CS.lock().iter_mut().find(|c| cs_matches(c.0, cs_addr)) {
                 c.1 += 1;
             }
-            if SKIP_CS.lock().contains(&cs_addr) {
+            if SKIP_CS.lock().iter().any(|&a| cs_matches(a, cs_addr)) {
                 self.skipped += 1;
                 return Ok(true);
             }
@@ -14349,7 +14349,7 @@ fn buffer_written(p: &Prepared, i: usize) -> bool {
 }
 
 /// Bytes of a `size`-byte binding at guest `base` that lie in its mapping:
-/// unbounded descriptors (num_records -1, common in SOTC) end where the
+/// unbounded descriptors (num_records -1, common in another port) end where the
 /// mapping does. (Small bindings are taken as they are.)
 fn guest_extent(base: u64, size: u64) -> u64 {
     if size <= 1 << 20 {
@@ -14830,6 +14830,14 @@ pub static DUMP_AFTER: Mutex<Option<(Vec<u64>, u32, u32)>> = Mutex::new(None);
 pub static SKIP_PS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 /// Debug: dispatches of these compute shaders are skipped (control `skipcs`).
 pub static SKIP_CS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+/// Whether a `skipcs`/`cscount` entry names shader `addr`: an entry below
+/// 2^32 matches by the address's low 32 bits (a run loads the same shaders at
+/// another base: the Trico battle's 0x1130fa1400 in one boot, 0x1150fa1400 in
+/// another), larger ones exactly.
+pub fn cs_matches(entry: u64, addr: u64) -> bool {
+    entry == addr || (entry < 1 << 32 && entry == addr & 0xFFFF_FFFF)
+}
 /// Debug: dispatches of these compute shaders counted (control `cscount`).
 pub static COUNT_CS: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 /// A skip or count list was set (a lock per command otherwise).

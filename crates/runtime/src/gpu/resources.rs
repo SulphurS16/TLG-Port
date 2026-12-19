@@ -8,7 +8,7 @@ use super::vk::{Ctx, ctx};
 use ash::vk;
 use std::collections::HashMap;
 
-/// (768 MiB: 128 MiB per batch slot. SOTC writes back 4-16 MiB buffers
+/// (768 MiB: 128 MiB per batch slot. another port writes back 4-16 MiB buffers
 /// several times a frame; 42 MiB segments ended most batches after two or
 /// three of them, and every new batch wrote the same ranges back again.)
 pub const RING_SIZE: u64 = 768 << 20;

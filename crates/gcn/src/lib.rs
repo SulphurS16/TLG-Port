@@ -612,7 +612,7 @@ mod tests {
         assert_eq!(i.name(), "s_buffer_load_dwordx4");
         assert_eq!(i.smrd_const_offset(), Some(0x2F0));
         // CI 32-bit literal offset (OFFSET = 255, IMM = 0) is in dwords too:
-        // Bloodborne's tone-mapping constants at byte 0xca0 are addressed
+        // another port's tone-mapping constants at byte 0xca0 are addressed
         // with literal 0x328.
         let w = (0b11000 << 27) | (10 << 22) | (4 << 15) | (18 << 9) | 0xFF;
         let i = decode(&[w, 0x328], 0).unwrap();

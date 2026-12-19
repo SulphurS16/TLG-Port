@@ -1617,7 +1617,7 @@ mod tests {
 
     #[test]
     fn clip_distance_layout() {
-        // Bloodborne's vertex shaders: CCDIST0 vector, clip distances 0 and 1.
+        // another port's vertex shaders: CCDIST0 vector, clip distances 0 and 1.
         let l = dist_layout(0x0040_0003);
         assert_eq!(l.vec_target, [Some(13), None]);
         assert_eq!((l.clip[0], l.clip[1], l.clip[2]), (Some(0), Some(1), None));

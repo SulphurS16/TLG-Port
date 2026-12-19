@@ -87,7 +87,7 @@ impl Tsharp {
     }
     pub fn layers(&self) -> u32 {
         match self.ty {
-            // Cube slices count faces (Bloodborne's shadow cube arrays use
+            // Cube slices count faces (another port's shadow cube arrays use
             // BASE/LAST_ARRAY 0..35 over six 6-face render targets); a range
             // that is not a whole number of cubes is taken as cube units.
             T_CUBE => {

@@ -1,4 +1,4 @@
-//! System services Shadow of the Colossus imports beyond the imported Bloodborne set:
+//! System services another port imports beyond the imported another port set:
 //! disc map, internal module loading, dialogs, keyboard, touch gestures, PNG
 //! encoding, offline sockets/HTTP helpers, display safe area, capture services.
 //!

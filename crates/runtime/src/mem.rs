@@ -15,7 +15,7 @@ use windows_sys::Win32::System::Memory::*;
 pub const GUEST_BASE: u64 = 0x4_0000_0000; // 16 GiB
 pub const GUEST_END: u64 = 0x100_0000_0000; // 1 TiB
 /// Low window for the title's module images. On the PS4 the executable is loaded at
-/// 0x400000; Shadow of the Colossus' engine stores pointers below its heap base
+/// 0x400000; another port's engine stores pointers below its heap base
 /// (0x10_0000_0000) as raw 31-bit values, so its static data must lie below 2 GiB.
 pub const LOW_BASE: u64 = 0x6000_0000;
 /// (Ends below the KUSER_SHARED_DATA page Windows maps at 0x7FFE0000 in every process.)

@@ -479,7 +479,7 @@ pub fn init() -> Result<(), String> {
             swapchain_d: ash::khr::swapchain::Device::new(&instance, &device),
             push_desc: ash::khr::push_descriptor::Device::new(&instance, &device),
             // Imported guest memory (zero-copy) is opt-in (TLG_ZERO_COPY=1): with it the
-            // GPU device is lost ~20 s into Shadow of the Colossus' boot on this host (a copy
+            // GPU device is lost ~20 s into another port's boot on this host (a copy
             // out of an imported range; cause not yet found). Without it every access goes
             // through staging copies.
             ext_host: (host_import && std::env::var("TLG_ZERO_COPY").is_ok_and(|v| v == "1"))

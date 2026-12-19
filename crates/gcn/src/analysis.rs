@@ -883,7 +883,7 @@ mod tests {
     use super::*;
 
     /// A register pair clobbered on one branch stays a user-data pointer on
-    /// the other (pattern from Bloodborne vertex shaders).
+    /// the other (pattern from another port vertex shaders).
     #[test]
     fn branch_local_clobber_does_not_leak() {
         let code = [
@@ -902,7 +902,7 @@ mod tests {
     }
 
     /// A record address computed in VGPRs from a loaded table pointer and
-    /// moved back with v_readfirstlane (SOTC's tiled light loop, cs
+    /// moved back with v_readfirstlane (another port's tiled light loop, cs
     /// 0x105fcedd00): read through a window at the pointer.
     #[test]
     fn readfirstlane_pointer_load() {
@@ -957,7 +957,7 @@ mod tests {
     }
 
     /// A V# spilled into VGPR lanes (v_writelane) and restored (v_readlane)
-    /// keeps its provenance (pattern from Bloodborne's culling shaders).
+    /// keeps its provenance (pattern from another port's culling shaders).
     #[test]
     fn sgpr_spill_through_vgpr_lanes() {
         let code = [
@@ -980,7 +980,7 @@ mod tests {
         assert_eq!(plan.resources[0].dwords, vec![Prov::User(4), Prov::User(5), Prov::User(6), Prov::User(7)]);
     }
 
-    /// A V# whose stride is or'ed into the loaded table pointer (SOTC compute
+    /// A V# whose stride is or'ed into the loaded table pointer (another port compute
     /// shaders) resolves to an expression.
     #[test]
     fn descriptor_built_with_salu() {

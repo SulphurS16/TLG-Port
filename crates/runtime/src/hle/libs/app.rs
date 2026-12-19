@@ -292,11 +292,11 @@ mod tests {
     #[test]
     fn sfo_values_and_malformed_files() {
         let b = sfo(&[
-            ("MAINTITLE", 0x0204, b"Bloodborne\0".to_vec()),
+            ("MAINTITLE", 0x0204, b"another port\0".to_vec()),
             ("SAVEDATA_LIST_PARAM", 0x0404, 7u32.to_le_bytes().to_vec()),
         ]);
         let m = parse_sfo(&b).unwrap();
-        assert!(matches!(m.get("MAINTITLE"), Some(SfoValue::Str(s)) if s == "Bloodborne"));
+        assert!(matches!(m.get("MAINTITLE"), Some(SfoValue::Str(s)) if s == "another port"));
         assert!(matches!(m.get("SAVEDATA_LIST_PARAM"), Some(SfoValue::Int(7))));
         // Truncated files and bad magic are rejected instead of panicking.
         for n in [0, 8, 30, b.len() - 1] {

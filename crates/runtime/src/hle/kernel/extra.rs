@@ -1,5 +1,5 @@
-//! libkernel / libc-internal functions Shadow of the Colossus imports beyond the
-//! imported Bloodborne set: heap trace info, mlock, time-zone conversion, UUIDs,
+//! libkernel / libc-internal functions another port imports beyond the
+//! imported another port set: heap trace info, mlock, time-zone conversion, UUIDs,
 //! POSIX scheduling queries.
 
 use super::errno::*;

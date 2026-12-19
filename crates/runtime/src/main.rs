@@ -703,7 +703,8 @@ fn poll_control(path: &Path, offset: &mut u64) {
                 Ok(())
             }
             "skipcs" => {
-                // skipcs <cs,...>: skip dispatches of these compute shaders ("skipcs -" clears).
+                // skipcs <cs,...>: skip dispatches of these compute shaders ("skipcs -" clears;
+                // values below 2^32 match an address's low 32 bits: `render::cs_matches`).
                 *gpu::render::SKIP_CS.lock() = gpu::render::parse_hex_list(parts.next().unwrap_or(""));
                 gpu::render::SKIP_ANY.store(true, std::sync::atomic::Ordering::Relaxed);
                 Ok(())
