@@ -2880,6 +2880,9 @@ struct ImgState {
     /// RT image write counters for texture shadow copies.
     write_gen: FastMap<ImageKey, u64>,
     shadows: FastMap<(ImageKey, u32, u32, vk::Format), (ImageKey, u64)>,
+    /// The last fills of guest memory with zeros, with when they were
+    /// recorded (`eliminate_clears`).
+    zero_fills: std::collections::VecDeque<(u64, u64, u64)>,
     /// VRAM accounting (see `housekeeping`): device memory of all images.
     image_bytes: u64,
     /// Evicted keys with the frame of their eviction (`Renderer::recreated`:
@@ -3631,6 +3634,7 @@ pub fn init() -> Result<(), String> {
             meta_dirty_gen: 0,
             write_gen: FastMap::default(),
             shadows: FastMap::default(),
+            zero_fills: std::collections::VecDeque::new(),
             image_bytes: 0,
             evicted_keys: FastMap::default(),
             evict_info: FastMap::default(),
@@ -6044,25 +6048,6 @@ impl Renderer {
         im.by_base.get(&base)?.iter().copied().filter(|k| !k.depth && !k.ty3d && Self::image_guest_layout(k, &im.images[k]).is_some_and(|g| g.3 == bytes)).max_by_key(|k| im.images[k].last_write)
     }
 
-    /// An image at `base` that only shaders have stored to: how it lies in
-    /// guest memory nobody has said. A fill from its first byte that covers
-    /// all its texels, and no more than a surface's padding besides, clears
-    /// it. (The title clears the light volumes this way, once, when the last
-    /// of them is gone: their last picture stayed.)
-    fn stored_image(&mut self, base: u64, bytes: u64) -> Option<ImageKey> {
-        let im = img!(self);
-        im.by_base
-            .get(&base)?
-            .iter()
-            .copied()
-            .filter(|k| {
-                let i = &im.images[k];
-                let texels = k.width as u64 * k.height as u64 * k.layers.max(1) as u64 * format_class(k.format) as u64;
-                i.gpu_written && i.tile_index.is_none() && !k.depth && !k.ty3d && k.levels <= 1 && texels != 0 && (texels..texels * 2).contains(&bytes)
-            })
-            .max_by_key(|k| im.images[k].last_write)
-    }
-
     /// An array image (not depth, not 3D) one of whose layers' guest slices
     /// is exactly [base, base+bytes): (image, layer), most recently written
     /// first.
@@ -6589,7 +6574,7 @@ impl Renderer {
         // Zero/float fills of a render target (or one array layer): clear.
         let target = match self.surface_image(dv.base, bytes) {
             Some(k) => Some((k, (0, k.layers.max(1)))),
-            None => self.surface_layer(dv.base, bytes).map(|(k, l)| (k, (l, 1))).or_else(|| self.stored_image(dv.base, bytes).map(|k| (k, (0, k.layers.max(1))))),
+            None => self.surface_layer(dv.base, bytes).map(|(k, l)| (k, (l, 1))),
         };
         // (Integer formats clear to any pattern exactly.)
         let clear = target.filter(|(k, _)| float || int_clear_for(k.format, &elem).is_some()).filter(|(k, _)| format_class(k.format) == dv.stride).and_then(|(k, layers)| {
@@ -10580,6 +10565,10 @@ impl Renderer {
                     (regs.ctx(0xA005) as u64) << 8
                 );
             }
+            // (CB_COLOR_CONTROL.MODE 2: an eliminate pass.)
+            if (regs.ctx(0xA202) >> 4) & 7 == 2 {
+                self.eliminate_clears(regs);
+            }
             // A depth decompress pass (DB_RENDER_CONTROL.DEPTH/STENCIL_
             // COMPRESS_DISABLE, nothing drawn): the expanded surface holds the
             // fast clears its HTILE recorded, and the title samples it next
@@ -13206,6 +13195,14 @@ impl Renderer {
     /// A fill of guest memory with a dword pattern was recorded: metadata
     /// surfaces it covers entirely hold that pattern (see `apply_meta_clears`).
     fn note_meta_fill(&mut self, base: u64, size: u64, pattern: u32) {
+        if pattern == 0 && size <= 1 << 20 {
+            let tick = self.draws + self.dispatches + 1;
+            let f = &mut img!(self).zero_fills;
+            if f.len() >= 32 {
+                f.pop_front();
+            }
+            f.push_back((base, size, tick));
+        }
         for k in self.meta_overlapping(base, size, true) {
             if let Some(img) = img!(self).images.get_mut(&k) {
                 img.meta_fill = Some(pattern);
@@ -13222,6 +13219,44 @@ impl Renderer {
                 if base <= lb && lb + per <= base + size {
                     img.meta_layer_fill[l as usize] = Some(pattern);
                 }
+            }
+        }
+    }
+
+    /// An eliminate pass fills in what a target's CMASK says is cleared. A
+    /// target that is drawn to gets its fast clears when it is next bound
+    /// (`apply_meta_clears`); one that only shaders write never is, so the
+    /// clear is made here if its CMASK was filled with zeros after the last
+    /// write to its image. (TLG clears the light volumes this way, once, when
+    /// the last of them is gone: their last picture stayed.)
+    fn eliminate_clears(&mut self, regs: &Regs) {
+        for n in 0..8u32 {
+            let cb = |o: u32| regs.ctx(0xA318 + n * 0xF + o);
+            let (base, info, cmask, size) = ((cb(0) as u64) << 8, cb(4), (cb(7) as u64) << 8, ((cb(8) & 0x3FFF) as u64 + 1) * 128);
+            if base == 0 || info & (1 << 13) == 0 || cmask == 0 {
+                continue;
+            }
+            let im = img!(self);
+            let Some(i) = im.zero_fills.iter().position(|f| f.0 <= cmask && cmask + size <= f.0 + f.1) else { continue };
+            let Some((_, _, filled)) = im.zero_fills.remove(i) else { continue };
+            let Some(key) = im.by_base.get(&base).and_then(|ks| ks.iter().copied().filter(|k| !k.depth && !k.ty3d && im.images[k].gpu_written).max_by_key(|k| im.images[k].last_write)) else { continue };
+            let img = &im.images[&key];
+            if img.meta.is_some() || img.last_write > filled {
+                continue;
+            }
+            let Some(value) = clear_color(key.format, cb(11), cb(12)) else { continue };
+            let image = img.image;
+            self.begin();
+            self.end_rendering();
+            full_barrier!(self);
+            let range = vk::ImageSubresourceRange { aspect_mask: vk::ImageAspectFlags::COLOR, base_mip_level: 0, level_count: key.levels.max(1), base_array_layer: 0, layer_count: key.layers.max(1) };
+            unsafe { REC.cmd_clear_color_image(self.cx.cmd, image, vk::ImageLayout::GENERAL, &value, &[range]) };
+            unordered!(self);
+            self.note_storage_write(key);
+            self.mark(|| "fast clear of a target only shaders write".into());
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 8 {
+                crate::info!("fast clear of {:#x} {}x{} {:?}, which only shaders write", key.base, key.width, key.height, key.format);
             }
         }
     }
