@@ -8,6 +8,9 @@
 //!
 //! Places count on from frame to frame: the device runs frames one after another, and an access in this one is put in order with
 //! the last one of the frame before as well.
+//!
+//! Work beside the drawing has an order of its own, in which resources stand by themselves: between the two there is nothing but
+//! what `Device::run` makes one wait for of the other.
 
 use crate::resource::{MIPS, Resource};
 use gpu::{Access, Barriers, Use};
@@ -56,6 +59,8 @@ pub(crate) struct Order {
     /// The number of `steps[0]` among all steps ever.
     pub base: u64,
     pub steps: Vec<Step>,
+    /// Which of the two orders: 0 drawing and all that goes with it, 1 work beside it.
+    pub lane: usize,
 }
 
 /// Whether a use goes on from another without anything having to happen between them.
@@ -63,18 +68,18 @@ fn goes_on(from: Use, to: Use) -> bool {
     from == to && !to.writes()
 }
 
-fn stand(t: &Touch) -> &'static mut [Stand] {
+fn stand(t: &Touch, lane: usize) -> &'static mut [Stand] {
     let n = t.resource.mips().min(MIPS as u32) as usize;
     let a = (t.mip as usize).min(n - 1);
-    // SAFETY: only the recording thread asks, and lets go before it asks again.
-    let s = unsafe { &mut *t.resource.stand.get() };
+    // SAFETY: only who records in this order asks, and lets go before he asks again.
+    let s = unsafe { &mut *t.resource.stand[lane].get() };
     &mut s[a..(a + t.mips.max(1) as usize).min(n)]
 }
 
 /// Brings the levels of a touch to their new use, the stop for it asked of `before`, at place `at`.
-fn change(t: &Touch, at: Place, before: &mut Barriers) {
+fn change(t: &Touch, lane: usize, at: Place, before: &mut Barriers) {
     let first = t.mip as u32;
-    let s = stand(t);
+    let s = stand(t, lane);
     let mut i = 0;
     while i < s.len() {
         let from = s[i].now;
@@ -122,7 +127,7 @@ impl Order {
         r.follow();
         let id = self.base + self.steps.len() as u64 - 1;
         let level = if let Some(Step::Run(l)) = self.steps.last() { l.len().saturating_sub(1) } else { 0 };
-        for s in stand(&Touch { resource: r, mip: 0, mips: MIPS as u16, to: Use::NOTHING }) {
+        for s in stand(&Touch { resource: r, mip: 0, mips: MIPS as u16, to: Use::NOTHING }, self.lane) {
             s.last = s.last.max(place(id, level));
         }
     }
@@ -131,8 +136,9 @@ impl Order {
     /// with that.
     pub fn work(&mut self, number: u32, touches: &[Touch]) -> bool {
         let mut need: Place = 0;
+        let lane = self.lane;
         for t in touches {
-            for s in stand(t) {
+            for s in stand(t, lane) {
                 need = need.max(if goes_on(s.now, t.to) { s.since } else { s.last + 1 });
             }
         }
@@ -150,15 +156,15 @@ impl Order {
         }
         for t in touches {
             if t.to.writes() {
-                change(t, place(id, level), &mut levels[level].before);
+                change(t, lane, place(id, level), &mut levels[level].before);
                 continue;
             }
             // What is only read is made readable as early as it can be, for whatever else reads it.
-            let at = stand(t).iter().filter(|s| !goes_on(s.now, t.to)).map(|s| if step_of(s.last) == id { (s.last & 0xFFFF) as usize + 1 } else { 0 }).max();
+            let at = stand(t, lane).iter().filter(|s| !goes_on(s.now, t.to)).map(|s| if step_of(s.last) == id { (s.last & 0xFFFF) as usize + 1 } else { 0 }).max();
             if let Some(l) = at {
-                change(t, place(id, l), &mut levels[l].before);
+                change(t, lane, place(id, l), &mut levels[l].before);
             }
-            for s in stand(t) {
+            for s in stand(t, lane) {
                 s.last = s.last.max(place(id, level));
             }
         }
@@ -177,20 +183,21 @@ impl Order {
     /// Whether a use can be had within the pass under way, which is only so if nothing in it has used it otherwise.
     pub fn fits(&self, t: &Touch) -> bool {
         let id = self.base + self.steps.len() as u64 - 1;
-        stand(t).iter().all(|s| goes_on(s.now, t.to) || step_of(s.last) < id)
+        stand(t, self.lane).iter().all(|s| goes_on(s.now, t.to) || step_of(s.last) < id)
     }
 
     /// Has a use the pass under way makes (and for which it `fits`) come in order before it.
     pub fn in_pass(&mut self, t: &Touch) {
         let id = self.base + self.steps.len() as u64 - 1;
+        let lane = self.lane;
         let Some(Step::Pass(before, _)) = self.steps.last_mut() else { unreachable!("a pass") };
-        change(t, place(id, 0), before);
+        change(t, lane, place(id, 0), before);
     }
 }
 
 /// How an image is left for whoever comes after this frame without being known here (a picture taken of it, the window).
 pub(crate) fn now(r: &'static Resource) -> Access {
     // SAFETY: as in `stand`.
-    let s = unsafe { &*r.stand.get() };
+    let s = unsafe { &*r.stand[0].get() };
     s[0].now.access
 }

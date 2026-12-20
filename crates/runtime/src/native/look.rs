@@ -421,6 +421,10 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
             ),
         );
     }
+    if super::on_its_own() {
+        let l: Vec<String> = super::alone::TIMES.iter().zip(super::alone::TIME_NAMES).map(|(t, name)| format!("{name} {:.2}", t.0.swap(0, Relaxed) as f64 / 1e6 / t.1.swap(0, Relaxed).max(1) as f64)).collect();
+        log(0, &format!("milliseconds each: {}", l.join(", ")));
+    }
     *g = Some(Last { at: std::time::Instant::now(), frames, counts: c, ns });
 }
 
@@ -453,4 +457,83 @@ pub fn words(at: &str, count: u64) -> Result<(), String> {
         log(0, &format!("words {:x}: {}", a + i * 8, l.join(" ")));
     }
     Ok(())
+}
+
+/// Whether the results the engine is about to take back fit the lists they belong to: each names the place of its object there. (With
+/// the diary: results of another frame once ended the game.)
+pub fn check_results(renderer: u64, scene: u64) {
+    use super::js::Obj;
+    use super::patch::rd;
+    // SAFETY: the engine's renderer and scene; the fields its own function reads next.
+    unsafe {
+        let word: u64 = rd(renderer + 0x2C0);
+        if word == 0 {
+            return;
+        }
+        super::alone::wait(word);
+        let slot = |at: u64| match &things::of(Obj(rd(renderer + at))).what {
+            things::What::Resource(h) => h.reads.as_ref(),
+            _ => None,
+        };
+        // (What lies where: the list of objects and its length in the scene; count, entries, their size, where the number stands.)
+        let lists: [(&str, u64, u64, u64, u64, u64, u32); 4] = [
+            ("boxes", 0x31E30, 0x31E38, 0x26F8, 0x26F0, 0x70, 0x6A),
+            ("rays", 0x31E60, 0x31E68, 0x27A8, 0x27A0, 0x90, 0x82),
+            ("tracking", 0x31E48, 0x31E50, 0x28B0, 0x2840, 0x28, 0x26),
+            ("tracking hits", 0x31E48, 0x31E50, 0x2870, 0x2868, 0x30, 0x2A),
+        ];
+        for (name, list, length, count, entries, size, at) in lists {
+            let n: u32 = rd(scene + length);
+            if n == 0 || name == "boxes" && rd::<u32>(renderer + 10000) == 0 {
+                continue;
+            }
+            let (Some(c), Some(e)) = (slot(count), slot(entries)) else { continue };
+            let found = rd::<u32>(c.newest()).min(1024) as u64;
+            let objects: u64 = rd(scene + list);
+            let order = slot(0x28A8);
+            for i in 0..found {
+                let k = if name != "tracking" { i } else { order.map_or(i, |o| rd::<u32>(o.newest() + i * 4) as u64) };
+                let place: u16 = rd(e.newest() + k * size + at as u64);
+                if place as u32 >= n || rd::<u64>(objects + place as u64 * 8) == 0 {
+                    log(
+                        2,
+                        &format!(
+                            "results that don't fit: {name}, entry {i} of {found} (number {k}) names object {place} of {n}; count written by {}; entries by {}; order by {}; the word {:#x}",
+                            c.say(),
+                            e.say(),
+                            order.map_or(String::new(), |o| o.say()),
+                            rd::<u64>(word)
+                        ),
+                    );
+                    tell_diary();
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The last steps of frames and results, with when and on which thread, kept while `TLG_NATIVE_DIARY=1`: what went before
+/// something that only happens now and then.
+static DIARY: Mutex<std::collections::VecDeque<(std::time::Instant, String)>> = Mutex::new(std::collections::VecDeque::new());
+pub fn diary() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TLG_NATIVE_DIARY").is_ok_and(|v| v == "1"))
+}
+pub fn note(what: impl FnOnce() -> String) {
+    if !diary() {
+        return;
+    }
+    let mut g = DIARY.lock();
+    if g.len() >= 80 {
+        g.pop_front();
+    }
+    g.push_back((std::time::Instant::now(), format!("[{}] {}", crate::log::thread_name(), what())));
+}
+pub fn tell_diary() {
+    let g = DIARY.lock();
+    let Some(last) = g.back().map(|x| x.0) else { return };
+    for (t, s) in g.iter() {
+        log(0, &format!("diary: {:8.3} ms {s}", -((last - *t).as_secs_f64() * 1e3)));
+    }
 }

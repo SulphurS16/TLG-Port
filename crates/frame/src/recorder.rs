@@ -122,7 +122,8 @@ pub struct Recorder {
 unsafe impl Send for Recorder {}
 
 impl Recorder {
-    pub fn new(dev: &'static Device) -> Recorder {
+    /// `beside`: for compute work that runs beside the drawing, in an order of its own. Nothing is drawn there, and no image written.
+    pub fn new(dev: &'static Device, beside: bool) -> Recorder {
         let mut r = Recorder {
             dev,
             tape: dev.tape(),
@@ -142,6 +143,8 @@ impl Recorder {
             named: false,
         };
         r.tape.order.begin(1);
+        r.tape.order.lane = beside as usize;
+        r.tape.beside = beside;
         r
     }
 
@@ -161,6 +164,7 @@ impl Recorder {
         let base = self.tape.order.end();
         let t = std::mem::replace(&mut self.tape, self.dev.tape());
         self.tape.order.begin(base);
+        (self.tape.order.lane, self.tape.beside) = (t.order.lane, t.beside);
         (self.at, self.end, self.ptr) = (0, 0, std::ptr::null_mut());
         let kept = self.last.kept.take();
         self.last = Last { kept, ..Default::default() };

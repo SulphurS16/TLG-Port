@@ -7,6 +7,7 @@ mod pipeline;
 mod query;
 mod rays;
 mod resources;
+mod side;
 mod swapchain;
 
 pub use commands::{Barriers, Commands, Pass, Submission, set_again};
@@ -17,6 +18,7 @@ pub use rays::{Build, Tree, TreeBuild, TreeSize, Triangles};
 /// What one piece of work on the device signals and another waits for.
 pub type Semaphore = vk::Semaphore;
 pub use resources::{Buffer, Image, Texels, View};
+pub use side::BESIDE;
 pub use swapchain::{Present, Presented, Surface, Swapchain};
 
 use crate::{Caps, gpu_log};
@@ -44,6 +46,8 @@ pub struct Gpu {
     pub(crate) debug_dev: Option<ash::ext::debug_utils::Device>,
     queue: Mutex<vk::Queue>,
     pub(crate) family: u32,
+    /// A queue for compute work beside drawing, where the device has one.
+    pub(crate) side: Option<side::Side>,
     pub caps: Caps,
     pub(crate) memory: memory::Allocator,
     pub(crate) table: resources::Table,
@@ -208,6 +212,8 @@ impl Gpu {
                 }
             }
             let (_, pdev, family) = best.ok_or("no graphics device with Vulkan 1.3")?;
+            // (One that can compute but not draw: work there runs beside the drawing.)
+            let side = instance.get_physical_device_queue_family_properties(pdev).iter().position(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE) && !q.queue_flags.contains(vk::QueueFlags::GRAPHICS)).filter(|_| !without("beside")).map(|i| i as u32);
             let dev_exts: Vec<vk::ExtensionProperties> = instance.enumerate_device_extension_properties(pdev).unwrap_or_default();
             let dhas = |n: &CStr| dev_exts.iter().any(|e| e.extension_name_as_c_str() == Ok(n));
             let mut f_border = vk::PhysicalDeviceCustomBorderColorFeaturesEXT::default();
@@ -345,6 +351,7 @@ impl Gpu {
                 mirror_once: f12.sampler_mirror_clamp_to_edge != 0 && !without("mirror_once"),
                 conditional: f_if.conditional_rendering != 0,
                 budget: dhas(ash::ext::memory_budget::NAME),
+                beside: side.is_some(),
             };
             let mut want = vk::PhysicalDeviceFeatures {
                 robust_buffer_access: f.robust_buffer_access,
@@ -427,7 +434,7 @@ impl Gpu {
                 }
             }
             let prio = [1.0f32];
-            let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&prio)];
+            let queues: Vec<_> = [Some(family), side].into_iter().flatten().map(|f| vk::DeviceQueueCreateInfo::default().queue_family_index(f).queue_priorities(&prio)).collect();
             let mut info = vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_features(&want).push_next(&mut w11).push_next(&mut w12).push_next(&mut w13);
             if robust {
                 names.push(ash::ext::robustness2::NAME.as_ptr());
@@ -491,6 +498,7 @@ impl Gpu {
             let info = info.enabled_extension_names(&names);
             let dev = instance.create_device(pdev, &info, None).map_err(|e| format!("device: {e}"))?;
             let queue = dev.get_device_queue(family, 0);
+            let side = side.map(|f| side::Side::new(&dev, f)).transpose()?;
             let fault = fault::Fault::new(&instance, &dev, faults);
             let mut ty = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
             let timeline = err("timeline", dev.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut ty), None))?;
@@ -521,6 +529,7 @@ impl Gpu {
                 dev,
                 queue: Mutex::new(queue),
                 family,
+                side,
                 caps,
                 table,
                 layout,
@@ -563,22 +572,26 @@ impl Gpu {
         self.finished.fetch_max(v, AcqRel).max(v)
     }
 
-    /// Waits until the device has finished submission `n`. False: it stopped answering.
+    /// Waits until the device has finished submission `n` (of either queue). False: it stopped answering.
     pub fn wait(&self, n: u64) -> bool {
-        if self.finished.load(Acquire) >= n {
+        let (timeline, finished, n) = match &self.side {
+            Some(s) if n & BESIDE != 0 => (s.timeline, &s.finished, n & !BESIDE),
+            _ => (self.timeline, &self.finished, n & !BESIDE),
+        };
+        if finished.load(Acquire) >= n {
             return true;
         }
-        let (s, v) = ([self.timeline], [n]);
+        let (s, v) = ([timeline], [n]);
         // SAFETY: the device's own semaphore.
         let r = unsafe { self.dev.wait_semaphores(&vk::SemaphoreWaitInfo::default().semaphores(&s).values(&v), 10_000_000_000) };
         if let Err(e) = r {
-            gpu_log!(2, "waiting for submission {n} (finished {}): {e}", self.finished());
+            gpu_log!(2, "waiting for submission {n} (finished {}): {e}", finished.load(Acquire));
             if e == vk::Result::ERROR_DEVICE_LOST {
                 self.lost();
             }
             return false;
         }
-        self.finished.fetch_max(n, AcqRel);
+        finished.fetch_max(n, AcqRel);
         true
     }
 

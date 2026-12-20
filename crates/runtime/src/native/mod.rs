@@ -120,7 +120,8 @@ pub fn start() -> Result<(), String> {
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     let d = frame::Device::new(g, frame::Helpers { count: (cores / 2).clamp(1, 12), begin: helper_begins, save: keep_cache }, (cores / 4).clamp(1, 6))?;
     DEVICE.set(d).map_err(|_| "started twice")?;
-    layer::begin(frame::Recorder::new(d));
+    layer::begin(0, frame::Recorder::new(d, false));
+    layer::begin(1, frame::Recorder::new(d, true));
     frames::start(broken)?;
     alone::start()?;
     ALONE.store(mode() == Mode::Alone, Relaxed);

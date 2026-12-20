@@ -95,6 +95,15 @@ impl Device {
         Ok(stops)
     }
 
+    /// Makes the commands of a tape that draws nothing.
+    pub(crate) fn build_beside(&'static self, t: &mut Tape, c: &mut Commands) {
+        let work: Vec<Mutex<Option<Work>>> = t.work.drain(..).map(Mutex::new).collect();
+        let mut set = Set::default();
+        for i in 0..t.order.steps.len() {
+            self.run_work(t, i, &work, c, &mut set);
+        }
+    }
+
     fn run_work(&'static self, t: &Tape, step: usize, work: &[Mutex<Option<Work>>], c: &mut Commands, set: &mut Set) {
         let Step::Run(levels) = &t.order.steps[step] else { return };
         for l in levels {

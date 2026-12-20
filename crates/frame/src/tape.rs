@@ -156,6 +156,8 @@ pub struct Tape {
     pub(crate) blends: Vec<[f32; 4]>,
     pub(crate) chunks: Vec<u32>,
     pub(crate) late: Vec<Late>,
+    /// Compute work and copies between buffers, to be run beside the drawing.
+    pub(crate) beside: bool,
 }
 // SAFETY: the addresses in it are kept until it has run. While it is run, several threads only read it (its pieces of work are
 // taken out before that, and handed out one by one).

@@ -10,7 +10,7 @@ mod vk;
 
 pub use format::{Format, FormatClass};
 pub use vk::{
-    Barriers, Buffer, Build, Commands, Extras, Gpu, Image, MappedRange, Memory, Module, Part, Pass, Pipeline, Present, Presented, Query, Raw, Semaphore, Submission, Surface, Swapchain, Texels, Tree, TreeBuild, TreeSize, Triangles, View, set_again,
+    BESIDE, Barriers, Buffer, Build, Commands, Extras, Gpu, Image, MappedRange, Memory, Module, Part, Pass, Pipeline, Present, Presented, Query, Raw, Semaphore, Submission, Surface, Swapchain, Texels, Tree, TreeBuild, TreeSize, Triangles, View, set_again,
 };
 
 /// What a device can do beyond the base path.
@@ -63,6 +63,8 @@ pub struct Caps {
     pub conditional: bool,
     /// The device says how much video memory this program may use.
     pub budget: bool,
+    /// Compute work can run beside drawing, on a queue of its own.
+    pub beside: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

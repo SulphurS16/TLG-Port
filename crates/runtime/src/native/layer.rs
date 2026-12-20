@@ -59,6 +59,8 @@ own! {
 
     present(also): 0xc4dfa0 0x0, fn(u64, u64), present;
 
+    before_frame(also): 0xc49540 0x0, fn(u64, u64, u32), before_frame;
+    take_back(also): 0xc4c570 0x0, fn(u64, u64), take_back;
     prepare_draw(also): 0x1488580 0x0, fn(u64, u32, u32) -> u64, prepare_draw;
     commit_draw(also): 0x14a4ab0 0x0, fn(u64), commit_draw;
     decompress(also): 0x147c680 0x0, fn(u64, u64), decompress;
@@ -76,9 +78,11 @@ const DEVICE: u64 = 0x5b03558;
 /// Contents that nobody writes but the recording.
 const KEEP: u32 = u32::MAX;
 
-/// The frame under way.
+/// A recording under way: the frame, or (1) the compute work the engine does outside of one, on other threads at the same time.
 pub struct Layer {
     pub rec: Recorder,
+    /// Which of the two.
+    lane: usize,
     /// Counts frames, from 1.
     pub frame: u64,
     /// The number what is recorded now will have (`frames`). Pieces of its memory are its own.
@@ -110,13 +114,28 @@ pub struct Counts {
     pub copies: u64,
 }
 
-static LAYER: Mutex<Option<Layer>> = Mutex::new(None);
+impl Counts {
+    /// Those of both recordings.
+    pub fn and(&self, o: &Counts) -> Counts {
+        Counts { draws: self.draws + o.draws, dispatches: self.dispatches + o.dispatches, only_theirs: self.only_theirs, only_ours: self.only_ours, maps: self.maps + o.maps, map_bytes: self.map_bytes + o.map_bytes, copies: self.copies + o.copies }
+    }
+}
 
-pub fn begin(rec: Recorder) {
-    *LAYER.lock() = Some(Layer {
+static LAYERS: [Mutex<Option<Layer>>; 2] = [const { Mutex::new(None) }; 2];
+
+/// Which recording a context of the engine's goes to. Beside the old renderer all is one, in the order of the calls.
+fn lane(context: u64) -> usize {
+    // SAFETY: the engine's device, and the context it keeps for work outside of frames.
+    (single() && context == unsafe { rd::<u64>(rd::<u64>(super::patch::base() + DEVICE) + OUTSIDE) }) as usize
+}
+const OUTSIDE: u64 = 0x30258;
+
+pub fn begin(lane: usize, rec: Recorder) {
+    *LAYERS[lane].lock() = Some(Layer {
         rec,
+        lane,
         frame: 1,
-        number: 1,
+        number: if lane == 0 { 1 } else { 1 | frames::BESIDE },
         read_back: false,
         words: [0; 32],
         constants: Vec::new(),
@@ -130,7 +149,11 @@ pub fn begin(rec: Recorder) {
 }
 
 pub fn with<R>(f: impl FnOnce(&mut Layer) -> R) -> Option<R> {
-    LAYER.lock().as_mut().map(f)
+    LAYERS[0].lock().as_mut().map(f)
+}
+/// The same for the work outside of frames.
+pub fn with_beside<R>(f: impl FnOnce(&mut Layer) -> R) -> Option<R> {
+    LAYERS[1].lock().as_mut().map(f)
 }
 
 enum Amount {
@@ -182,7 +205,7 @@ impl Layer {
 
     /// Hands what is recorded so far over, to be run. Returns its number.
     pub fn hand_over(&mut self, after: Option<frames::After>) -> u64 {
-        let n = frames::send(self.rec.finish(), after);
+        let n = frames::send(self.lane != 0, self.rec.finish(), after);
         debug_assert_eq!(n, self.number);
         self.number = n + 1;
         self.read_back = false;
@@ -223,8 +246,8 @@ impl Layer {
     fn constant(&mut self, o: Obj) -> Result<Bound, String> {
         let h = held(o)?;
         let version = js::version(o);
-        // SAFETY: only the recording touches it, and this is it.
-        let c = unsafe { &mut *h.copy.get() };
+        // SAFETY: only this recording touches it.
+        let c = unsafe { &mut *h.copy[self.lane].get() };
         if let Some(r) = h.get().filter(|_| h.written.load(Relaxed)) {
             self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false });
             return Ok(Bound::new(r.raw_buffer().ok_or("an image as constants")?, 0, h.desc.width));
@@ -302,7 +325,7 @@ impl Layer {
     /// in this recording.
     fn live(&mut self, r: &'static Resource) -> Result<(), String> {
         let Some((h, 0)) = things::at(r.name.load(Relaxed)) else { return Ok(()) };
-        let Some(seen) = &h.live else { return Ok(()) };
+        let Some(seen) = h.live.as_ref().map(|l| &l[self.lane]) else { return Ok(()) };
         if seen.load(Relaxed) == things::TOLD {
             return Ok(());
         }
@@ -479,7 +502,7 @@ impl Layer {
         h.written.store(h.desc.bind & bind::CONSTANT == 0, Relaxed);
         if h.desc.bind & bind::CONSTANT != 0 {
             // SAFETY: as in `constant`.
-            let c = unsafe { &mut *h.copy.get() };
+            let c = unsafe { &mut *h.copy[self.lane].get() };
             (c.mapped, c.frame) = ((from, js::version(o)), 0);
             return Ok(());
         }
@@ -494,7 +517,7 @@ impl Layer {
             }
         };
         if let Some(l) = h.live.as_ref().filter(|_| from != h.memory) {
-            l.store(things::TOLD, Relaxed);
+            l.iter().for_each(|l| l.store(things::TOLD, Relaxed));
         }
         self.counts.maps += 1;
         self.counts.map_bytes += size as u64;
@@ -517,10 +540,10 @@ impl Layer {
     fn give(&mut self, o: Obj, part: u32, again: bool, bytes: u32) -> Result<(u64, u32, u32), String> {
         let h = held(o)?;
         // SAFETY (here and below): only the recording touches these.
-        let given = unsafe { &mut *h.given.get() };
+        let given = unsafe { &mut *h.given[self.lane].get() };
         if h.desc.bind & bind::CONSTANT != 0 {
             // (They are copied for the recordings that use them, as they are then.)
-            let c = unsafe { &mut *h.copy.get() };
+            let c = unsafe { &mut *h.copy[self.lane].get() };
             let p = given.shadow.get_or_insert_with(|| vec![0u64; (h.desc.width as usize).div_ceil(8)]).as_ptr() as u64;
             (c.mapped, c.frame) = ((p, js::version(o)), 0);
             return Ok((p, h.desc.width, 0));
@@ -544,7 +567,7 @@ impl Layer {
         self.counts.map_bytes += size as u64;
         let p = self.rec.memory(size.next_multiple_of(4), 64).ok_or("no memory for contents")?;
         if let Some(l) = &h.live {
-            l.store(things::TOLD, Relaxed);
+            l.iter().for_each(|l| l.store(things::TOLD, Relaxed));
         }
         (given.number, given.ptr, given.size) = (self.number, p.ptr as u64, size);
         match texture {
@@ -660,12 +683,15 @@ impl Layer {
 
 /// Records, if this run draws natively and the engine isn't within one of its own functions already.
 fn record(what: &str, f: impl FnOnce(&mut Layer) -> Result<(), String>) {
+    record_in(0, what, f);
+}
+fn record_in(lane: usize, what: &str, f: impl FnOnce(&mut Layer) -> Result<(), String>) {
     if usable() {
-        with(|l| {
+        if let Some(l) = LAYERS[lane].lock().as_mut() {
             if let Err(e) = f(l) {
                 l.say(format!("{what}: {e}"));
             }
-        });
+        }
     }
 }
 
@@ -868,9 +894,9 @@ extern "sysv64" fn clear_depth(c: u64, view: u64, flags: u32, stencil: u32, dept
 }
 
 /// Ours first: the engine forgets the counts a dispatch began with.
-fn dispatched(s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>, waits: bool) {
+fn dispatched(lane: usize, s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>, waits: bool) {
     if !inside() && (indirect.is_some() || groups[0] != 0) {
-        record("a dispatch", |l| {
+        record_in(lane, "a dispatch", |l| {
             l.waits = waits;
             l.dispatch(s, program, groups, indirect)
         });
@@ -898,33 +924,33 @@ fn noted(s: Slots, program: Option<Obj>) {
     }
 }
 extern "sysv64" fn dispatch_wait(c: u64, x: u32, y: u32, z: u32) {
-    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None, true);
+    dispatched(0, Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None, true);
     theirs(|| own::dispatch_wait()(c, x, y, z));
 }
 extern "sysv64" fn dispatch(c: u64, x: u32, y: u32, z: u32) {
-    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None, false);
+    dispatched(0, Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None, false);
     theirs(|| own::dispatch()(c, x, y, z));
 }
 extern "sysv64" fn dispatch_indirect(c: u64, buffer: u64, offset: u32) {
-    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [0; 3], Some((Obj(buffer), offset)), false);
+    dispatched(0, Graphics(c).slots(5), Graphics(c).compute(), [0; 3], Some((Obj(buffer), offset)), false);
     theirs(|| own::dispatch_indirect()(c, buffer, offset));
 }
 extern "sysv64" fn async_dispatch_wait(c: u64, x: u32, y: u32, z: u32) {
-    dispatched(Compute(c).slots(), Compute(c).program(), [x, y, z], None, true);
+    dispatched(lane(c), Compute(c).slots(), Compute(c).program(), [x, y, z], None, true);
     theirs(|| own::async_dispatch_wait()(c, x, y, z));
 }
 extern "sysv64" fn async_dispatch(c: u64, x: u32, y: u32, z: u32) {
-    dispatched(Compute(c).slots(), Compute(c).program(), [x, y, z], None, false);
+    dispatched(lane(c), Compute(c).slots(), Compute(c).program(), [x, y, z], None, false);
     theirs(|| own::async_dispatch()(c, x, y, z));
 }
 
 /// The number of elements appended through a view, into the first word of a buffer. A view not yet used, and one whose count is
 /// to begin anew, have the count they begin with.
-fn counted(counters: u64, to: u64, view: u64) {
+fn counted(lane: usize, counters: u64, to: u64, view: u64) {
     if inside() {
         return;
     }
-    record("a count", |l| {
+    record_in(lane, "a count", |l| {
         let x = held(Obj(to))?;
         let r = l.target(x).ok_or("a count into constants")?;
         x.written.store(true, Relaxed);
@@ -945,11 +971,11 @@ fn counted(counters: u64, to: u64, view: u64) {
     });
 }
 extern "sysv64" fn copy_count(c: u64, to: u64, x: u64, view: u64) {
-    counted(c + 0x20D8, to, view);
+    counted(0, c + 0x20D8, to, view);
     theirs(|| own::copy_count()(c, to, x, view));
 }
 extern "sysv64" fn async_copy_count(c: u64, to: u64, view: u64) {
-    counted(c + 0x2158, to, view);
+    counted(lane(c), c + 0x2158, to, view);
     theirs(|| own::async_copy_count()(c, to, view));
 }
 
@@ -961,7 +987,7 @@ extern "sysv64" fn copy_part(c: u64, to: u64, to_part: u32, from: u64, from_part
 }
 extern "sysv64" fn async_copy(c: u64, to: u64, from: u64) {
     if !inside() {
-        record("a copy", |l| l.copy(Obj(to), 0, Obj(from), 0));
+        record_in(lane(c), "a copy", |l| l.copy(Obj(to), 0, Obj(from), 0));
     }
     theirs(|| own::async_copy()(c, to, from));
 }
@@ -979,7 +1005,9 @@ extern "sysv64" fn copy_bytes(w: u64, to: u64, from: u64, size: u32) {
 }
 extern "sysv64" fn async_copy_bytes(w: u64, to: u64, from: u64, size: u32) {
     if !inside() {
-        record("a copy of bytes", |l| l.bytes(to, from, size));
+        // (Images go with the drawing: the other queue has nothing to do with them.)
+        let buffer = things::at(to).is_some_and(|(h, _)| h.desc.dimension == Dimension::Buffer);
+        record_in(if buffer { lane(w) } else { 0 }, "a copy of bytes", |l| l.bytes(to, from, size));
     }
     theirs(|| own::async_copy_bytes()(w, to, from, size));
 }
@@ -988,11 +1016,11 @@ extern "sysv64" fn async_copy_bytes(w: u64, to: u64, from: u64, size: u32) {
 const READ: u32 = 1;
 
 /// What a map has given out, if it is for writing.
-fn mapped(o: u64, part: u32, out: u64, bytes: u32) {
+fn mapped(lane: usize, o: u64, part: u32, out: u64, bytes: u32) {
     // SAFETY: the engine's answer: an address, bytes from row to row.
     let (at, row): (u64, u32) = unsafe { (rd(out), rd(out + 8)) };
     if at != 0 {
-        record("a map", |l| l.written(Obj(o), part, at, row, bytes));
+        record_in(lane, "a map", |l| l.written(Obj(o), part, at, row, bytes));
     }
 }
 /// The engine wants what is given out to go on from what it got last.
@@ -1000,7 +1028,7 @@ const GOES_ON: u32 = 5;
 
 /// Answers a map with an address, the bytes from row to row and from slice to slice.
 fn answer(what: &str, out: u64, f: impl FnOnce(&mut Layer) -> Result<(u64, u32, u32), String>) -> u64 {
-    let r = with(|l| {
+    let r = with(|l: &mut Layer| {
         f(l).unwrap_or_else(|e| {
             l.say(format!("{what}: {e}"));
             (0, 0, 0)
@@ -1027,7 +1055,7 @@ extern "sysv64" fn map(c: u64, o: u64, part: u32, how: u32, flags: u32, bytes: u
     let w = within();
     let r = own::map()(c, o, part, how, flags, bytes, out);
     if !w.nested() && how != READ {
-        mapped(o, part, out, bytes);
+        mapped(0, o, part, out, bytes);
     } else if !w.nested() {
         look::census("read", o, std::time::Duration::ZERO);
     }
@@ -1041,7 +1069,8 @@ extern "sysv64" fn async_map(o: u64, out: u64) {
     own::async_map()(o, out);
     // (Nothing says what for. What the processor may only write is written.)
     if !inside() && usable() && js::Resource::of(Obj(o)).is_some_and(|d| d.cpu != 0 && d.cpu & js::usage::CPU_READ == 0) {
-        mapped(o, 0, out, 0);
+        // (Only the work outside of frames writes this way.)
+        mapped(single() as usize, o, 0, out, 0);
     } else if !inside() {
         look::census("read", o, std::time::Duration::ZERO);
     }
@@ -1049,14 +1078,14 @@ extern "sysv64" fn async_map(o: u64, out: u64) {
 extern "sysv64" fn compute_map(c: u64, o: u64, part: u32, how: u32, flags: u32, out: u64) -> u64 {
     let r = own::compute_map()(c, o, part, how, flags, out);
     if !inside() && how != READ {
-        mapped(o, part, out, 0);
+        mapped(lane(c), o, part, out, 0);
     }
     r
 }
 extern "sysv64" fn compute_map_sized(c: u64, o: u64, part: u32, how: u32, flags: u32, bytes: u32, out: u64) -> u64 {
     let r = own::compute_map_sized()(c, o, part, how, flags, bytes, out);
     if !inside() && how != READ {
-        mapped(o, part, out, bytes);
+        mapped(lane(c), o, part, out, bytes);
     }
     r
 }
@@ -1100,6 +1129,23 @@ extern "sysv64" fn wait_for_compute(label: u64) {
     look::census("wait", 0, t.elapsed());
 }
 
+/// The engine's compute work before its frame.
+extern "sysv64" fn before_frame(renderer: u64, scene: u64, on: u32) {
+    if single() {
+        alone::begins();
+        look::note(|| format!("compute work begins, scene {scene:x}, {on}"));
+    }
+    own::before_frame()(renderer, scene, on);
+}
+/// The engine takes back what its compute work found out.
+extern "sysv64" fn take_back(renderer: u64, scene: u64) {
+    if single() && look::diary() {
+        look::note(|| format!("results taken back, scene {scene:x}"));
+        look::check_results(renderer, scene);
+    }
+    own::take_back()(renderer, scene);
+    look::note(|| format!("results taken, scene {scene:x}"));
+}
 extern "sysv64" fn submit_compute(c: u64, label: u64) {
     if single() { alone::submit(c, label) } else { own::submit_compute()(c, label) }
 }

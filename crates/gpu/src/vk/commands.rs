@@ -23,6 +23,8 @@ pub(crate) struct Recorder {
     pub raw: vk::CommandBuffer,
     /// It may be submitted more than once.
     pub again: bool,
+    /// For the queue beside (`side`).
+    pub beside: bool,
 }
 
 pub struct Commands {
@@ -34,6 +36,8 @@ pub struct Commands {
     memory: vk::MemoryBarrier2<'static>,
     /// The same for what only has to come in order at each place of the picture (`goes_on`).
     local: vk::MemoryBarrier2<'static>,
+    /// For the queue that only computes: its barriers name only what that knows.
+    beside: bool,
 }
 
 // SAFETY: a recording moves between threads only as a whole.
@@ -61,12 +65,22 @@ impl Submission {
     pub fn again(&self) -> bool {
         self.0.r.as_ref().is_some_and(|r| r.again)
     }
+    pub(super) fn raw(&self) -> vk::CommandBuffer {
+        self.0.r.as_ref().map_or(vk::CommandBuffer::null(), |r| r.raw)
+    }
+    pub(super) fn submitted(&self, n: u64) {
+        self.0.last.store(n, Release);
+    }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
         if let Some(r) = self.r.take() {
-            self.gpu.free_commands.lock().push((self.last.load(Acquire), r));
+            let l = match &self.gpu.side {
+                Some(s) if r.beside => &s.free,
+                _ => &self.gpu.free_commands,
+            };
+            l.lock().push((self.last.load(Acquire), r));
         }
     }
 }
@@ -184,29 +198,52 @@ impl Gpu {
                     let mut g = self.free_commands.lock();
                     g.iter().position(|x| x.0 <= done).map(|i| g.swap_remove(i).1)
                 };
-                self.begin(free)?
+                self.begin(free, None)?
             }
         };
-        Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default() })
+        Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: false })
+    }
+
+    /// A new recording of compute work and copies between buffers, for `submit_beside`.
+    pub fn commands_beside(&'static self) -> Result<Commands, String> {
+        let Some(s) = &self.side else { return self.commands() };
+        let ready = s.ready.lock().pop();
+        let r = match ready {
+            Some(r) => r,
+            None => {
+                let done = s.over(&self.dev);
+                let free = {
+                    let mut g = s.free.lock();
+                    g.iter().position(|x| x.0 <= done).map(|i| g.swap_remove(i).1)
+                };
+                self.begin(free, Some(s.family))?
+            }
+        };
+        Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: true })
     }
 
     /// Begins the recordings the device is done with again, ahead of who needs them.
     pub(crate) fn make_ready(&self) {
-        let done = self.finished();
-        let mut free = Vec::new();
-        self.free_commands.lock().retain_mut(|x| {
-            let over = x.0 <= done;
-            if over {
-                free.push(Recorder { pool: x.1.pool, raw: x.1.raw, again: false });
-            }
-            !over
-        });
-        let l: Vec<_> = free.into_iter().filter_map(|r| self.begin(Some(r)).map_err(|e| crate::say(2, &e)).ok()).collect();
-        self.ready_commands.lock().extend(l);
+        let again = |from: &parking_lot::Mutex<Vec<(u64, Recorder)>>, done: u64, to: &parking_lot::Mutex<Vec<Recorder>>, family: Option<u32>| {
+            let mut free = Vec::new();
+            from.lock().retain_mut(|x| {
+                let over = x.0 <= done;
+                if over {
+                    free.push(Recorder { pool: x.1.pool, raw: x.1.raw, again: false, beside: x.1.beside });
+                }
+                !over
+            });
+            let l: Vec<_> = free.into_iter().filter_map(|r| self.begin(Some(r), family).map_err(|e| crate::say(2, &e)).ok()).collect();
+            to.lock().extend(l);
+        };
+        again(&self.free_commands, self.finished(), &self.ready_commands, None);
+        if let Some(s) = &self.side {
+            again(&s.free, s.over(&self.dev), &s.ready, Some(s.family));
+        }
     }
 
-    /// A recording begun: one the device is done with, or a new one.
-    fn begin(&self, free: Option<Recorder>) -> Result<Recorder, String> {
+    /// A recording begun: one the device is done with, or a new one. `beside`: the family of the queue that only computes.
+    fn begin(&self, free: Option<Recorder>, beside: Option<u32>) -> Result<Recorder, String> {
         // SAFETY: a pool is reset and used only once the device has finished its commands.
         unsafe {
             let again = AGAIN.load(Relaxed);
@@ -216,16 +253,16 @@ impl Gpu {
                     r
                 }
                 None => {
-                    let pool = err("command pool", self.dev.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(self.family).flags(vk::CommandPoolCreateFlags::TRANSIENT), None))?;
+                    let pool = err("command pool", self.dev.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(beside.unwrap_or(self.family)).flags(vk::CommandPoolCreateFlags::TRANSIENT), None))?;
                     let raw = err("commands", self.dev.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(pool).command_buffer_count(1)))?[0];
-                    Recorder { pool, raw, again }
+                    Recorder { pool, raw, again, beside: beside.is_some() }
                 }
             };
             r.again = again;
             let flags = if again { vk::CommandBufferUsageFlags::SIMULTANEOUS_USE } else { vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT };
             err("begin commands", self.dev.begin_command_buffer(r.raw, &vk::CommandBufferBeginInfo::default().flags(flags)))?;
             let cmd = r.raw;
-            for p in [vk::PipelineBindPoint::GRAPHICS, vk::PipelineBindPoint::COMPUTE] {
+            for p in [vk::PipelineBindPoint::COMPUTE, vk::PipelineBindPoint::GRAPHICS].into_iter().take(if beside.is_some() { 1 } else { 2 }) {
                 self.dev.cmd_bind_descriptor_sets(cmd, p, self.layout, 0, &[self.table.set], &[]);
             }
             Ok(r)
@@ -236,8 +273,9 @@ impl Gpu {
     /// names after. Returns the submission's number.
     pub fn submit(&self, l: Vec<Submission>, wait: &[vk::Semaphore], signal: Option<vk::Semaphore>) -> Result<u64, String> {
         let infos: Vec<_> = l.iter().map(|s| vk::CommandBufferSubmitInfo::default().command_buffer(s.0.r.as_ref().unwrap().raw)).collect();
-        let waits: Vec<_> = wait.iter().map(|&s| vk::SemaphoreSubmitInfo::default().semaphore(s).stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)).collect();
+        let mut waits: Vec<_> = wait.iter().map(|&s| vk::SemaphoreSubmitInfo::default().semaphore(s).stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)).collect();
         let q = self.queue.lock();
+        waits.extend(self.pending_beside());
         let n = self.submitted.load(Acquire) + 1;
         let mut signals = vec![vk::SemaphoreSubmitInfo::default().semaphore(self.timeline).value(n).stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
         if let Some(s) = signal {
@@ -377,6 +415,16 @@ impl Commands {
                 return;
             }
         }
+        if self.beside {
+            let m = &mut self.memory;
+            (m.src_stage_mask, m.src_access_mask) = super::side::fit(m.src_stage_mask, m.src_access_mask);
+            (m.dst_stage_mask, m.dst_access_mask) = super::side::fit(m.dst_stage_mask, m.dst_access_mask);
+            if m.src_stage_mask.is_empty() || m.dst_stage_mask.is_empty() {
+                // (Between this work and what another queue does stands a semaphore.)
+                self.memory = Default::default();
+                return;
+            }
+        }
         let m = [self.memory];
         let mut d = vk::DependencyInfo::default().image_memory_barriers(&self.images);
         if !self.memory.src_stage_mask.is_empty() {
@@ -386,6 +434,15 @@ impl Commands {
         unsafe { self.gpu.dev.cmd_pipeline_barrier2(self.cmd, &d) };
         self.images.clear();
         self.memory = Default::default();
+    }
+
+    /// Everything before is over and seen by everything after it.
+    pub fn everything(&mut self) {
+        self.memory.src_stage_mask |= vk::PipelineStageFlags2::ALL_COMMANDS;
+        self.memory.src_access_mask |= vk::AccessFlags2::MEMORY_WRITE;
+        self.memory.dst_stage_mask |= vk::PipelineStageFlags2::ALL_COMMANDS;
+        self.memory.dst_access_mask |= vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE;
+        self.barriers();
     }
 
     // --- Passes and state ---------------------------------------------------------------------------------------------

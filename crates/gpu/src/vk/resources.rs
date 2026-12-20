@@ -409,7 +409,12 @@ impl Gpu {
         let size = size.max(16).next_multiple_of(16);
         // SAFETY: as for images.
         unsafe {
-            let raw = err("buffer", self.dev.create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None))?;
+            let families = self.families();
+            let mut info = vk::BufferCreateInfo::default().size(size).usage(usage);
+            if let Some(f) = &families {
+                info = info.sharing_mode(vk::SharingMode::CONCURRENT).queue_family_indices(f);
+            }
+            let raw = err("buffer", self.dev.create_buffer(&info, None))?;
             let req = self.dev.get_buffer_memory_requirements(raw);
             let memory = match self.memory.alloc(&self.dev, req, kind, true) {
                 Ok(m) => m,

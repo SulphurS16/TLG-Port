@@ -8,7 +8,7 @@ use crate::gpu::{FLIPS_QUEUED, FRAMES};
 use crate::hle::libs::videoout;
 use gpu::Access;
 use parking_lot::{Condvar, Mutex};
-use std::sync::atomic::Ordering::*;
+use std::sync::atomic::{AtomicU64, Ordering::*};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -24,8 +24,9 @@ struct Flow {
 }
 static FLOW: Mutex<Flow> = Mutex::new(Flow { frames: [0; 2], next: None });
 
-/// Work whose results the processor wants, to the thread that says when it is done: the engine's word for it, its submission.
-static RESULTS: Mutex<Option<mpsc::Sender<(u64, u64)>>> = Mutex::new(None);
+/// Work whose results the processor wants, to the thread that says when it is done: the engine's word for it, its submission,
+/// when it was handed over.
+static RESULTS: Mutex<Option<mpsc::Sender<(u64, u64, Instant)>>> = Mutex::new(None);
 /// Told whenever such a word turns to `DONE`.
 static WORD: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 
@@ -38,9 +39,11 @@ pub fn start() -> Result<(), String> {
         .spawn(move || {
             crate::log::set_thread_name("native results");
             crate::thread::raise_priority();
-            while let Ok((word, submission)) = rx.recv() {
+            while let Ok((word, submission, at)) = rx.recv() {
                 device().gpu.wait(submission);
+                look::note(|| format!("results of submission {submission} are there"));
                 turn(word, DONE);
+                TIMES[6].add(at.elapsed());
             }
         })
         .map_err(|e| e.to_string())?;
@@ -50,25 +53,34 @@ pub fn start() -> Result<(), String> {
 fn turn(word: u64, to: u64) {
     let _g = WORD.0.lock();
     // SAFETY: the engine's word, which lies on eight bytes of its own.
-    unsafe { std::sync::atomic::AtomicU64::from_ptr(word as *mut u64) }.store(to, Release);
+    unsafe { AtomicU64::from_ptr(word as *mut u64) }.store(to, Release);
     WORD.1.notify_all();
 }
 
-/// The engine hands compute work over, with a word that is to say when it is done. Work whose results the processor reads goes to
-/// the device at once. Everything else needs no waiting: whatever uses it comes after it in the same recording, or a later one.
+/// The engine hands compute work over that it did outside of a frame, with a word that is to say when it is done. It runs beside the
+/// drawing. Where the processor reads nothing of it, nobody has to wait: whatever uses it comes after it on the device too.
 pub fn submit(context: u64, word: u64) {
     // SAFETY: the context's list, where words for work that only moves things lie themselves.
     let (from, to): (u64, u64) = unsafe { (rd(context + 0x60), rd(context + 0x68)) };
-    if (from..to).contains(&word) {
-        return turn(word, DONE);
+    let asked = !(from..to).contains(&word);
+    let at = Instant::now();
+    if asked {
+        turn(word, UNDER_WAY);
     }
     let tell = move |submission| {
         if let Some(t) = RESULTS.lock().as_ref() {
-            let _ = t.send((word, submission));
+            let _ = t.send((word, submission, at));
         }
     };
-    turn(word, UNDER_WAY);
-    if !layer::with(|l| l.read_back && l.hand_over(Some(Box::new(tell))) != 0).unwrap_or(false) {
+    let told = layer::with_beside(|l| {
+        let told = asked && l.read_back;
+        if l.rec.counts().2 != 0 {
+            let n = l.hand_over(told.then(|| Box::new(tell) as frames::After));
+            look::note(|| format!("compute work handed over as {:x}, read back {told}", n));
+        }
+        told
+    });
+    if told != Some(true) {
         turn(word, DONE);
     }
 }
@@ -78,14 +90,35 @@ pub fn wait(word: u64) {
     let t = Instant::now();
     let mut g = WORD.0.lock();
     // SAFETY: as above.
-    while unsafe { std::sync::atomic::AtomicU64::from_ptr(word as *mut u64) }.load(Acquire) != DONE {
+    while unsafe { AtomicU64::from_ptr(word as *mut u64) }.load(Acquire) != DONE {
         WORD.1.wait(&mut g);
     }
-    WAITED[0].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
+    TIMES[7].add(t.elapsed());
 }
 
-/// Nanoseconds waited: for results (whoever takes them back), for the frame before and for the limit (the thread that records).
-pub static WAITED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// Where the time of the thread that records goes, and of results: nanoseconds altogether, how often.
+pub static TIMES: [Time; 8] = [const { Time(AtomicU64::new(0), AtomicU64::new(0)) }; 8];
+pub struct Time(pub AtomicU64, pub AtomicU64);
+impl Time {
+    pub fn add(&self, t: Duration) {
+        self.0.fetch_add(t.as_nanos() as u64, Relaxed);
+        self.1.fetch_add(1, Relaxed);
+    }
+}
+pub const TIME_NAMES: [&str; 8] = ["waiting for the game", "compute work before", "the frame", "waiting for the last frame", "waiting for the device", "waiting for the limit", "results there after", "waited for results"];
+/// When the thread that records began and ended its last part.
+static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+/// A part of its frame has ended now.
+fn part(i: usize) {
+    let now = Instant::now();
+    if let Some(t) = LAST.lock().replace(now) {
+        TIMES[i].add(now - t);
+    }
+}
+/// The engine begins its frame with compute work.
+pub fn begins() {
+    part(0);
+}
 
 /// How late a frame may be and still keep the limit's even steps (the next one then comes that much sooner).
 const LATE: Duration = Duration::from_millis(4);
@@ -110,17 +143,23 @@ pub fn present(renderer: u64, scene: u64) {
         things::What::Resource(h) => h.get(),
         _ => None,
     });
+    part(2);
+    look::note(|| format!("present, scene {scene:x}"));
     let t0 = Instant::now();
     let mut f = FLOW.lock();
     let at = due(&mut f, t0);
     let dump = look::DUMP.lock().take();
+    let beside = layer::with_beside(|l| (l.counts, l.trace.take())).unwrap_or_default();
     let handed: Option<(u64, (usize, usize, usize, usize), Counts)> = layer::with(|l| {
         let shots = picture.map_or(Vec::new(), |r| screen::shots(l, r));
         let taken = dump.map(|(name, ..)| (look::take(l), name));
         if let Some(r) = picture {
             l.rec.other(&[(r, Access::CopyFrom)], |_| {});
         }
-        let (counts, lines, frame) = (l.counts, l.next_trace(), l.frame);
+        let (counts, mut lines, frame) = (l.counts.and(&beside.0), l.next_trace(), l.frame);
+        if let (Some(l), Some(b)) = (&mut lines, beside.1) {
+            l.extend(b.into_iter().map(|x| format!("{x} [beside]")));
+        }
         l.frame += 1;
         let steps = l.rec.counts();
         let n = l.hand_over(Some(Box::new(move |submission| {
@@ -136,6 +175,9 @@ pub fn present(renderer: u64, scene: u64) {
         })));
         (n, steps, counts)
     });
+    if layer::with(|l| l.trace.is_some()).unwrap_or(false) {
+        layer::with_beside(|l| l.trace = Some(Vec::new()));
+    }
     FLIPS_QUEUED.fetch_add(1, Relaxed);
     device().end_frame();
     let Some((n, steps, counts)) = handed else { return };
@@ -143,15 +185,14 @@ pub fn present(renderer: u64, scene: u64) {
     let [before, last] = f.frames;
     f.frames = [last, n];
     drop(f);
-    let t1 = Instant::now();
     frames::through(last);
+    part(3);
     if before != 0 {
         frames::finished(before);
     }
-    let t2 = Instant::now();
+    part(4);
     screen::until(at);
-    WAITED[1].fetch_add((t2 - t1).as_nanos() as u64, Relaxed);
-    WAITED[2].fetch_add(t2.elapsed().as_nanos() as u64, Relaxed);
+    part(5);
     look::report(counts, steps);
 
     // What the engine's own function goes on with: the next frame's context, objects that go, its memory for a frame.

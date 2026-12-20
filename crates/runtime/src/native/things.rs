@@ -53,8 +53,8 @@ pub struct Held {
     pub size: u64,
     /// A texture's descriptor.
     pub words: [u32; 8],
-    /// Constants as last copied. (Only the recording touches it.)
-    pub copy: UnsafeCell<Copied>,
+    /// Constants as last copied, for each recording (`layer`), which alone touches its own.
+    pub copy: [UnsafeCell<Copied>; 2],
     /// A sum of its contents when it was made, to find who writes where nobody told us.
     pub sum: AtomicU64,
     /// The engine asked for its memory to write there, or something recorded has written it.
@@ -63,11 +63,11 @@ pub struct Held {
     pub filled: AtomicBool,
     /// The processor keeps a buffer's address and writes there whenever it likes (the pools of bone matrices); the recording its
     /// contents were last asked for, or `TOLD`.
-    pub live: Option<AtomicU64>,
+    pub live: Option<[AtomicU64; 2]>,
     /// Of what the processor reads, while ours is the only renderer.
     pub reads: Option<Reads>,
-    /// Memory given out for new contents. (Only the recording touches it.)
-    pub given: UnsafeCell<Given>,
+    /// Memory given out for new contents, for each recording.
+    pub given: [UnsafeCell<Given>; 2],
 }
 
 /// What was given out last, and in which recording; for constants memory that stays.
@@ -128,6 +128,10 @@ impl Reads {
             i
         });
         fixed(&self.slots[i])
+    }
+    /// For notes: the recordings that wrote each of them, and which are over.
+    pub fn say(&self) -> String {
+        self.written.lock().iter().map(|n| format!("{n}{}", if *n == 0 || frames::over(*n) { "" } else { " under way" })).collect::<Vec<_>>().join(", ")
     }
     /// Where the newest contents lie that the device is done with.
     pub fn newest(&self) -> u64 {
@@ -544,11 +548,11 @@ pub fn sampler(d: &SamplerDesc) -> Result<u32, String> {
 fn buffer(o: Obj) -> Result<Held, String> {
     let desc = js::Resource::of(o).ok_or("a resource of an unknown kind")?;
     let memory = js::memory(o);
-    let copy = UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) });
+    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) }));
     let live = desc.usage == usage::DYNAMIC && desc.bind == bind::SHADER;
     let later = desc.misc & usage::MISC_LATER != 0;
     let reads = if super::on_its_own() && desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
-    let held = |resource, sum| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], copy, sum: AtomicU64::new(sum), written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(|| AtomicU64::new(0)), reads, given: Default::default() };
+    let held = |resource, sum| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], copy, sum: AtomicU64::new(sum), written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(Default::default), reads, given: Default::default() };
     if desc.bind & !bind::CONSTANT == 0 && desc.bind != 0 {
         return Ok(held(None, 0));
     }
@@ -604,7 +608,7 @@ fn texture(o: Obj) -> Result<Held, String> {
     };
     r.name.store(js::memory(o), Relaxed);
     let reads = if super::on_its_own() && desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
-    let copy = UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) });
+    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) }));
     Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, sum: AtomicU64::new(s), written: AtomicBool::new(drawn), filled: AtomicBool::new(!later || drawn), live: None, reads, given: Default::default() })
 }
 

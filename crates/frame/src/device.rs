@@ -68,8 +68,11 @@ pub struct Device {
     pub(crate) zeros: Buffer,
     pub(crate) crew: Crew,
     tapes: Mutex<Vec<Tape>>,
-    /// One submission after the other.
+    /// One submission after the other, in each order.
     running: Mutex<()>,
+    running_beside: Mutex<()>,
+    /// The last submission that gave buffers their first contents: work beside the drawing comes after it.
+    uploaded: AtomicU64,
     pub stats: Stats,
 }
 
@@ -92,6 +95,8 @@ impl Device {
             crew: Crew::new(crew),
             tapes: Mutex::new(Vec::new()),
             running: Mutex::new(()),
+            running_beside: Mutex::new(()),
+            uploaded: AtomicU64::new(0),
             stats: Stats::default(),
         };
         let d: &'static Device = Box::leak(Box::new(d));
@@ -245,18 +250,20 @@ impl Device {
         })
     }
 
-    fn take_uploads(&self) -> Option<Submission> {
+    /// What was given to resources outside of recordings, to be submitted next, and whether buffers are among them.
+    fn take_uploads(&self) -> Option<(Submission, bool)> {
         let mut u = self.uploads.lock();
         let mut c = u.cmd.take()?;
         for r in std::mem::take(&mut u.images) {
             let to = r.read_access();
             c.image(r.image().unwrap(), Access::CopyTo, to);
         }
-        if std::mem::take(&mut u.buffers) {
+        let buffers = std::mem::take(&mut u.buffers);
+        if buffers {
             c.buffers(Access::CopyTo, Access::Input);
         }
         u.full.clear();
-        Some(c.finish())
+        Some((c.finish(), buffers))
     }
 
     // --- Frames' memory -----------------------------------------------------------------------------------------------
@@ -315,11 +322,14 @@ impl Device {
         self.tapes.lock().pop().unwrap_or_default()
     }
 
-    /// Runs a finished tape after everything before it. Returns the submission's number.
+    /// Runs a finished tape after everything before it in its order. Returns the submission's number.
     pub fn run(&'static self, mut t: Tape) -> Result<u64, String> {
         for l in t.late.drain(..) {
             // SAFETY: both were good when this was asked for, and are to stay so until now (`Recorder::late`).
             unsafe { std::ptr::copy_nonoverlapping(l.from, l.to, l.size) };
+        }
+        if t.beside {
+            return self.run_beside(t);
         }
         let _one = self.running.lock();
         let t0 = std::time::Instant::now();
@@ -330,8 +340,10 @@ impl Device {
             c.note_time(q);
             subs.push(c.finish());
         }
-        if let Some(s) = self.take_uploads() {
+        let mut first = false;
+        if let Some((s, buffers)) = self.take_uploads() {
             subs.push(s);
+            first = buffers;
         }
         let (draws, passes, work, steps) = t.counts();
         let stops = self.build(&mut t, &mut subs)?;
@@ -348,6 +360,9 @@ impl Device {
         }
         let t1 = std::time::Instant::now();
         let n = self.gpu.submit(subs, &[], None)?;
+        if first {
+            self.uploaded.fetch_max(n, AcqRel);
+        }
         let s = &self.stats;
         for (to, v) in [(&s.draws, draws), (&s.passes, passes), (&s.work, work), (&s.steps, steps), (&s.stops, stops)] {
             to.fetch_add(v as u64, Relaxed);
@@ -360,31 +375,71 @@ impl Device {
         Ok(n)
     }
 
+    /// Runs a tape beside the drawing: everything that is drawn by tapes run from now on comes after it. It comes after nothing but the
+    /// first contents of buffers; that drawing still under way has no use for what it writes is for who records it to know.
+    fn run_beside(&'static self, mut t: Tape) -> Result<u64, String> {
+        let _one = self.running_beside.lock();
+        let pending = {
+            let u = self.uploads.lock();
+            u.cmd.is_some() && u.buffers
+        };
+        if pending {
+            let _drawing = self.running.lock();
+            if let Some((s, buffers)) = self.take_uploads() {
+                let n = self.gpu.submit(vec![s], &[], None)?;
+                if buffers {
+                    self.uploaded.fetch_max(n, AcqRel);
+                }
+            }
+        }
+        let whole = !self.gpu.caps.beside;
+        let mut c = self.gpu.commands_beside()?;
+        if whole {
+            c.everything();
+        }
+        self.build_beside(&mut t, &mut c);
+        if whole {
+            c.everything();
+        }
+        let n = self.gpu.submit_beside(vec![c.finish()], self.uploaded.load(Acquire))?;
+        self.busy.lock().extend(t.chunks.iter().map(|&c| (n, c)));
+        t.clear();
+        self.tapes.lock().push(t);
+        Ok(n)
+    }
+
     /// Runs one recording of the caller's own after everything so far (a copy out for a picture, say), waiting for and signalling
     /// what a window's images ask for.
     pub fn run_for(&self, wait: &[gpu::Semaphore], signal: Option<gpu::Semaphore>, f: impl FnOnce(&mut Commands)) -> Result<u64, String> {
         let _one = self.running.lock();
         let mut subs = Vec::new();
-        if let Some(s) = self.take_uploads() {
+        let mut first = false;
+        if let Some((s, buffers)) = self.take_uploads() {
             subs.push(s);
+            first = buffers;
         }
         let mut c = self.gpu.commands()?;
         f(&mut c);
         subs.push(c.finish());
-        self.gpu.submit(subs, wait, signal)
+        let n = self.gpu.submit(subs, wait, signal)?;
+        if first {
+            self.uploaded.fetch_max(n, AcqRel);
+        }
+        Ok(n)
     }
 
     /// Once a frame: gives back what is no longer used.
     pub fn end_frame(&self) {
         let frame = self.frame.fetch_add(1, AcqRel) + 1;
         self.stats.frames.fetch_add(1, Relaxed);
-        let done = self.gpu.finished();
         let mut back = Vec::new();
+        self.gpu.finished();
         self.busy.lock().retain(|&(n, c)| {
-            if n <= done {
+            let over = self.gpu.over(n);
+            if over {
                 back.push(c);
             }
-            n > done
+            !over
         });
         back.into_iter().for_each(|c| self.give_chunk(c));
         {

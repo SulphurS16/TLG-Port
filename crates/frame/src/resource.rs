@@ -97,11 +97,11 @@ pub struct Resource {
     texels: Mutex<Vec<((Format, u64, u64), Arc<Texels>)>>,
     /// Parts of a buffer, by first byte and size, with their numbers in the table.
     parts: Mutex<Vec<((u64, u64), u32, &'static Gpu)>>,
-    /// Only the recording thread looks at it.
-    pub(crate) stand: UnsafeCell<[Stand; MIPS]>,
+    /// How it stands in each order. Only who records in that looks at it.
+    pub(crate) stand: [UnsafeCell<[Stand; MIPS]>; 2],
 }
 
-// SAFETY: `stand` belongs to the one thread that records; everything else is shared safely.
+// SAFETY: each of `stand` belongs to the one thread that records in its order; everything else is shared safely.
 unsafe impl Sync for Resource {}
 unsafe impl Send for Resource {}
 
@@ -129,7 +129,7 @@ impl Resource {
             texels: Mutex::new(Vec::new()),
             parts: Mutex::new(Vec::new()),
             // (It was made with contents, or cleared: its first use is to find them.)
-            stand: UnsafeCell::new([Stand { now: read.into(), since: 0, last: 0 }; MIPS]),
+            stand: [const { () }; 2].map(|_| UnsafeCell::new([Stand { now: read.into(), since: 0, last: 0 }; MIPS])),
         }
     }
 
