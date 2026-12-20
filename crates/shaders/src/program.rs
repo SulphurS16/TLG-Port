@@ -146,6 +146,8 @@ pub struct Program {
     pub embedded_at: u32,
     pub resources: Vec<Resource>,
     pub vertex_inputs: Vec<VertexInput>,
+    /// Vertex programs: the user registers that get the draw's base vertex and its base instance.
+    pub bases: [u8; 2],
     pub exports: Vec<Parameter>,
     pub pixel_inputs: Vec<Parameter>,
     pub inputs: Vec<Value>,
@@ -162,10 +164,11 @@ pub mod register {
     pub const RSRC2: usize = 3;
     /// Vertex: PA_CL_VS_OUT_CNTL.
     pub const VS_OUT: usize = 6;
-    /// Pixel: SPI_SHADER_Z_FORMAT, SPI_SHADER_COL_FORMAT, SPI_PS_INPUT_ADDR, DB_SHADER_CONTROL.
+    /// Pixel: SPI_SHADER_Z_FORMAT, SPI_SHADER_COL_FORMAT, SPI_PS_INPUT_ADDR, SPI_BARYC_CNTL, DB_SHADER_CONTROL.
     pub const Z_FORMAT: usize = 4;
     pub const COL_FORMAT: usize = 5;
     pub const INPUT_ADDR: usize = 7;
+    pub const BARYC_CONTROL: usize = 9;
     pub const DB_CONTROL: usize = 10;
     /// Compute: threads per group in x; y and z follow.
     pub const THREADS: usize = 4;
@@ -223,7 +226,9 @@ impl Program {
     /// The size of the file at `d` from its own headers, for a program in memory whose size isn't known.
     pub fn size(d: &[u8]) -> Option<usize> {
         if d.starts_with(b"JSSB") {
-            return (0..*d.get(5)? as usize).map(|i| Some(u32_at(d, 12 + i * 8)? as usize + u16_at(d, 10 + i * 8)? as usize)).collect::<Option<Vec<_>>>()?.into_iter().max();
+            // (The forms lie one after the other, each at a multiple of 8, and so does the end.)
+            let ends = (0..*d.get(5)? as usize).map(|i| Some((u32_at(d, 12 + i * 8)? as usize + u16_at(d, 10 + i * 8)? as usize).next_multiple_of(8)));
+            return ends.collect::<Option<Vec<_>>>()?.into_iter().max();
         }
         let r = Layout::of(d)?.names;
         let io = u32_at(d, r + 16)?;
@@ -290,9 +295,12 @@ impl Program {
         let table = l.info.checked_sub(chunk + slots * 4)?;
         let usage: Vec<Usage> = d.get(table..table + slots * 4)?.chunks_exact(4).map(|b| Usage { kind: b[0], slot: b[1], register: b[2], flags: b[3] }).collect();
         let mut o = if slots == 0 { counts + 4 } else { find(hb, &d[table..table + slots * 4], 8)? + slots * 4 };
-        let (mut vertex_inputs, mut exports, mut pixel_inputs) = (vec![], vec![], vec![]);
+        let (mut vertex_inputs, mut exports, mut pixel_inputs, mut bases) = (vec![], vec![], vec![], [0; 2]);
         match stage {
             Stage::Vertex => {
+                // (The byte after the counts and the mode: a register in each half.)
+                let b = *hb.get(counts + 3)?;
+                bases = [b & 15, b >> 4];
                 for _ in 0..*hb.get(counts)? {
                     let b = hb.get(o..o + 4)?;
                     vertex_inputs.push(VertexInput { semantic: b[0], vgpr: b[1], components: b[2] });
@@ -361,7 +369,7 @@ impl Program {
         }
         let outputs = inputs.split_off((io & 255) as usize);
         let embedded_at = (l.info + 28 - l.code) as u32;
-        Some(Ok(Program { stage, code, registers: h.get(2..)?.to_vec(), usage, embedded, embedded_at, resources, vertex_inputs, exports, pixel_inputs, inputs, outputs, samplers }))
+        Some(Ok(Program { stage, code, registers: h.get(2..)?.to_vec(), usage, embedded, embedded_at, resources, vertex_inputs, bases, exports, pixel_inputs, inputs, outputs, samplers }))
     }
 
     /// The reflection's record of a slot.

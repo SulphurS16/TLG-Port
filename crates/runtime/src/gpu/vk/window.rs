@@ -665,6 +665,21 @@ unsafe fn remember_size(hwnd: HWND) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if BEHIND.load(Ordering::Relaxed) {
+        match msg {
+            // Whatever moves it or shows it: it goes behind all others.
+            WM_WINDOWPOSCHANGING => {
+                // SAFETY: the message's own structure, meant to be changed.
+                let p = unsafe { &mut *(lp as *mut WINDOWPOS) };
+                p.hwndInsertAfter = HWND_BOTTOM;
+                p.flags = p.flags & !SWP_NOZORDER | SWP_NOACTIVATE;
+                return 0;
+            }
+            WM_MOUSEACTIVATE => return MA_NOACTIVATEANDEAT as LRESULT,
+            WM_INPUT | WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => return 0,
+            _ => {}
+        }
+    }
     match msg {
         WM_CLOSE => {
             CLOSED.store(true, Ordering::SeqCst);
@@ -802,6 +817,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
+/// Test runs (`--behind`): the window lies behind all others, is never
+/// activated and reads neither mouse nor keyboard.
+pub static BEHIND: AtomicBool = AtomicBool::new(false);
+
 /// Creates the window on a dedicated thread (in the display mode of the
 /// settings) and waits until it exists.
 pub fn create(title: &str) -> Result<&'static Window, String> {
@@ -852,8 +871,9 @@ pub fn create(title: &str) -> Result<&'static Window, String> {
             let (cw, ch) = windowed_client(&m);
             let t = wide(&title);
             // Created hidden at the monitor's work area, sized for its DPI below.
+            let behind = BEHIND.load(Ordering::Relaxed);
             let hwnd = CreateWindowExW(
-                0,
+                if behind { WS_EX_NOACTIVATE } else { 0 },
                 class.as_ptr(),
                 t.as_ptr(),
                 WINDOWED_STYLE,
@@ -872,7 +892,7 @@ pub fn create(title: &str) -> Result<&'static Window, String> {
             }
             // Raw mouse input (generic desktop page, mouse usage) for this window.
             let dev = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: 0, hwndTarget: hwnd };
-            if RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) == 0 {
+            if !behind && RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) == 0 {
                 crate::warn!("raw mouse input unavailable: mouse look disabled");
             }
             let (fw, fh) = frame_for_client(hwnd, cw, ch);
@@ -887,13 +907,17 @@ pub fn create(title: &str) -> Result<&'static Window, String> {
                 m.rect.bottom - m.rect.top,
                 GetDpiForWindow(hwnd)
             );
-            apply_mode(hwnd, s.display_mode);
+            apply_mode(hwnd, if behind { DisplayMode::Windowed } else { s.display_mode });
             let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             GetClientRect(hwnd, &mut r);
             CLIENT_W.store((r.right - r.left).max(1) as u32, Ordering::Relaxed);
             CLIENT_H.store((r.bottom - r.top).max(1) as u32, Ordering::Relaxed);
-            ShowWindow(hwnd, SW_SHOW);
-            SetForegroundWindow(hwnd);
+            if behind {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            } else {
+                ShowWindow(hwnd, SW_SHOW);
+                SetForegroundWindow(hwnd);
+            }
             let _ = tx.send(Ok((hwnd as isize, hinst as isize)));
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {

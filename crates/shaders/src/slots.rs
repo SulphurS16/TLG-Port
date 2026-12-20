@@ -1,8 +1,10 @@
 //! From descriptors in registers to slots: what each resource access of a program's code refers to.
 
 use crate::program::{Program, ResourceKind, STRUCTURE, usage};
-use crate::{Dim, Num, region};
+use crate::{Dim, Num, Options, region};
 use gcn::analysis::{Plan, Prov, Ptr, ResKind};
+use gcn::{Enc, Inst};
+use std::collections::HashMap;
 
 /// What an index in the push constants points to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -58,6 +60,8 @@ pub(crate) struct Map {
     pub of: Vec<Slot>,
     /// Samplers the program makes itself, as the console's descriptors: table slots from `FIXED_SAMPLERS` on.
     pub samplers: Vec<[u32; 4]>,
+    /// Table entries of the append counters, by the instructions that count.
+    pub counters: HashMap<u32, usize>,
 }
 
 /// The first table slot of samplers that stand in the program itself and not in a slot of the engine's (`Shader::samplers`).
@@ -141,15 +145,26 @@ pub(crate) fn named(p: &Program, kind: u8, slot: u32) -> Option<&crate::program:
     }
 }
 
-/// Which typed slots are converted by the format that is bound (`Options::texels`, `Options::rw_texels`).
-pub(crate) struct Converted {
-    pub read: u128,
-    pub written: u16,
+/// The typed slots (read, written) the program also reads, writes or counts in as plain words: then their format can only be one
+/// of whole words, and the device has nothing to convert.
+fn plain(p: &Program, code: &[Inst], plan: &Plan) -> (u128, u16) {
+    let (mut read, mut written) = (0, 0);
+    for i in code.iter().filter(|i| i.enc == Enc::Mubuf && i.op >= 8) {
+        let Some(&(r, _)) = plan.inst_res.get(&i.pc) else { continue };
+        match origin(p, &plan.resources[r].dwords) {
+            Ok(Origin::Slot(usage::RESOURCE, s)) => read |= 1u128 << (s & 127),
+            Ok(Origin::Slot(usage::RW_RESOURCE, s)) => written |= 1u16 << (s & 15),
+            _ => {}
+        }
+    }
+    (read, written)
 }
 
-pub(crate) fn map(p: &Program, plan: &Plan, converted: &Converted) -> Result<Map, String> {
+pub(crate) fn map(p: &Program, code: &[Inst], plan: &Plan, o: &Options) -> Result<Map, String> {
     let reg = region(p.stage);
-    let mut m = Map { table: Vec::new(), constants: Vec::new(), of: Vec::new(), samplers: Vec::new() };
+    let (read, written) = plain(p, code, plan);
+    let (read, written) = (o.texels & !read, o.rw_texels & !written);
+    let mut m = Map { table: Vec::new(), constants: Vec::new(), of: Vec::new(), samplers: Vec::new(), counters: HashMap::new() };
     let entry = |m: &mut Map, kind: EntryKind, slot: u32, stride: u32| -> Slot {
         let e = Entry { kind, slot: slot as u8, stride };
         Slot::Entry(m.table.iter().position(|x| *x == e).unwrap_or_else(|| {
@@ -198,8 +213,8 @@ pub(crate) fn map(p: &Program, plan: &Plan, converted: &Converted) -> Result<Map
                 let what = match (x.kind, r.kind) {
                     (ResourceKind::Texture(d), ResKind::Image) => EntryKind::Texture(d, num),
                     (ResourceKind::RwTexture(d), ResKind::Image) => EntryKind::RwTexture(d, num),
-                    (ResourceKind::Typed, ResKind::Buffer) if converted.read >> slot & 1 != 0 => EntryKind::Texels(num),
-                    (ResourceKind::RwTyped, ResKind::Buffer) if converted.written >> slot & 1 != 0 => EntryKind::RwTexels(num),
+                    (ResourceKind::Typed, ResKind::Buffer) if read >> slot & 1 != 0 => EntryKind::Texels(num),
+                    (ResourceKind::RwTyped, ResKind::Buffer) if written >> slot & 1 != 0 => EntryKind::RwTexels(num),
                     (ResourceKind::Typed | ResourceKind::Structured | ResourceKind::Bytes, ResKind::Buffer) => EntryKind::Buffer,
                     (ResourceKind::RwTyped | ResourceKind::RwStructured | ResourceKind::RwBytes | ResourceKind::Append | ResourceKind::Consume, ResKind::Buffer) => EntryKind::RwBuffer,
                     (k, a) => return Err(format!("slot {slot} is a {k:?}, used as a {a:?}")),
@@ -214,8 +229,15 @@ pub(crate) fn map(p: &Program, plan: &Plan, converted: &Converted) -> Result<Map
         };
         m.of.push(s);
     }
-    for u in p.usage.iter().filter(|u| u.kind == usage::COUNTER_RANGE) {
-        entry(&mut m, EntryKind::Counter, u.slot as u32, 0);
+    // Append buffers: the hardware finds a buffer's counter by its slot, four bytes each, in the instruction's offset.
+    for i in code.iter().filter(|i| i.enc == Enc::Ds && i.ds_gds()) {
+        let at = i.ds_offset0() | i.ds_offset1() << 8;
+        let slot = at / 4;
+        if p.resource(slot, |k| matches!(k, ResourceKind::Append | ResourceKind::Consume)).is_none() || at % 4 != 0 {
+            return Err(format!("{:#x}: a counter at {at}, where no append buffer has one", i.pc));
+        }
+        let Slot::Entry(k) = entry(&mut m, EntryKind::Counter, slot, 0) else { unreachable!() };
+        m.counters.insert(i.pc, k);
     }
     if m.table.len() as u32 > reg.words * 2 {
         return Err(format!("{} table entries, room for {}", m.table.len(), reg.words * 2));

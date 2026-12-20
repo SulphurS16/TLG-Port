@@ -23,10 +23,12 @@
 //! size from the declared type (`Entry::stride`). Where the bound format is another one, the renderer asks for the slot to be
 //! converted by its format (`Options::texels`, `Options::rw_texels`).
 
+mod emit;
 mod listing;
 pub mod program;
 mod slots;
 
+pub use emit::translate;
 pub use listing::listing;
 pub use program::{Program, ResourceKind, Stage};
 pub use slots::{Constants, Entry, EntryKind, FIXED_SAMPLERS};
@@ -163,9 +165,4 @@ pub struct Shader {
     pub lanes: u32,
     /// Anything here counts as a failure.
     pub warnings: Vec<String>,
-}
-
-/// Translates a program.
-pub fn translate(_p: &Program, _o: &Options) -> Result<Shader, String> {
-    Err("the translation itself isn't built yet".into())
 }

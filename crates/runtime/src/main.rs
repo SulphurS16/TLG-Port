@@ -155,6 +155,8 @@ fn parse_args() -> Config {
             "--lenient" => lenient = true,
             "--debug" => debug = true,
             "--headless" => headless = true,
+            // Test runs: a window behind all others, without the focus and without any device.
+            "--behind" => gpu::vk::window::BEHIND.store(true, std::sync::atomic::Ordering::Relaxed),
             // A development checkout's root (its `local\` holds everything).
             "--root" => {
                 let local = PathBuf::from(args.next().expect("--root needs a path")).join("local");
@@ -989,7 +991,7 @@ fn main() {
     };
     // The renderer runs whether or not frames reach a window: headless runs (and a
     // window that could not be shown) render offscreen; screenshots still work.
-    controllers::NONE_READ.store(cfg.headless, std::sync::atomic::Ordering::Relaxed);
+    controllers::NONE_READ.store(cfg.headless || gpu::vk::window::BEHIND.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
     if !cfg.headless {
         let title = format!("The Last Guardian - tlg {}{}", env!("CARGO_PKG_VERSION"), if cfg.safe_mode { " (safe mode)" } else { "" });
         if let Err(e) = gpu::vk::present::init(&title) {
