@@ -57,7 +57,8 @@ struct Block {
 pub(crate) struct Allocator {
     props: vk::PhysicalDeviceMemoryProperties,
     blocks: Mutex<Vec<Option<Block>>>,
-    direct: u64,
+    /// The most taken from video memory the processor writes directly: less once the device has refused some, since others share it.
+    direct: std::sync::atomic::AtomicU64,
     /// Buffers may be asked for their addresses.
     addresses: bool,
     used: std::sync::atomic::AtomicU64,
@@ -73,7 +74,7 @@ unsafe impl Sync for Allocator {}
 impl Allocator {
     pub fn new(props: vk::PhysicalDeviceMemoryProperties, addresses: bool, direct: u64) -> Allocator {
         let most = std::env::var("GPU_BUDGET_MIB").ok().and_then(|v| v.parse::<u64>().ok()).map_or(u64::MAX, |m| m << 20);
-        Allocator { props, blocks: Mutex::new(Vec::new()), direct, addresses, used: Default::default(), direct_used: Default::default(), video_used: Default::default(), most }
+        Allocator { props, blocks: Mutex::new(Vec::new()), direct: direct.into(), addresses, used: Default::default(), direct_used: Default::default(), video_used: Default::default(), most }
     }
 
     pub fn used(&self) -> (u64, u64) {
@@ -92,7 +93,8 @@ impl Allocator {
     /// Memory types fit for a kind, best first.
     fn types(&self, kind: Kind, bits: u32) -> Vec<u32> {
         use vk::MemoryPropertyFlags as F;
-        let direct_left = self.direct.saturating_sub(self.direct_used.load(std::sync::atomic::Ordering::Relaxed)) > self.direct / 4;
+        let direct = self.direct.load(std::sync::atomic::Ordering::Relaxed);
+        let direct_left = direct.saturating_sub(self.direct_used.load(std::sync::atomic::Ordering::Relaxed)) > direct / 4;
         let mut l: Vec<(i32, u32)> = self
             .props
             .memory_types_as_slice()
@@ -188,6 +190,9 @@ impl Allocator {
                 Ok(m) => m,
                 Err(e) => {
                     gpu_log!(1, "memory type {ty}: {} MiB refused ({e})", bytes >> 20);
+                    if direct {
+                        self.direct.store(self.direct_used.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
+                    }
                     return Ok(None);
                 }
             };

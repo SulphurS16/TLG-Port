@@ -135,6 +135,11 @@ impl Format {
         })
     }
 
+    /// The same, if this is one of the two.
+    pub fn srgb_twins(self) -> Option<(Format, Format)> {
+        self.srgb_pair().filter(|p| self == p.0 || self == p.1)
+    }
+
     pub fn is_srgb(self) -> bool {
         self.srgb_pair().is_some_and(|p| p.1 == self)
     }
@@ -142,5 +147,20 @@ impl Format {
     /// Rows of blocks (or texels) and bytes per row for a size in texels.
     pub fn rows(self, width: u32, height: u32) -> (u32, u32) {
         if self.is_block() { (height.div_ceil(4), width.div_ceil(4) * self.bytes()) } else { (height, width * self.bytes()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn twins_are_the_two_themselves() {
+        assert_eq!(Format(28).srgb_twins(), Some((Format(28), Format(29))));
+        assert_eq!(Format(29).srgb_twins(), Some((Format(28), Format(29))));
+        // Neither the family without a type nor its other members.
+        assert_eq!(Format(27).srgb_twins(), None);
+        assert_eq!(Format(31).srgb_twins(), None);
+        assert_eq!(Format(87).srgb_twins(), Some((Format(87), Format(91))));
     }
 }

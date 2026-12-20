@@ -2,6 +2,7 @@
 
 use super::memory::{Kind, Memory};
 use super::{Garbage, Gpu, err};
+use crate::gpu_log;
 use crate::{Compare, Filter, Format, FormatClass, ImageDesc, ImageKind, SamplerDesc, ViewDesc, ViewKind, Wrap, usage};
 use ash::vk;
 use parking_lot::Mutex;
@@ -42,6 +43,14 @@ pub struct Image {
     /// The format it was made with.
     pub(crate) format: vk::Format,
     pub(crate) aspect: vk::ImageAspectFlags,
+}
+
+impl Image {
+    /// Whether it was made for views of this format too.
+    fn sees(&self, f: Format) -> bool {
+        let (a, b) = (self.desc.format.color(), f.color());
+        a == b || self.desc.format.is_typeless() && a.family() == b.family() || a.srgb_twins().is_some_and(|p| b == p.0 || b == p.1)
+    }
 }
 
 /// A view of an image, with its places in the table (0xFFFF: none).
@@ -260,12 +269,9 @@ impl Gpu {
             flags |= vk::ImageCreateFlags::CUBE_COMPATIBLE;
         }
         // Other members of the family its views may name: the sRGB twin alone, unless it was made without a type.
-        let list: Vec<vk::Format> = if depth {
-            vec![]
-        } else if let (Some((a, b)), false) = (d.format.srgb_pair(), d.format.is_typeless()) {
-            vec![vk_format(a), vk_format(b)]
-        } else {
-            vec![]
+        let list: Vec<vk::Format> = match d.format.srgb_twins() {
+            Some((a, b)) if !depth => vec![vk_format(a), vk_format(b)],
+            _ => vec![],
         };
         let mutable = !depth && (d.format.is_typeless() || !list.is_empty());
         if mutable {
@@ -315,6 +321,9 @@ impl Gpu {
         let format = if depth { i.format } else { vk_format(d.format.color()) };
         if format == vk::Format::UNDEFINED {
             return Err(format!("no format for a view of {:?}", d.format));
+        }
+        if !depth && !i.sees(d.format) {
+            gpu_log!(1, "an image made as {:?} ({}x{}, usage {}) is seen as {:?}", i.desc.format, i.desc.width, i.desc.height, i.desc.usage, d.format);
         }
         let target = d.usage & (usage::COLOR | usage::DEPTH) != 0;
         let aspect = match (depth, target, d.stencil) {
