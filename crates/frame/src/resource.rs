@@ -202,14 +202,14 @@ impl Resource {
         Ok(v)
     }
 
-    /// The table's number for part of a buffer as plain words, made on first use.
+    /// The table's number for part of a buffer as plain words, made on first use. Programs count its elements by its size, so
+    /// that is exactly what is asked for.
     pub fn words(&self, gpu: &'static Gpu, offset: u64, size: u64) -> Result<u32, String> {
         let b = self.raw_buffer().ok_or("an image where a buffer belongs")?;
-        let whole = self.buffer.is_some_and(|d| offset == 0 && size >= d.size as u64);
-        if whole && b.index != u32::MAX {
+        if offset == 0 && size == b.size && b.index != u32::MAX {
             return Ok(b.index);
         }
-        let k = (offset, if whole { b.size } else { size });
+        let k = (offset, size);
         let mut g = self.parts.lock();
         if let Some(p) = g.iter().find(|p| p.0 == k) {
             return Ok(p.1);
@@ -217,7 +217,7 @@ impl Resource {
         if offset % gpu.caps.storage_align.max(4) != 0 || offset >= b.size || size == 0 {
             return Err(format!("{size} bytes from byte {offset} of a buffer of {} can't be bound", b.size));
         }
-        let n = gpu.storage_place(b, offset, k.1)?;
+        let n = gpu.storage_place(b, offset, size)?;
         g.push((k, n, gpu));
         Ok(n)
     }
