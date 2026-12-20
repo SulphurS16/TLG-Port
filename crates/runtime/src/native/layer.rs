@@ -78,6 +78,8 @@ pub struct Layer {
     read: String,
     said: HashMap<String, u32>,
     pub counts: Counts,
+    /// The dispatch at hand is one the engine waits for at once (only its line says so: ours come in order by what they touch).
+    waits: bool,
 }
 
 /// Since the start: draws and dispatches recorded, draws only the engine or only we made, buffers written by the processor.
@@ -105,6 +107,7 @@ pub fn begin(rec: Recorder) {
         read: String::new(),
         said: HashMap::new(),
         counts: Counts::default(),
+        waits: false,
     });
 }
 
@@ -413,7 +416,7 @@ impl Layer {
             Some((o, at)) => Some((held(o)?.get().ok_or("constants as arguments")?, at)),
             None => None,
         };
-        self.note(|l| format!("dispatch {} {groups:?}{}{}", p.name, if indirect.is_some() { " indirect" } else { "" }, l.read));
+        self.note(|l| format!("dispatch {} {groups:?}{}{}{}", p.name, if indirect.is_some() { " indirect" } else { "" }, l.read, if l.waits { " and waits" } else { "" }));
         self.counts.dispatches += 1;
         self.rec.dispatch(p, &self.words, &self.constants, &self.uses, groups, indirect);
         Ok(())
@@ -732,33 +735,36 @@ extern "sysv64" fn clear_depth(c: u64, view: u64, flags: u32, stencil: u32, dept
 }
 
 /// Ours first: the engine forgets the counts a dispatch began with.
-fn dispatched(s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>) {
+fn dispatched(s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>, waits: bool) {
     if !inside() && (indirect.is_some() || groups[0] != 0) {
-        record("a dispatch", |l| l.dispatch(s, program, groups, indirect));
+        record("a dispatch", |l| {
+            l.waits = waits;
+            l.dispatch(s, program, groups, indirect)
+        });
     }
 }
 extern "sysv64" fn dispatch_wait(c: u64, x: u32, y: u32, z: u32) {
-    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None);
+    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None, true);
     let _w = within();
     own::dispatch_wait()(c, x, y, z);
 }
 extern "sysv64" fn dispatch(c: u64, x: u32, y: u32, z: u32) {
-    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None);
+    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None, false);
     let _w = within();
     own::dispatch()(c, x, y, z);
 }
 extern "sysv64" fn dispatch_indirect(c: u64, buffer: u64, offset: u32) {
-    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [0; 3], Some((Obj(buffer), offset)));
+    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [0; 3], Some((Obj(buffer), offset)), false);
     let _w = within();
     own::dispatch_indirect()(c, buffer, offset);
 }
 extern "sysv64" fn async_dispatch_wait(c: u64, x: u32, y: u32, z: u32) {
-    dispatched(Compute(c).slots(), Compute(c).program(), [x, y, z], None);
+    dispatched(Compute(c).slots(), Compute(c).program(), [x, y, z], None, true);
     let _w = within();
     own::async_dispatch_wait()(c, x, y, z);
 }
 extern "sysv64" fn async_dispatch(c: u64, x: u32, y: u32, z: u32) {
-    dispatched(Compute(c).slots(), Compute(c).program(), [x, y, z], None);
+    dispatched(Compute(c).slots(), Compute(c).program(), [x, y, z], None, false);
     let _w = within();
     own::async_dispatch()(c, x, y, z);
 }

@@ -49,7 +49,7 @@ fn folder(name: &str) -> Option<PathBuf> {
     Some(d)
 }
 
-/// Has every image that is drawn to or written copied out as it is at this place of the list: its largest level, the first
+/// Has every image that is drawn to or ever written copied out as it is at this place of the list: its largest level, the first
 /// layers, slices of volumes. Named by where it lies in the game's memory, as the old renderer names its own.
 pub fn take(l: &mut Layer) -> Vec<Shot> {
     let mut out = Vec::new();
@@ -57,7 +57,8 @@ pub fn take(l: &mut Layer) -> Vec<Shot> {
     all.sort_by_key(|h| h.memory);
     for h in all {
         let Some(r) = h.get() else { continue };
-        let Some(t) = r.texture.filter(|t| t.bind & (bind::TARGET | bind::DEPTH | bind::UNORDERED) != 0 && t.samples <= 1) else { continue };
+        // (With textures the processor or a copy has written after they were made.)
+        let Some(t) = r.texture.filter(|t| (t.bind & (bind::TARGET | bind::DEPTH | bind::UNORDERED) != 0 || r.followed()) && t.samples <= 1) else { continue };
         let f = if r.is_depth() { t.format.depth() } else { t.format };
         let (rows, row) = f.rows(t.width, t.height);
         // (Depth comes out alone, as its own 32 or 16 bits.)
