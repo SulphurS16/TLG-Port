@@ -1,0 +1,11 @@
+[package]
+name = "gpu"
+version = "0.1.0"
+description = "A thin layer over the system's graphics interface (Vulkan 1.3 now): memory, images, one table of resources, pipelines, recording, presenting"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["std", "loaded", "debug"] }
+parking_lot = "0.12"

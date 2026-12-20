@@ -1,0 +1,12 @@
+[package]
+name = "frame"
+version = "0.1.0"
+description = "Direct3D 11's model for games that record a frame on one thread: a tape of it, put in order by what each step touches, and made into the card's commands on other threads"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpu = { path = "../gpu" }
+shaders = { path = "../shaders" }
+parking_lot = "0.12"

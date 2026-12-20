@@ -1,0 +1,269 @@
+//! Programs and pipelines.
+
+use super::resources::{compare, vk_format};
+use super::{Garbage, Gpu, err};
+use crate::{Blend, Format, FormatClass, PipelineDesc, Topology};
+use ash::vk;
+use std::sync::Arc;
+
+pub struct Module {
+    gpu: &'static Gpu,
+    pub(crate) raw: vk::ShaderModule,
+}
+
+impl Drop for Module {
+    fn drop(&mut self) {
+        // SAFETY: pipelines don't need their modules once made.
+        unsafe { self.gpu.dev.destroy_shader_module(self.raw, None) };
+    }
+}
+
+pub struct Pipeline {
+    gpu: &'static Gpu,
+    pub(crate) raw: vk::Pipeline,
+    pub(crate) compute: bool,
+    /// What it was joined from: the interface has that live as long.
+    parts: Vec<Arc<Part>>,
+}
+
+impl Drop for Pipeline {
+    fn drop(&mut self) {
+        self.gpu.retire(Garbage::Pipeline(self.raw, std::mem::take(&mut self.parts)));
+    }
+}
+
+/// A part of pipelines, made before what it is joined with is known (`Caps::parts`).
+pub struct Part {
+    gpu: &'static Gpu,
+    raw: vk::Pipeline,
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        // SAFETY: pipelines joined from it hold it; none is ever recorded itself.
+        unsafe { self.gpu.dev.destroy_pipeline(self.raw, None) };
+    }
+}
+
+type Lib = vk::GraphicsPipelineLibraryFlagsEXT;
+
+/// Uniform buffers pushed with each draw.
+pub(crate) const CONSTANTS: u32 = 32;
+
+pub(crate) fn constants_layout(dev: &ash::Device) -> Result<vk::DescriptorSetLayout, String> {
+    let b: Vec<_> = (0..CONSTANTS).map(|i| vk::DescriptorSetLayoutBinding::default().binding(i).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::ALL)).collect();
+    // SAFETY: plain object creation.
+    err("constants layout", unsafe { dev.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR).bindings(&b), None) })
+}
+
+fn factor(f: u8) -> vk::BlendFactor {
+    use vk::BlendFactor as F;
+    match f {
+        1 => F::ZERO,
+        2 => F::ONE,
+        3 => F::SRC_COLOR,
+        4 => F::ONE_MINUS_SRC_COLOR,
+        5 => F::SRC_ALPHA,
+        6 => F::ONE_MINUS_SRC_ALPHA,
+        7 => F::DST_ALPHA,
+        8 => F::ONE_MINUS_DST_ALPHA,
+        9 => F::DST_COLOR,
+        10 => F::ONE_MINUS_DST_COLOR,
+        11 => F::SRC_ALPHA_SATURATE,
+        14 => F::CONSTANT_COLOR,
+        15 => F::ONE_MINUS_CONSTANT_COLOR,
+        16 => F::SRC1_COLOR,
+        17 => F::ONE_MINUS_SRC1_COLOR,
+        18 => F::SRC1_ALPHA,
+        19 => F::ONE_MINUS_SRC1_ALPHA,
+        _ => F::ONE,
+    }
+}
+
+fn operation(o: u8) -> vk::BlendOp {
+    match o {
+        2 => vk::BlendOp::SUBTRACT,
+        3 => vk::BlendOp::REVERSE_SUBTRACT,
+        4 => vk::BlendOp::MIN,
+        5 => vk::BlendOp::MAX,
+        _ => vk::BlendOp::ADD,
+    }
+}
+
+fn blend(b: &Blend) -> vk::PipelineColorBlendAttachmentState {
+    vk::PipelineColorBlendAttachmentState {
+        blend_enable: b.enable as u32,
+        src_color_blend_factor: factor(b.color[0]),
+        dst_color_blend_factor: factor(b.color[1]),
+        color_blend_op: operation(b.color[2]),
+        src_alpha_blend_factor: factor(b.alpha[0]),
+        dst_alpha_blend_factor: factor(b.alpha[1]),
+        alpha_blend_op: operation(b.alpha[2]),
+        color_write_mask: vk::ColorComponentFlags::from_raw(b.mask as u32 & 15),
+    }
+}
+
+impl Gpu {
+    pub fn module(&'static self, spirv: &[u32]) -> Result<Module, String> {
+        // `GPU_COLD=1`: as on a first start. No cache, the driver's own included, knows these words (the third one says which
+        // tool made them, nothing else).
+        static COLD: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        let cold = COLD.get_or_init(|| std::env::var("GPU_COLD").is_ok_and(|v| v == "1").then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs() as u32)));
+        let mut marked = Vec::new();
+        let spirv = match cold {
+            Some(n) if spirv.len() > 5 => {
+                marked.extend_from_slice(spirv);
+                marked[2] = *n;
+                &marked[..]
+            }
+            _ => spirv,
+        };
+        // SAFETY: the words come from this port's own translators, checked by the validator in development.
+        let raw = err("program", unsafe { self.dev.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(spirv), None) })?;
+        Ok(Module { gpu: self, raw })
+    }
+
+    /// `lanes`: how many have to run together (0: whatever the device likes).
+    pub fn compute(&'static self, m: &Module, lanes: u32) -> Result<Pipeline, String> {
+        let mut size = vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo::default().required_subgroup_size(lanes);
+        let mut stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(m.raw).name(c"main");
+        if lanes != 0 && self.caps.lanes.0 != self.caps.lanes.1 && (self.caps.lanes.0..=self.caps.lanes.1).contains(&lanes) {
+            stage = stage.push_next(&mut size);
+        }
+        let info = [vk::ComputePipelineCreateInfo::default().stage(stage).layout(self.layout)];
+        // SAFETY: plain object creation.
+        let p = unsafe { self.dev.create_compute_pipelines(self.cache, &info, None) }.map_err(|e| format!("compute pipeline: {}", e.1))?;
+        Ok(Pipeline { gpu: self, raw: p[0], compute: true, parts: vec![] })
+    }
+
+    /// A whole pipeline, made in one piece.
+    pub fn graphics(&'static self, d: &PipelineDesc) -> Result<Pipeline, String> {
+        Ok(Pipeline { gpu: self, raw: self.make(d, None)?, compute: false, parts: vec![] })
+    }
+
+    /// The layout of vertices, made ready for pipelines to be joined from parts. Of `d` only the layout and the topology count.
+    pub fn part_input(&'static self, d: &PipelineDesc) -> Result<Part, String> {
+        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::VERTEX_INPUT_INTERFACE))? })
+    }
+    /// The programs before the rasterizer, with the size of patches, wireframe and the clamping of depth.
+    pub fn part_front(&'static self, d: &PipelineDesc) -> Result<Part, String> {
+        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::PRE_RASTERIZATION_SHADERS))? })
+    }
+    /// The pixel program (or that there is none).
+    pub fn part_pixel(&'static self, d: &PipelineDesc) -> Result<Part, String> {
+        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::FRAGMENT_SHADER))? })
+    }
+    /// The targets' formats, samples and blending.
+    pub fn part_output(&'static self, d: &PipelineDesc) -> Result<Part, String> {
+        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::FRAGMENT_OUTPUT_INTERFACE))? })
+    }
+    /// One pipeline of the four kinds of part. `best`: as good as one made in one piece, which takes about as long; a joined one
+    /// is there at once otherwise.
+    pub fn join(&'static self, parts: [Arc<Part>; 4], best: bool) -> Result<Pipeline, String> {
+        let raw = parts.each_ref().map(|p| p.raw);
+        let mut l = vk::PipelineLibraryCreateInfoKHR::default().libraries(&raw);
+        let flags = if best { vk::PipelineCreateFlags::LINK_TIME_OPTIMIZATION_EXT } else { vk::PipelineCreateFlags::empty() };
+        let info = [vk::GraphicsPipelineCreateInfo::default().flags(flags).layout(self.layout).push_next(&mut l)];
+        // SAFETY: plain object creation.
+        let p = unsafe { self.dev.create_graphics_pipelines(self.cache, &info, None) }.map_err(|e| format!("joined pipeline: {}", e.1))?;
+        Ok(Pipeline { gpu: self, raw: p[0], compute: false, parts: parts.into() })
+    }
+
+    /// `part`: which part alone, None for a whole pipeline. What doesn't belong to a part is ignored by the interface's rules.
+    fn make(&self, d: &PipelineDesc, part: Option<Lib>) -> Result<vk::Pipeline, String> {
+        let has = |l: Lib| part.is_none_or(|p| p == l);
+        let mut stages = Vec::new();
+        for (m, s, of) in [
+            (d.vertex, vk::ShaderStageFlags::VERTEX, Lib::PRE_RASTERIZATION_SHADERS),
+            (d.control, vk::ShaderStageFlags::TESSELLATION_CONTROL, Lib::PRE_RASTERIZATION_SHADERS),
+            (d.evaluation, vk::ShaderStageFlags::TESSELLATION_EVALUATION, Lib::PRE_RASTERIZATION_SHADERS),
+            (d.geometry, vk::ShaderStageFlags::GEOMETRY, Lib::PRE_RASTERIZATION_SHADERS),
+            (d.pixel, vk::ShaderStageFlags::FRAGMENT, Lib::FRAGMENT_SHADER),
+        ] {
+            if let (Some(m), true) = (m, has(of)) {
+                stages.push(vk::PipelineShaderStageCreateInfo::default().stage(s).module(m.raw).name(c"main"));
+            }
+        }
+        let attrs: Vec<_> = d.layout.attributes.iter().map(|a| vk::VertexInputAttributeDescription { location: a.location as u32, binding: a.buffer as u32, format: vk_format(a.format), offset: a.offset as u32 }).collect();
+        let binds: Vec<_> =
+            d.layout.buffers.iter().map(|b| vk::VertexInputBindingDescription { binding: b.0 as u32, stride: b.1 as u32, input_rate: if b.2 { vk::VertexInputRate::INSTANCE } else { vk::VertexInputRate::VERTEX } }).collect();
+        let vi = vk::PipelineVertexInputStateCreateInfo::default().vertex_attribute_descriptions(&attrs).vertex_binding_descriptions(&binds);
+        let (topology, points) = match d.topology {
+            Topology::Points => (vk::PrimitiveTopology::POINT_LIST, 0),
+            Topology::Lines => (vk::PrimitiveTopology::LINE_LIST, 0),
+            Topology::LineStrip => (vk::PrimitiveTopology::LINE_STRIP, 0),
+            Topology::Triangles => (vk::PrimitiveTopology::TRIANGLE_LIST, 0),
+            Topology::TriangleStrip => (vk::PrimitiveTopology::TRIANGLE_STRIP, 0),
+            Topology::Patches(n) => (vk::PrimitiveTopology::PATCH_LIST, n as u32),
+        };
+        let ia = vk::PipelineInputAssemblyStateCreateInfo::default().topology(topology);
+        let tess = vk::PipelineTessellationStateCreateInfo::default().patch_control_points(points.max(1));
+        let vp = vk::PipelineViewportStateCreateInfo::default();
+        let rs = vk::PipelineRasterizationStateCreateInfo::default()
+            .polygon_mode(if d.wireframe && self.caps.wide_fill { vk::PolygonMode::LINE } else { vk::PolygonMode::FILL })
+            .depth_clamp_enable(d.clamp_depth)
+            .rasterizer_discard_enable(d.undrawn)
+            .line_width(1.0);
+        let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::from_raw(d.samples.max(1) as u32)).alpha_to_coverage_enable(d.alpha_to_coverage);
+        let ds = vk::PipelineDepthStencilStateCreateInfo::default().max_depth_bounds(1.0);
+        let n = d.colors.iter().rposition(|f| *f != Format::NONE).map_or(0, |i| i + 1);
+        let formats: Vec<_> = d.colors[..n].iter().map(|&f| vk_format(f)).collect();
+        let blends: Vec<_> = (0..n).map(|i| if d.colors[i] == Format::NONE { Default::default() } else { blend(&d.blend[i]) }).collect();
+        let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blends);
+        use vk::DynamicState as D;
+        let dynamic = [
+            D::VIEWPORT_WITH_COUNT,
+            D::SCISSOR_WITH_COUNT,
+            D::CULL_MODE,
+            D::FRONT_FACE,
+            D::PRIMITIVE_TOPOLOGY,
+            D::DEPTH_TEST_ENABLE,
+            D::DEPTH_WRITE_ENABLE,
+            D::DEPTH_COMPARE_OP,
+            D::STENCIL_TEST_ENABLE,
+            D::STENCIL_OP,
+            D::STENCIL_COMPARE_MASK,
+            D::STENCIL_WRITE_MASK,
+            D::STENCIL_REFERENCE,
+            D::DEPTH_BIAS_ENABLE,
+            D::DEPTH_BIAS,
+            D::BLEND_CONSTANTS,
+            D::DEPTH_CLAMP_ENABLE_EXT,
+        ];
+        // (The last one only where the device has it.)
+        let dy = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic[..dynamic.len() - !self.caps.dynamic_clamp as usize]);
+        let depth = vk_format(d.depth);
+        let stencil = if d.depth.class() == FormatClass::DepthStencil { depth } else { vk::Format::UNDEFINED };
+        let mut ri = vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&formats).depth_attachment_format(depth).stencil_attachment_format(stencil);
+        let mut lib = vk::GraphicsPipelineLibraryCreateInfoEXT::default().flags(part.unwrap_or_default());
+        let mut info = vk::GraphicsPipelineCreateInfo::default()
+            .stages(&stages)
+            .vertex_input_state(&vi)
+            .input_assembly_state(&ia)
+            .tessellation_state(&tess)
+            .viewport_state(&vp)
+            .rasterization_state(&rs)
+            .multisample_state(&ms)
+            .depth_stencil_state(&ds)
+            .color_blend_state(&cb)
+            .dynamic_state(&dy)
+            .layout(self.layout)
+            .push_next(&mut ri);
+        if part.is_some() {
+            info = info.flags(vk::PipelineCreateFlags::LIBRARY_KHR | vk::PipelineCreateFlags::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT).push_next(&mut lib);
+        }
+        // SAFETY: plain object creation.
+        let p = unsafe { self.dev.create_graphics_pipelines(self.cache, &[info], None) }.map_err(|e| format!("{}: {}", if part.is_some() { "part of a pipeline" } else { "pipeline" }, e.1))?;
+        Ok(p[0])
+    }
+}
+
+pub(crate) fn stencil_op(o: u8) -> vk::StencilOp {
+    use vk::StencilOp as S;
+    // Direct3D 11's order, less one.
+    [S::KEEP, S::ZERO, S::REPLACE, S::INCREMENT_AND_CLAMP, S::DECREMENT_AND_CLAMP, S::INVERT, S::INCREMENT_AND_WRAP, S::DECREMENT_AND_WRAP][o as usize & 7]
+}
+
+pub(crate) fn compare_index(i: u8) -> vk::CompareOp {
+    compare(crate::Compare::from_index(i as u32))
+}

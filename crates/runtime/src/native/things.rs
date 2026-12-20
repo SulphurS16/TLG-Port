@@ -1,0 +1,646 @@
+//! What we keep for the engine's objects: their native halves. An object has four bytes to spare, where the number of ours stands;
+//! it counts only while the object's own number, which no other ever gets, is the one ours was made for.
+
+use super::js::{self, Dimension, Obj, Shows, kind, usage};
+use super::patch::{rd, wr};
+use super::pixels::Pixels;
+use super::{device, log};
+use crate::gpu::resources::copy_from_guest;
+use frame::{Bound, BufferDesc, Cpu, Program, Resource, Target, TextureDesc, Uses, VERTICES, ViewKey, bind};
+use gpu::{Attribute, Blend, Compare, IDENTITY, RasterState, SamplerDesc, StencilFace, VertexLayout, ViewKind};
+use parking_lot::{Mutex, RwLock};
+use shaders::{Dim, Stage};
+use std::cell::UnsafeCell;
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
+
+/// Where an object keeps the number of ours.
+const NUMBER: u64 = 0x1C;
+
+pub struct Thing {
+    /// The object's own number.
+    serial: u64,
+    /// Of views: the resource and the words that describe it, which the engine changes in place here and there.
+    view: (u64, [u32; 6]),
+    pub what: What,
+}
+
+pub enum What {
+    Resource(Held),
+    /// A shader resource or unordered access view.
+    Shown(Shown),
+    /// A target or depth view, with whether depth and stencil are only tested.
+    Target(Target, bool, bool),
+    Sampler(u32),
+    /// Culling; lines only; depth clamped.
+    Raster(RasterState, bool, bool),
+    Depth(RasterState),
+    Blend(([Blend; 8], bool)),
+    Layout(Laid),
+    Program(Coded),
+    /// It can't be had (said when it was tried).
+    Nothing,
+}
+
+/// A buffer or texture.
+pub struct Held {
+    pub desc: js::Resource,
+    /// None: a buffer of constants, which are copied out of the engine's memory for each frame that uses them.
+    pub resource: Option<Arc<Resource>>,
+    /// Where it lies in the engine's memory, and how long it is.
+    pub memory: u64,
+    pub size: u64,
+    /// A texture's descriptor.
+    pub words: [u32; 8],
+    /// Constants as last copied. (Only the recording touches it.)
+    pub copy: UnsafeCell<Copied>,
+    /// A sum of its contents when it was made, to find who writes where nobody told us.
+    pub sum: AtomicU64,
+    /// The engine asked for its memory to write there, or something recorded has written it.
+    pub written: AtomicBool,
+    /// From a file: whether its contents, loaded after it was made, have arrived here.
+    pub filled: AtomicBool,
+    /// The processor keeps a buffer's address and writes there whenever it likes (the pools of bone matrices); the frame its
+    /// contents were last asked for.
+    pub live: Option<AtomicU64>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Copied {
+    pub frame: u64,
+    pub version: u64,
+    pub at: Bound,
+    /// Where the engine was told to write its next contents, which isn't where its descriptor points, and the version that was for.
+    pub mapped: (u64, u64),
+}
+
+// SAFETY: `copy` belongs to whoever holds the recording.
+unsafe impl Send for Held {}
+unsafe impl Sync for Held {}
+
+impl Held {
+    /// Sees to it that its contents are there. From a file they come after the object; whoever loads them says so, and if
+    /// nobody has, they are there by the time it is first used.
+    pub fn ready(&self) -> Result<(), String> {
+        if self.filled.load(Acquire) || self.filled.swap(true, AcqRel) {
+            return Ok(());
+        }
+        let Some(r) = &self.resource else { return Ok(()) };
+        if self.desc.dimension == Dimension::Buffer {
+            let mut bytes = vec![0u8; self.desc.width as usize];
+            copy_from_guest(&mut bytes, self.memory);
+            self.sum.store(sum(&bytes), Relaxed);
+            return device().upload_buffer(r, 0, &bytes);
+        }
+        let p = pixels(self, &self.words);
+        self.sum.store(sum_of(&p), Relaxed);
+        for layer in 0..self.desc.layers {
+            for mip in 0..self.desc.mips {
+                device().upload_texture(r, mip, layer, |out| p.read(p.t.base, mip, layer, out))?;
+            }
+        }
+        Ok(())
+    }
+    /// `ready`, counted: whoever loaded it could have said so earlier.
+    pub fn first_used(&self) -> Result<(), String> {
+        if !self.filled.load(Acquire) {
+            FILLED_LATE[(self.desc.dimension != Dimension::Buffer) as usize].fetch_add(1, Relaxed);
+            return self.ready();
+        }
+        Ok(())
+    }
+    pub fn get(&self) -> Option<&'static Resource> {
+        self.resource.as_ref().map(fixed)
+    }
+}
+
+/// A resource for as long as it can be named: what drops it hands it to the device, which keeps it until then.
+fn fixed(r: &Arc<Resource>) -> &'static Resource {
+    // SAFETY: see above (`forget`, `frame::Device::bury`).
+    unsafe { &*Arc::as_ptr(r) }
+}
+
+pub struct Shown {
+    pub of: Arc<Resource>,
+    pub shows: Shows,
+    /// Part of a buffer: first byte and size.
+    pub bytes: (u32, u32),
+    /// It has a count of its elements.
+    pub counts: bool,
+    /// Numbers in the device's table plus one, by the shape a program wants; 0: not asked for yet.
+    numbers: [AtomicU32; 10],
+}
+
+const WORDS: usize = 7;
+const TEXELS: usize = 8;
+const STORED_TEXELS: usize = 9;
+
+impl Shown {
+    pub fn resource(&self) -> &'static Resource {
+        fixed(&self.of)
+    }
+    fn number(&self, i: usize, make: impl FnOnce() -> Result<u32, String>) -> Result<u32, String> {
+        match self.numbers[i].load(Relaxed) {
+            0 => {
+                if let Some((h, 0)) = at(self.of.name.load(Relaxed)) {
+                    h.first_used()?;
+                }
+                let n = make()?;
+                if n > u16::MAX as u32 {
+                    return Err(format!("number {n} in a table of 65536"));
+                }
+                self.numbers[i].store(n + 1, Relaxed);
+                Ok(n)
+            }
+            n => Ok(n - 1),
+        }
+    }
+
+    fn key(&self, dim: Dim, stored: bool) -> Result<ViewKey, String> {
+        let Shows::Texture { format, mip, mips, layer, layers, .. } = self.shows else { return Err("a buffer where the program has an image".into()) };
+        let t = self.of.texture.as_ref().ok_or("a buffer where the program has an image")?;
+        let kind = match dim {
+            Dim::D1 | Dim::D2 | Dim::D2Ms => ViewKind::D2,
+            Dim::D2Array => ViewKind::D2Array,
+            Dim::Cube => ViewKind::Cube,
+            Dim::CubeArray => ViewKind::CubeArray,
+            Dim::D3 => ViewKind::D3,
+        };
+        if (kind == ViewKind::D3) != (t.kind == gpu::ImageKind::D3) {
+            return Err(format!("{} where the program has {dim:?}", self.of.say()));
+        }
+        let mip = mip.min(t.mips - 1);
+        let layer = layer.min(t.layers - 1);
+        let layers = match kind {
+            ViewKind::D2 | ViewKind::D3 => 1,
+            ViewKind::Cube => 6,
+            _ => layers.min(t.layers - layer).max(1),
+        };
+        let f = if format == 0 { t.format } else { js::format(format) };
+        let f = match f.srgb_pair() {
+            Some((plain, _)) if stored => plain,
+            _ => f,
+        };
+        Ok(ViewKey {
+            kind,
+            format: f,
+            mip: mip as u16,
+            mips: if stored { 1 } else { mips.min(t.mips - mip).max(1) as u16 },
+            layer: layer as u16,
+            layers: layers as u16,
+            usage: if stored { gpu::usage::STORAGE } else { gpu::usage::SAMPLED } as u8,
+            swizzle: IDENTITY,
+        })
+    }
+
+    /// The number of an image to sample, in the shape a program has it.
+    pub fn sampled(&self, dim: Dim) -> Result<u32, String> {
+        self.number(dim as usize, || Ok(self.of.view(device().gpu, &self.key(dim, false)?)?.sampled))
+    }
+    /// The number of an image to write.
+    pub fn stored(&self, dim: Dim) -> Result<u32, String> {
+        self.number(dim as usize, || Ok(self.of.view(device().gpu, &self.key(dim, true)?)?.storage))
+    }
+    pub fn words(&self) -> Result<u32, String> {
+        self.number(WORDS, || self.of.words(device().gpu, self.bytes.0 as u64, self.bytes.1 as u64))
+    }
+    pub fn texels(&self, stored: bool) -> Result<u32, String> {
+        let Shows::Buffer { format, .. } = self.shows else { return Err("an image where the program has a buffer".into()) };
+        self.number(if stored { STORED_TEXELS } else { TEXELS }, || {
+            let t = self.of.texels(device().gpu, js::format(format), self.bytes.0 as u64, self.bytes.1 as u64)?;
+            Ok(if stored { t.write } else { t.read })
+        })
+    }
+    /// Which levels a use of it touches.
+    pub fn uses(&self, writes: bool) -> Uses {
+        let (mip, mips) = match self.shows {
+            Shows::Texture { mip, mips, .. } => (mip as u16, (mips.min(self.of.mips().saturating_sub(mip)).max(1)) as u16),
+            Shows::Buffer { .. } => (0, 1),
+        };
+        Uses { resource: self.resource(), mip, mips, writes }
+    }
+    /// Whether its format has to convert what a program takes for elements of `stride` bytes of plain words.
+    pub fn converts(&self, stride: u32) -> bool {
+        let Shows::Buffer { format, .. } = self.shows else { return false };
+        let f = js::format(format);
+        // (1 to 8, 15 to 18, 39 to 43: one to four channels of 32 bits.)
+        format != 0 && stride != 0 && !(matches!(f.0, 1..=8 | 15..=18 | 39..=43) && f.bytes() == stride)
+    }
+}
+
+/// An input layout: what it becomes depends on the distances of the elements, which are bound with the buffers.
+pub struct Laid {
+    pub elements: Vec<js::Element>,
+    /// The engine's slots in the order of ours.
+    pub slots: Vec<u32>,
+    made: Mutex<Vec<([u32; VERTICES], Arc<VertexLayout>)>>,
+}
+impl Laid {
+    pub fn with(&self, strides: &[u32; VERTICES]) -> Arc<VertexLayout> {
+        let mut g = self.made.lock();
+        if let Some(l) = g.iter().find(|l| l.0 == *strides) {
+            return l.1.clone();
+        }
+        let place = |slot: u32| self.slots.iter().position(|s| *s == slot).unwrap_or(0);
+        // (The engine hands its buffers over in the order of the elements: an element's number is the program's input.)
+        let l = Arc::new(VertexLayout {
+            attributes: self.elements.iter().enumerate().map(|(i, e)| Attribute { location: i as u8, buffer: place(e.slot) as u8, format: js::format(e.format), offset: e.offset as u16 }).collect(),
+            buffers: self.slots.iter().enumerate().map(|(i, s)| (i as u8, strides[i] as u16, self.elements.iter().any(|e| e.slot == *s && e.instance))).collect(),
+        });
+        g.push((*strides, l.clone()));
+        l
+    }
+}
+
+/// A program, and its forms for slots whose bound format has to convert.
+pub struct Coded {
+    pub program: &'static Arc<Program>,
+    forms: Mutex<Vec<((u128, u16), &'static Arc<Program>)>>,
+    /// The numbers of the samplers that stand in the program itself.
+    samplers: OnceLock<Vec<u32>>,
+}
+impl Coded {
+    pub fn fixed_sampler(&self, i: usize, words: &[[u32; 4]]) -> Result<u32, String> {
+        let l = self.samplers.get_or_init(|| words.iter().map(|w| sampler(&js::sampler_of(w)).unwrap_or(0)).collect());
+        l.get(i).copied().ok_or_else(|| "a sampler the program doesn't have".into())
+    }
+    pub fn form(&self, read: u128, written: u16) -> &'static Arc<Program> {
+        if read == 0 && written == 0 {
+            return self.program;
+        }
+        let mut g = self.forms.lock();
+        if let Some(f) = g.iter().find(|f| f.0 == (read, written)) {
+            return f.1;
+        }
+        let p = device().program_as(self.program, |o| (o.texels, o.rw_texels) = (read, written));
+        g.push(((read, written), p));
+        p
+    }
+}
+
+// --- Finding them -----------------------------------------------------------------------------------------------------------
+
+const PART: usize = 4096;
+type Part = [AtomicPtr<Thing>; PART];
+static PARTS: [AtomicPtr<Part>; 512] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 512];
+/// Numbers given back, and the next one never given out.
+static NUMBERS: Mutex<(Vec<u32>, u32)> = Mutex::new((Vec::new(), 1));
+/// Resources by where they lie: how long they are, their number.
+static PLACES: RwLock<BTreeMap<u64, (u64, u32)>> = RwLock::new(BTreeMap::new());
+/// How many were made later than the object they belong to: by the recording, or by a creator nobody told us of.
+pub static LATE: AtomicU64 = AtomicU64::new(0);
+/// Buffers and textures from files whose contents were fetched only when they were first used.
+pub static FILLED_LATE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+fn place(n: u32) -> Option<&'static AtomicPtr<Thing>> {
+    let p = PARTS.get(n as usize / PART)?.load(Acquire);
+    // SAFETY: parts are kept for good.
+    unsafe { p.as_ref() }.map(|p| &p[n as usize % PART])
+}
+
+fn by_number(n: u32) -> Option<&'static Thing> {
+    // SAFETY: what is taken out of the table is kept until nothing can name it any more.
+    unsafe { place(n)?.load(Acquire).as_ref() }
+}
+
+/// Ours for an object, if it has one.
+#[inline]
+pub fn find(o: Obj) -> Option<&'static Thing> {
+    let t = by_number(o.rd(NUMBER))?;
+    (t.serial == o.serial() && (t.view.0 == 0 || t.view == view_words(o))).then_some(t)
+}
+
+fn view_words(o: Obj) -> (u64, [u32; 6]) {
+    (o.rd(0x30), o.rd(0x40))
+}
+
+/// Ours for an object, made now if nobody has yet.
+pub fn of(o: Obj) -> &'static Thing {
+    find(o).unwrap_or_else(|| {
+        LATE.fetch_add(1, Relaxed);
+        adopt(o)
+    })
+}
+
+/// Makes ours for an object of the engine's.
+pub fn adopt(o: Obj) -> &'static Thing {
+    if matches!(o.kind(), kind::TARGET_VIEW..=kind::UNORDERED_VIEW) {
+        // (One that was changed in place.)
+        forget(o);
+    }
+    let what = make(o).unwrap_or_else(|e| {
+        log(2, &format!("object {:#x} of kind {:#x}: {e}", o.0, o.kind()));
+        What::Nothing
+    });
+    let view = if matches!(o.kind(), kind::TARGET_VIEW..=kind::UNORDERED_VIEW) { view_words(o) } else { (0, [0; 6]) };
+    let held = if let What::Resource(h) = &what { Some((h.memory, h.size)) } else { None };
+    let t = Box::into_raw(Box::new(Thing { serial: o.serial(), view, what }));
+    let n = {
+        let mut g = NUMBERS.lock();
+        g.0.pop().unwrap_or_else(|| {
+            g.1 += 1;
+            g.1 - 1
+        })
+    };
+    if place(n).is_none() {
+        let p: Box<Part> = Box::new([const { AtomicPtr::new(std::ptr::null_mut()) }; PART]);
+        let p = Box::into_raw(p);
+        if PARTS[n as usize / PART].compare_exchange(std::ptr::null_mut(), p, AcqRel, Acquire).is_err() {
+            // SAFETY: never shared. (Another thread was faster.)
+            drop(unsafe { Box::from_raw(p) });
+        }
+    }
+    place(n).expect("a part").store(t, Release);
+    // SAFETY: an object of the engine's, whose four bytes nothing else uses.
+    unsafe { wr(o.0 + NUMBER, n) };
+    if let Some((at, size)) = held.filter(|h| h.0 != 0) {
+        PLACES.write().insert(at, (size, n));
+    }
+    // SAFETY: just made, and in the table.
+    unsafe { &*t }
+}
+
+/// An object goes: so does ours, once no tape can name it.
+pub fn forget(o: Obj) {
+    let n: u32 = o.rd(NUMBER);
+    let Some(t) = by_number(n).filter(|t| t.serial == o.serial()) else { return };
+    if let What::Resource(h) = &t.what {
+        let mut g = PLACES.write();
+        if g.get(&h.memory).is_some_and(|p| p.1 == n) {
+            g.remove(&h.memory);
+        }
+    }
+    // SAFETY: as above.
+    unsafe { wr(o.0 + NUMBER, 0u32) };
+    let t = place(n).expect("a part").swap(std::ptr::null_mut(), AcqRel);
+    if t.is_null() {
+        return;
+    }
+    NUMBERS.lock().0.push(n);
+    // SAFETY: a box of `adopt`'s, taken out once.
+    device().bury(unsafe { Box::from_raw(t) });
+}
+
+/// The resource an address lies in, and how far from its beginning.
+pub fn at(address: u64) -> Option<(&'static Held, u64)> {
+    let (n, into) = {
+        let g = PLACES.read();
+        let (at, (size, n)) = g.range(..=address).next_back()?;
+        (address - at < *size).then_some((*n, address - at))?
+    };
+    match &by_number(n)?.what {
+        What::Resource(h) => Some((h, into)),
+        _ => None,
+    }
+}
+
+/// All resources there are.
+pub fn resources() -> Vec<&'static Held> {
+    let top = NUMBERS.lock().1;
+    (1..top).filter_map(by_number).filter_map(|t| if let What::Resource(h) = &t.what { Some(h) } else { None }).collect()
+}
+
+// --- Making them ------------------------------------------------------------------------------------------------------------
+
+fn make(o: Obj) -> Result<What, String> {
+    Ok(match o.kind() {
+        kind::BUFFER => What::Resource(buffer(o)?),
+        kind::TEXTURE_1D | kind::TEXTURE_2D | kind::TEXTURE_3D => What::Resource(texture(o)?),
+        kind::SHADER_VIEW => What::Shown(shown(o, js::shader_view(o).ok_or("a view of an unknown kind")?)?),
+        kind::UNORDERED_VIEW => What::Shown(shown(o, js::unordered_view(o).ok_or("a view of an unknown kind")?)?),
+        kind::TARGET_VIEW => target(o, js::target_view(o).ok_or("a view of an unknown kind")?, false)?,
+        kind::DEPTH_VIEW => target(o, js::depth_view(o).ok_or("a view of an unknown kind")?, true)?,
+        kind::SAMPLER => What::Sampler(sampler(&js::sampler(o))?),
+        kind::RASTER => {
+            let mut s = plain();
+            let (lines, clamp) = js::raster(o, &mut s);
+            What::Raster(s, lines, clamp)
+        }
+        kind::DEPTH => {
+            let mut s = plain();
+            js::depth(o, &mut s);
+            What::Depth(s)
+        }
+        kind::BLEND => What::Blend(js::blend(o)),
+        kind::LAYOUT => {
+            let elements = js::elements(o);
+            let mut slots: Vec<u32> = elements.iter().map(|e| e.slot).collect();
+            slots.sort_unstable();
+            slots.dedup();
+            if slots.len() > VERTICES {
+                return Err(format!("an input layout over {} buffers", slots.len()));
+            }
+            What::Layout(Laid { elements, slots, made: Mutex::new(Vec::new()) })
+        }
+        kind::VERTEX_PROGRAM | kind::PIXEL_PROGRAM | kind::COMPUTE_PROGRAM => What::Program(program(o)?),
+        k => return Err(format!("kind {k:#x}")),
+    })
+}
+
+/// State with nothing in it.
+fn plain() -> RasterState {
+    let face = StencilFace { ops: [0; 3], compare: Compare::Always as u8 };
+    RasterState {
+        cull_front: false,
+        cull_back: false,
+        front_ccw: false,
+        bias: [0.0; 3],
+        depth_test: false,
+        depth_write: false,
+        depth_compare: Compare::Always,
+        stencil: false,
+        stencil_read: 0,
+        stencil_write: 0,
+        front: face,
+        back: face,
+        stencil_ref: 0,
+    }
+}
+
+/// The number of a sampler.
+pub fn sampler(d: &SamplerDesc) -> Result<u32, String> {
+    device().gpu.sampler(d)
+}
+
+fn buffer(o: Obj) -> Result<Held, String> {
+    let desc = js::Resource::of(o).ok_or("a resource of an unknown kind")?;
+    let memory = js::memory(o);
+    let copy = UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) });
+    let live = desc.usage == usage::DYNAMIC && desc.bind == bind::SHADER;
+    let later = desc.misc & usage::MISC_LATER != 0;
+    let held = |resource, sum| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], copy, sum: AtomicU64::new(sum), written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(|| AtomicU64::new(0)) };
+    if desc.bind & !bind::CONSTANT == 0 && desc.bind != 0 {
+        return Ok(held(None, 0));
+    }
+    let mut bytes = vec![0u8; desc.width as usize];
+    if !later {
+        copy_from_guest(&mut bytes, memory);
+    }
+    let cpu = if desc.cpu & usage::CPU_READ != 0 {
+        Cpu::Reads
+    } else if desc.cpu != 0 {
+        Cpu::Writes
+    } else {
+        Cpu::Nothing
+    };
+    let structured = desc.misc & usage::MISC_STRUCTURED != 0;
+    let d = BufferDesc { size: desc.width, bind: desc.bind, stride: if structured { desc.stride } else { 0 }, cpu };
+    let count = (structured && desc.bind & bind::UNORDERED != 0).then_some(0);
+    let r = device().buffer(d, if cpu == Cpu::Reads { None } else { Some(&bytes) }, count)?;
+    r.name.store(memory, Relaxed);
+    Ok(held(Some(r), if later { 0 } else { sum(&bytes) }))
+}
+
+fn texture(o: Obj) -> Result<Held, String> {
+    let desc = js::Resource::of(o).ok_or("a resource of an unknown kind")?;
+    let words = js::descriptor(o);
+    let volume = desc.dimension == Dimension::D3;
+    let cube = desc.misc & usage::MISC_CUBE != 0;
+    let format = js::format(desc.format);
+    let d = TextureDesc {
+        kind: js::image_kind(desc.dimension),
+        format,
+        width: desc.width,
+        height: desc.height,
+        depth: if volume { desc.depth } else { 1 },
+        layers: desc.layers,
+        mips: desc.mips,
+        samples: desc.samples,
+        bind: desc.bind,
+        cube,
+    };
+    let pixels = Pixels::of(&words, desc.mips, desc.layers, if volume { desc.depth } else { 0 }, cube);
+    let drawn = desc.bind & (bind::TARGET | bind::DEPTH | bind::UNORDERED) != 0;
+    let later = desc.misc & (usage::MISC_LATER | usage::MISC_GIVEN) != 0;
+    let mut s = 0;
+    let r = if drawn || desc.samples > 1 || later {
+        device().texture(d, None)?
+    } else {
+        if pixels.bytes != format.bytes() || !pixels.known() {
+            log(1, &format!("a texture whose descriptor says something else than its description ({format:?}, {} bytes): {}", format.bytes(), pixels.say()));
+        }
+        s = sum_of(&pixels);
+        device().texture(d, Some(&mut |mip, layer, out: &mut [u8]| pixels.read(pixels.t.base, mip, layer, out)))?
+    };
+    r.name.store(js::memory(o), Relaxed);
+    let copy = UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) });
+    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, sum: AtomicU64::new(s), written: AtomicBool::new(drawn), filled: AtomicBool::new(!later || drawn), live: None })
+}
+
+/// Where a texture's levels lie.
+pub fn pixels(h: &Held, words: &[u32; 8]) -> Pixels {
+    Pixels::of(words, h.desc.mips, h.desc.layers, if h.desc.dimension == Dimension::D3 { h.desc.depth } else { 0 }, h.desc.misc & usage::MISC_CUBE != 0)
+}
+
+/// The native half of a view's resource.
+fn behind(o: Obj) -> Result<&'static Held, String> {
+    match &of(o.resource()).what {
+        What::Resource(h) => Ok(h),
+        _ => Err("a view of a resource that can't be had".into()),
+    }
+}
+
+fn shown(o: Obj, shows: Shows) -> Result<Shown, String> {
+    let h = behind(o)?;
+    let of = h.resource.clone().ok_or("a view of a buffer of constants")?;
+    let mut counts = false;
+    let bytes = match shows {
+        Shows::Buffer { format, first, count, flags } => {
+            let one = match js::format(format).bytes() {
+                0 if h.desc.stride != 0 => h.desc.stride,
+                0 => 4,
+                n => n,
+            };
+            counts = flags & 2 != 0;
+            let from = first as u64 * one as u64;
+            let size = (count as u64 * one as u64).min((h.desc.width as u64).saturating_sub(from));
+            (from as u32, size as u32)
+        }
+        _ => (0, 0),
+    };
+    Ok(Shown { of, shows, bytes, counts, numbers: [const { AtomicU32::new(0) }; 10] })
+}
+
+fn target(o: Obj, v: js::TargetView, depth: bool) -> Result<What, String> {
+    let h = behind(o)?;
+    let r = h.get().ok_or("a target that is a buffer")?;
+    let t = r.texture.as_ref().ok_or("a target that is a buffer")?;
+    let layers = v.layers.min(t.layers.saturating_sub(v.layer)).max(1);
+    let f = if v.format == 0 { t.format } else { js::format(v.format) };
+    let k = ViewKey {
+        kind: if layers > 1 { ViewKind::D2Array } else { ViewKind::D2 },
+        format: f,
+        mip: v.mip as u16,
+        mips: 1,
+        layer: v.layer as u16,
+        layers: layers as u16,
+        usage: if depth { gpu::usage::DEPTH } else { gpu::usage::COLOR } as u8,
+        swizzle: IDENTITY,
+    };
+    let view = r.view(device().gpu, &k)?;
+    // SAFETY: the resource keeps its views, and is kept itself (`fixed`).
+    let view = unsafe { &*Arc::as_ptr(&view) };
+    Ok(What::Target(Target { resource: r, view, mip: v.mip as u16, layers: layers as u16 }, v.keeps_depth, v.keeps_stencil))
+}
+
+/// A program of the engine's, on its way to be compiled.
+fn program(o: Obj) -> Result<Coded, String> {
+    let at = js::program_file(o);
+    // SAFETY: the engine's copy of a program's file, which says its own length. (None is longer than this.)
+    let file = unsafe { std::slice::from_raw_parts(at as *const u8, 1 << 20) };
+    let size = shaders::Program::size(file).ok_or("a program whose length isn't known")?;
+    let file = &file[..size];
+    let stage = match shaders::Program::parse(file)?.stage {
+        Stage::Vertex => "vs",
+        Stage::Pixel => "ps",
+        Stage::Compute => "cs",
+    };
+    let d = device();
+    let program = d.program(&format!("{stage}_{:016x}", name_of(file)), file, d.options());
+    Ok(Coded { program, forms: Mutex::new(Vec::new()), samplers: OnceLock::new() })
+}
+
+/// What a program's file is called in notes; tools find its real name by it (`re/names.py`).
+pub fn name_of(file: &[u8]) -> u64 {
+    file.iter().fold(0xCBF2_9CE4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3))
+}
+
+// --- Contents nobody told us of ---------------------------------------------------------------------------------------------
+
+/// A quick sum of bytes.
+pub fn sum(b: &[u8]) -> u64 {
+    let mut h = [0x9E37_79B9_7F4A_7C15u64, 0xC2B2_AE3D_27D4_EB4F, 0x1656_67B1_9E37_79F9, 0x27D4_EB2F_1656_67C5];
+    let mut l = b.chunks_exact(32);
+    for c in &mut l {
+        for (i, h) in h.iter_mut().enumerate() {
+            let v = u64::from_le_bytes(c[i * 8..i * 8 + 8].try_into().unwrap());
+            *h = (*h ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+        }
+    }
+    let rest = l.remainder().iter().fold(b.len() as u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3));
+    h.iter().fold(rest, |a, x| (a ^ x).wrapping_mul(0xFF51_AFD7_ED55_8CCD).rotate_left(31))
+}
+
+fn sum_of(p: &Pixels) -> u64 {
+    let mut b = vec![0u8; p.size() as usize];
+    copy_from_guest(&mut b, p.t.base);
+    sum(&b)
+}
+
+/// The sum of a resource's memory now.
+pub fn sum_now(h: &Held) -> u64 {
+    let mut b = vec![0u8; h.size as usize];
+    copy_from_guest(&mut b, h.memory);
+    sum(&b)
+}
+
+/// Where the first of the engine's back buffers is, by its swap chain.
+pub fn back_buffer(chain: u64) -> Option<Obj> {
+    // SAFETY: the engine's swap chain: the number of the current one, and 0x48 bytes for each.
+    unsafe {
+        let n = rd::<u32>(chain + 0x530) as u64 % 3;
+        let o = rd::<u64>(chain + 0x90 + n * 0x48);
+        (o != 0).then_some(Obj(o))
+    }
+}

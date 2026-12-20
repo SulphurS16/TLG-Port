@@ -489,16 +489,19 @@ sysv! {
     }
     fn sceGnmDrawIndexAuto(cmd: *mut u32, n: u32, count: u32, flags: u32) -> i32 {
         if cmd.is_null() || n != 7 || flags & 0x1FFF_FFFE != 0 { return -1; }
+        crate::native::layer::emitted(count);
         fill(cmd, &[header(pm4::op::DRAW_INDEX_AUTO, 2, 0, false), count, 2], n);
         0
     }
     fn sceGnmDrawIndexOffset(cmd: *mut u32, n: u32, offset: u32, count: u32, flags: u32) -> i32 {
         if cmd.is_null() || n != 9 { return -1; }
+        crate::native::layer::emitted(count);
         fill(cmd, &[header(pm4::op::DRAW_INDEX_OFFSET_2, 4, pred(flags), false), count, offset, count, 0], n);
         0
     }
     fn sceGnmDrawIndexIndirect(cmd: *mut u32, n: u32, data_offset: u32, stage: u32, vsgpr: u32, isgpr: u32, flags: u32) -> i32 {
         if cmd.is_null() || n != 9 || stage >= 7 || vsgpr >= 16 || isgpr >= 16 { return -1; }
+        crate::native::layer::emitted(0);
         fill(cmd, &[header(pm4::op::DRAW_INDEX_INDIRECT, 4, pred(flags), false), data_offset, sgpr_slot(stage, vsgpr), sgpr_slot(stage, isgpr), 0], n);
         0
     }

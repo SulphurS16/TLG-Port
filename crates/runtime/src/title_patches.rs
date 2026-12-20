@@ -114,6 +114,9 @@ const LOADBUFFER_BYTES: [u8; 20] = [0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x
 const LOADBUFFER_CALLS: [usize; 3] = [0xd4fe8e, 0xe7e37f, 0xec24bc];
 
 pub fn apply(p: &mut Patcher, name: &str) {
+    if crate::native::usable() {
+        crate::native::install(p);
+    }
     patch_gaprint(p, name);
     // (Script loads pass through tlg: the port's own script joins the game's
     // utils.lua, and the scripts' frame-counted timers get their fixes for

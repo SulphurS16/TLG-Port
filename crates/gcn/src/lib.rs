@@ -36,18 +36,51 @@ pub enum Enc {
 pub struct Inst {
     pub enc: Enc,
     /// Encoding-local opcode. VOP3 keeps the 9-bit value (VOPC 0..0xFF,
-    /// VOP2 0x100.., VOP3-only 0x140.., VOP1 0x180..).
+    /// VOP2 0x100.., VOP3-only 0x140.., VOP1 0x180..); the PS4 Pro's own
+    /// three-operand instructions have bit 16 of the first dword set and
+    /// count from 0x200.
     pub op: u16,
     /// Byte offset from the start of the program.
     pub pc: u32,
     /// Length in dwords including any literal.
     pub len: u8,
     pub w0: u32,
+    /// The second dword: of the 64-bit encodings, or of the PS4 Pro's
+    /// sub-dword form of VOP1, VOP2 and VOPC (`Inst::sdwa`).
     pub w1: u32,
     pub lit: Option<u32>,
 }
 
+/// The sub-dword form of a 32-bit vector instruction (first source field
+/// 249, AMD's "SDWA"): which byte or half of each source is read and of the
+/// destination written. Only programs built for the PS4 Pro use it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sdwa(u32);
+
+/// A part of a register: 0-3 a byte, 4-5 a half, 6 all of it.
+pub type Part = u32;
+
+impl Sdwa {
+    /// Source `i` (0, 1): the part read, whether it is sign-extended, negated, made positive.
+    pub fn source(self, i: usize) -> (Part, bool, bool, bool) {
+        let b = bits(self.0, 16 + 8 * i as u32, 6);
+        (b & 7, b & 8 != 0, b & 16 != 0, b & 32 != 0)
+    }
+    /// The part of the destination written, what happens to the rest (0 zero, 1 the sign, 2 kept). (Not of compares.)
+    pub fn destination(self) -> (Part, u32) {
+        (bits(self.0, 8, 3), bits(self.0, 11, 2))
+    }
+    pub fn clamp(self) -> bool {
+        bits(self.0, 13, 1) != 0
+    }
+    pub fn omod(self) -> u32 {
+        bits(self.0, 14, 2)
+    }
+}
+
 pub const OP_LITERAL: u16 = 255;
+/// First source field of the sub-dword form (`Inst::sdwa`).
+pub const OP_SDWA: u16 = 249;
 pub const OP_VCC_LO: u16 = 106;
 pub const OP_VCC_HI: u16 = 107;
 pub const OP_M0: u16 = 124;
@@ -122,8 +155,24 @@ impl Inst {
             _ => bits(self.w0, 17, 8) as u16,
         }
     }
+    /// The second dword of a VOP1, VOP2 or VOPC in the sub-dword form.
+    pub fn sdwa(&self) -> Option<Sdwa> {
+        (matches!(self.enc, Enc::Vop1 | Enc::Vop2 | Enc::Vopc) && bits(self.w0, 0, 9) as u16 == OP_SDWA).then_some(Sdwa(self.w1))
+    }
+    /// The SGPR pair a VOPC writes: VCC, or the one its sub-dword form names.
+    pub fn vopc_sdst(&self) -> u16 {
+        match self.sdwa() {
+            Some(s) if bits(s.0, 15, 1) != 0 => bits(s.0, 8, 7) as u16,
+            _ => OP_VCC_LO,
+        }
+    }
     /// 9-bit source operand `i` (VOP1/VOP2/VOPC/VOP3).
     pub fn src(&self, i: usize) -> u16 {
+        if let Some(Sdwa(w)) = self.sdwa() {
+            // (Bits 23 and 31: the source is a scalar register or constant.)
+            let field = if i == 0 { bits(w, 0, 8) } else { bits(self.w0, 9, 8) } as u16;
+            return if bits(w, if i == 0 { 23 } else { 31 }, 1) != 0 { field } else { OP_VGPR0 + field };
+        }
         match self.enc {
             Enc::Vop3 => bits(self.w1, 9 * i as u32, 9) as u16,
             _ => {
@@ -301,7 +350,7 @@ impl Inst {
                 return match self.op {
                     0..=0xFF => ops::vopc_name(self.op),
                     0x100..=0x13F => ops::lookup(ops::VOP2, self.op - 0x100).map(|s| s.to_string()).unwrap_or(format!("vop3_{:#x}", self.op)),
-                    0x140..=0x17F => ops::lookup(ops::VOP3, self.op).map(|s| s.to_string()).unwrap_or(format!("vop3_{:#x}", self.op)),
+                    0x140..=0x17F | 0x200.. => ops::lookup(ops::VOP3, self.op).map(|s| s.to_string()).unwrap_or(format!("vop3_{:#x}", self.op)),
                     _ => ops::lookup(ops::VOP1, self.op - 0x180).map(|s| s.to_string()).unwrap_or(format!("vop3_{:#x}", self.op)),
                 };
             }
@@ -401,7 +450,7 @@ pub fn decode(code: &[u32], i: usize) -> Result<Inst, DecodeError> {
     } else {
         match bits(w0, 26, 6) {
             0x32 => (Enc::Vintrp, bits(w0, 16, 2) as u16, false),
-            0x34 => (Enc::Vop3, bits(w0, 17, 9) as u16, true),
+            0x34 => (Enc::Vop3, (bits(w0, 17, 9) | bits(w0, 16, 1) << 9) as u16, true),
             0x36 => (Enc::Ds, bits(w0, 18, 8) as u16, true),
             0x37 => (Enc::Flat, bits(w0, 18, 7) as u16, true),
             0x38 => (Enc::Mubuf, bits(w0, 18, 7) as u16, true),
@@ -411,6 +460,7 @@ pub fn decode(code: &[u32], i: usize) -> Result<Inst, DecodeError> {
             other => return Err(DecodeError(format!("unknown encoding {other:#x} in {w0:#010x} at word {i}"))),
         }
     };
+    let two = two || matches!(enc, Enc::Vop1 | Enc::Vop2 | Enc::Vopc) && bits(w0, 0, 9) as u16 == OP_SDWA;
     let w1 = if two { *code.get(i + 1).ok_or_else(|| DecodeError("truncated 64-bit instruction".into()))? } else { 0 };
     let mut len = if two { 2 } else { 1 };
     let lit = if needs_literal(enc, w0) {
@@ -469,13 +519,19 @@ pub fn disasm(ins: &Inst) -> String {
             write!(s, "{}, s[{}:{}], {}", o(ins.sdst()), ins.smrd_sbase(), ins.smrd_sbase() + 1, off)
         }
         Enc::Vop2 => match ins.op {
+            // (v_readlane_b32 writes an SGPR; the lane stands where the second
+            // source does, as an SGPR or constant.)
+            1 => write!(s, "{}, {}, {}", o(ins.vdst()), o(ins.src(0)), o(ins.src(1) - OP_VGPR0)),
+            2 => write!(s, "{}, {}, {}", v(ins.vdst()), o(ins.src(0)), o(ins.src(1) - OP_VGPR0)),
             32 => write!(s, "{}, {}, {}, {}", v(ins.vdst()), o(ins.src(0)), o(OP_LITERAL), o(ins.src(1))),
             _ => write!(s, "{}, {}, {}", v(ins.vdst()), o(ins.src(0)), o(ins.src(1))),
         },
+        // (v_readfirstlane_b32 writes an SGPR.)
+        Enc::Vop1 if ins.op == 2 => write!(s, "{}, {}", o(ins.vdst()), o(ins.src(0))),
         Enc::Vop1 => write!(s, "{}, {}", v(ins.vdst()), o(ins.src(0))),
-        Enc::Vopc => write!(s, "vcc, {}, {}", o(ins.src(0)), o(ins.src(1))),
+        Enc::Vopc => write!(s, "{}, {}, {}", if ins.vopc_sdst() == OP_VCC_LO { "vcc".into() } else { o(ins.vopc_sdst()) }, o(ins.src(0)), o(ins.src(1))),
         Enc::Vop3 => {
-            let dst = if ins.op < 0x100 { o(ins.vdst()) } else { v(ins.vdst()) };
+            let dst = if ins.op < 0x100 || matches!(ins.op, 0x101 | 0x182) { o(ins.vdst()) } else { v(ins.vdst()) };
             let mut t = dst;
             if ins.is_vop3b() {
                 let _ = write!(t, ", {}", o(ins.sdst()));
@@ -566,6 +622,17 @@ pub fn disasm(ins: &Inst) -> String {
         }
         Enc::Flat => write!(s, "{:#010x} {:#010x}", ins.w0, ins.w1),
     };
+    if let Some(w) = ins.sdwa() {
+        const PARTS: [&str; 8] = ["b0", "b1", "b2", "b3", "w0", "w1", "all", "?"];
+        if ins.enc != Enc::Vopc {
+            let (d, rest) = w.destination();
+            let _ = write!(s, " dst:{}{}", PARTS[d as usize], ["", " sign", " kept", "?"][rest as usize]);
+        }
+        for k in 0..if ins.enc == Enc::Vop1 { 1 } else { 2 } {
+            let (p, sext, neg, abs) = w.source(k);
+            let _ = write!(s, " src{k}:{}{}{}{}", if neg { "-" } else { "" }, if abs { "abs " } else { "" }, PARTS[p as usize], if sext { " signed" } else { "" });
+        }
+    }
     s
 }
 
@@ -621,6 +688,26 @@ mod tests {
         // SGPR offset: not a constant.
         let w = (0b11000 << 27) | (10 << 22) | (18 << 9) | 7;
         assert_eq!(decode(&[w], 0).unwrap().smrd_const_offset(), None);
+    }
+
+    #[test]
+    fn the_pros_additions() {
+        // v_cmp_eq_u32 s[14:15], v1, v31 (VOPC in the sub-dword form, which
+        // names where the mask goes); v_mov_b32 v10, v31.w1.
+        let code = [0x7D84_3EF9, 0x0606_8E01, 0x7E14_02F9, 0x0005_061F, 0xBF81_0000];
+        let p = decode_program(&code).unwrap();
+        assert_eq!(p.len(), 3);
+        assert_eq!((p[0].len, p[0].vopc_sdst(), p[0].src(0), p[0].src(1)), (2, 14, OP_VGPR0 + 1, OP_VGPR0 + 31));
+        assert_eq!((p[1].vdst(), p[1].src(0)), (10, OP_VGPR0 + 31));
+        assert_eq!(p[1].sdwa().unwrap().source(0), (5, false, false, false));
+        assert_eq!(p[1].sdwa().unwrap().destination(), (6, 0));
+        // v_cndmask_b32 v14, 0, 1, vcc: constants for both sources.
+        let i = decode(&[0x001D_02F9, 0x8686_0680], 0).unwrap();
+        assert_eq!((i.src(0), i.src(1)), (128, 129));
+        // v_add3_u32 v6, v1, s15, -1: bit 16 of the first dword.
+        let i = decode(&[0xD2DB_0006, 0x0304_1F01], 0).unwrap();
+        assert_eq!(i.name(), "v_add3_u32");
+        assert!(!i.is_vop3b());
     }
 
     #[test]

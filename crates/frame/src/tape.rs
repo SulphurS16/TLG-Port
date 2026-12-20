@@ -1,0 +1,182 @@
+//! What a recorded frame is made of.
+
+use crate::order::Order;
+use crate::programs::{Kept, Program};
+use crate::resource::Resource;
+use gpu::{Buffer, Commands, RasterState, Rect, Region, Topology, View, Viewport};
+use std::sync::Arc;
+
+/// The most constant buffers a draw or dispatch has.
+pub const CONSTANTS: usize = 20;
+/// The most vertex buffers a draw has.
+pub const VERTICES: usize = 4;
+
+/// A part of a buffer. (A plain address: the buffer is kept by the device until every tape that can name it has run.)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Bound {
+    pub(crate) buffer: *const Buffer,
+    pub offset: u32,
+    pub size: u32,
+}
+// SAFETY: see above; buffers themselves may be shared.
+unsafe impl Send for Bound {}
+unsafe impl Sync for Bound {}
+
+impl Bound {
+    pub const NONE: Bound = Bound { buffer: std::ptr::null(), offset: 0, size: 0 };
+    pub fn new(buffer: &Buffer, offset: u32, size: u32) -> Bound {
+        Bound { buffer, offset, size }
+    }
+    pub(crate) fn get(&self) -> Option<&Buffer> {
+        // SAFETY: kept by the device for as long as a tape can name it.
+        unsafe { self.buffer.as_ref() }
+    }
+}
+
+/// A target of drawing: the view, and which levels and layers it is.
+#[derive(Clone, Copy)]
+pub struct Target {
+    pub resource: &'static Resource,
+    pub view: &'static View,
+    pub mip: u16,
+    pub layers: u16,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Targets {
+    pub colors: [Option<Target>; 8],
+    pub depth: Option<Target>,
+}
+
+impl Targets {
+    pub(crate) fn names(&self) -> [usize; 9] {
+        std::array::from_fn(|i| if i < 8 { &self.colors[i] } else { &self.depth }.as_ref().map_or(0, |t| t.view as *const View as usize))
+    }
+}
+
+/// How many, and from where.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Amount {
+    Plain { count: u32, instances: u32, first: u32, first_instance: u32 },
+    Indexed { count: u32, instances: u32, first: u32, base: i32, first_instance: u32 },
+    /// Arguments in a buffer; whether the draw has indices.
+    Indirect(Bound, bool),
+}
+
+/// One draw with everything it uses.
+#[derive(Clone)]
+pub(crate) struct Drawn {
+    pub pipeline: &'static Kept,
+    pub amount: Amount,
+    pub index: Bound,
+    pub wide: bool,
+    /// Depth is clamped, not clipped (where that can be set while recording).
+    pub clamp: bool,
+    pub topology: Topology,
+    /// Numbers in the tape's lists.
+    pub raster: u16,
+    pub view: u16,
+    pub blend: u16,
+    pub vertices: u8,
+    pub words: [u32; 32],
+    /// Those of the vertex program first, in the order of the programs' files.
+    pub constants: [Bound; CONSTANTS],
+    pub vertex: [Bound; VERTICES],
+}
+
+/// What happens in a pass besides drawing, before the draw of a number.
+pub(crate) enum Event {
+    Clear { colors: Vec<(u32, [f32; 4])>, depth: Option<f32>, stencil: Option<u8>, layers: u32 },
+    /// Samples are counted from here on, into this query; or no longer.
+    Count(u32, bool),
+    /// What follows is drawn only where this word isn't zero (or is, if the second is true); or without a condition again.
+    Condition(Bound, bool),
+    Always,
+    Name(String),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Start {
+    Keep,
+    Clear([f32; 4]),
+}
+
+pub(crate) struct PassDone {
+    pub colors: [Option<(&'static View, Start)>; 8],
+    /// With whether it is only tested against.
+    pub depth: Option<(&'static View, Start, Start, bool)>,
+    pub width: u32,
+    pub height: u32,
+    pub layers: u32,
+    pub draws: std::ops::Range<u32>,
+    pub events: std::ops::Range<u32>,
+    /// Samples are counted in it: it is made in one piece.
+    pub whole: bool,
+}
+
+pub(crate) struct Dispatched {
+    pub program: &'static Arc<Program>,
+    pub groups: [u32; 3],
+    /// Groups from a buffer instead.
+    pub indirect: Bound,
+    pub words: [u32; 32],
+    pub constants: [Bound; CONSTANTS],
+}
+
+/// A piece of work outside of drawing.
+pub(crate) enum Work {
+    Dispatch(Box<Dispatched>),
+    CopyBuffer { from: Bound, to: Bound },
+    /// From rows in a buffer to an image (or back): the row's texels and the rows of a slice, 0 for tight ones.
+    ToImage { from: Bound, row: u32, rows: u32, to: &'static Resource, region: Region, stencil: bool },
+    FromImage { from: &'static Resource, region: Region, to: Bound, stencil: bool },
+    CopyImage { from: &'static Resource, a: Region, to: &'static Resource, b: Region },
+    ClearColor { to: &'static Resource, mip: u32, layer: u32, layers: u32, color: [u32; 4] },
+    ClearDepth { to: &'static Resource, mip: u32, layer: u32, layers: u32, depth: Option<f32>, stencil: Option<u8> },
+    Fill { to: Bound, word: u32 },
+    Other(Box<dyn FnOnce(&mut Commands) + Send>),
+}
+
+/// Bytes that are to be taken from `from` only when the tape is run: their writer may still be at it.
+pub(crate) struct Late {
+    pub from: *const u8,
+    pub to: *mut u8,
+    pub size: usize,
+}
+
+#[derive(Default)]
+pub struct Tape {
+    pub(crate) order: Order,
+    pub(crate) draws: Vec<Drawn>,
+    pub(crate) events: Vec<(u32, Event)>,
+    pub(crate) passes: Vec<PassDone>,
+    pub(crate) work: Vec<Option<Work>>,
+    pub(crate) rasters: Vec<RasterState>,
+    pub(crate) views: Vec<(Viewport, Rect)>,
+    pub(crate) blends: Vec<[f32; 4]>,
+    pub(crate) chunks: Vec<u32>,
+    pub(crate) late: Vec<Late>,
+}
+// SAFETY: the addresses in it are kept until it has run. While it is run, several threads only read it (its pieces of work are
+// taken out before that, and handed out one by one).
+unsafe impl Send for Tape {}
+unsafe impl Sync for Tape {}
+
+impl Tape {
+    pub(crate) fn clear(&mut self) {
+        self.order.steps.clear();
+        self.draws.clear();
+        self.events.clear();
+        self.passes.clear();
+        self.work.clear();
+        self.rasters.clear();
+        self.views.clear();
+        self.blends.clear();
+        self.chunks.clear();
+        self.late.clear();
+    }
+    /// Draws, passes, pieces of work, and steps they were put into.
+    pub fn counts(&self) -> (usize, usize, usize, usize) {
+        (self.draws.len(), self.passes.len(), self.work.len(), self.order.steps.len())
+    }
+}

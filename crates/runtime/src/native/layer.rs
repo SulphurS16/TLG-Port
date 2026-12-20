@@ -1,0 +1,899 @@
+//! The engine's graphics layer, its Direct3D 11 in all but name, function by function into our recorder. Its contexts hold what is
+//! bound; a draw or dispatch reads that as it is at that moment, so nothing has to be followed call by call.
+//!
+//! While both renderers run beside each other (`super::BESIDE`), the game's own function runs as well, and feeds the old one.
+
+use super::js::{Compute, Dimension, Graphics, Obj, Slots};
+use super::patch::{inside, own, rd, within};
+use super::things::{self, Coded, Held, Shown, What};
+use super::{js, look, usable};
+use frame::{Bound, Draw, Program, Recorder, Resource, Targets, Uses, VERTICES, bind};
+use gpu::{Format, Region, View};
+use parking_lot::Mutex;
+use shaders::{EntryKind, FIXED_SAMPLERS, region};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering::*;
+
+own! {
+    create_buffer(also): 0x146ddd0 0x0, fn(u64, u64, u64, u64) -> u64, create_buffer;
+    create_texture_1d(also): 0x1477740 0x0, fn(u64, u64, u64, u64) -> u64, create_texture_1d;
+    create_texture_2d(also): 0x1477370 0x0, fn(u64, u64, u64, u64) -> u64, create_texture_2d;
+    create_texture_3d(also): 0x1476850 0x0, fn(u64, u64, u64, u64) -> u64, create_texture_3d;
+    create_texture_from_file(also): 0x1495f20 0x0, fn(u64, u64, u64, u64, u32) -> u64, create_texture_from_file;
+    create_compute_program(also): 0x1473890 0x0, fn(u64, u64, u64, u64) -> u64, create_compute_program;
+    create_pixel_program(also): 0x1490440 0x0, fn(u64, u64, u64, u64) -> u64, create_pixel_program;
+    create_vertex_program(also): 0x149b400 0x0, fn(u64, u64, u64, u64) -> u64, create_vertex_program;
+    load_texture(also): 0xc982e0 0x0, fn(u64, u64, u64) -> u64, load_texture;
+    destroyed(also): 0x14785d0 0x0, fn(u64), destroyed;
+
+    draw(also): 0x1488220 0x0, fn(u64, u32, u32), draw;
+    draw_indexed(also): 0x148e080 0x0, fn(u64, u32, u32, u32, u32), draw_indexed;
+    draw_instanced(also): 0x148e1d0 0x0, fn(u64, u32, u32, u32, u32), draw_instanced;
+    draw_indirect(also): 0x148e340 0x0, fn(u64, u64, u32), draw_indirect;
+    draw_batch(also): 0xc71680 0x0, fn(u64, u64, u64, u64, u64, u64, u64, u64, u64), draw_batch;
+    clear_target(also): 0x1483380 0x0, fn(u64, u64, u64), clear_target;
+    clear_depth(also): 0x14860c0 0x0, fn(u64, u64, u32, u32, f32), clear_depth;
+
+    dispatch_wait(also): 0x1479810 0x0, fn(u64, u32, u32, u32), dispatch_wait;
+    dispatch(also): 0x147e340 0x0, fn(u64, u32, u32, u32), dispatch;
+    dispatch_indirect(also): 0x148dec0 0x0, fn(u64, u64, u32), dispatch_indirect;
+    async_dispatch_wait(also): 0x146f5f0 0x0, fn(u64, u32, u32, u32), async_dispatch_wait;
+    async_dispatch(also): 0x14711c0 0x0, fn(u64, u32, u32, u32), async_dispatch;
+    copy_count(also): 0x147e770 0x0, fn(u64, u64, u64, u64), copy_count;
+    async_copy_count(also): 0x1471530 0x0, fn(u64, u64, u64), async_copy_count;
+
+    copy_part(also): 0x147eb00 0x0, fn(u64, u64, u32, u64, u32), copy_part;
+    async_copy(also): 0x14717c0 0x0, fn(u64, u64, u64), async_copy;
+    copy_depth(also): 0x148e800 0x0, fn(u64, u64, u64), copy_depth;
+    copy_bytes(also): 0x1480b70 0x0, fn(u64, u64, u64, u32), copy_bytes;
+    async_copy_bytes(also): 0x1473340 0x0, fn(u64, u64, u64, u32), async_copy_bytes;
+    map(also): 0x147f990 0x0, fn(u64, u64, u32, u32, u32, u32, u64) -> u64, map;
+    async_map(also): 0x1473600 0x0, fn(u64, u64), async_map;
+    compute_map(also): 0x1471ce0 0x0, fn(u64, u64, u32, u32, u32, u64) -> u64, compute_map;
+    compute_map_sized(also): 0x1471e00 0x0, fn(u64, u64, u32, u32, u32, u32, u64) -> u64, compute_map_sized;
+    wait_for_compute(also): 0x1473180 0x0, fn(u64), wait_for_compute;
+    update(also): 0x1480f90 0x0, fn(u64, u64, u32, u64, u64), update;
+
+    present(also): 0xc4dfa0 0x0, fn(u64, u64), present;
+}
+
+/// Where the engine keeps its device.
+const DEVICE: u64 = 0x5b03558;
+/// Contents that nobody writes but the recording.
+const KEEP: u32 = u32::MAX;
+
+/// The frame under way.
+pub struct Layer {
+    pub rec: Recorder,
+    /// Counts frames, from 1.
+    pub frame: u64,
+    words: [u32; 32],
+    constants: Vec<Bound>,
+    uses: Vec<Uses>,
+    /// What is recorded, line by line, while a trace runs.
+    pub trace: Option<Vec<String>>,
+    /// Names of what the draw or dispatch at hand reads, for its line.
+    read: String,
+    said: HashMap<String, u32>,
+    pub counts: Counts,
+}
+
+/// Since the start: draws and dispatches recorded, draws only the engine or only we made, buffers written by the processor.
+#[derive(Default, Clone, Copy)]
+pub struct Counts {
+    pub draws: u64,
+    pub dispatches: u64,
+    pub only_theirs: u64,
+    pub only_ours: u64,
+    pub maps: u64,
+    pub map_bytes: u64,
+    pub copies: u64,
+}
+
+static LAYER: Mutex<Option<Layer>> = Mutex::new(None);
+
+pub fn begin(rec: Recorder) {
+    *LAYER.lock() = Some(Layer {
+        rec,
+        frame: 1,
+        words: [0; 32],
+        constants: Vec::new(),
+        uses: Vec::new(),
+        trace: None,
+        read: String::new(),
+        said: HashMap::new(),
+        counts: Counts::default(),
+    });
+}
+
+pub fn with<R>(f: impl FnOnce(&mut Layer) -> R) -> Option<R> {
+    LAYER.lock().as_mut().map(f)
+}
+
+enum Amount {
+    Plain { count: u32, instances: u32, first: u32 },
+    Indexed { count: u32, instances: u32, first: u32, base: u32 },
+    Indirect { buffer: Obj, offset: u32 },
+}
+
+/// The object in a slot.
+#[inline]
+fn bound(at: u64, slot: u8) -> Option<Obj> {
+    // SAFETY: a slot of one of the engine's contexts.
+    let a: u64 = unsafe { rd(at + slot as u64 * 8) };
+    (a != 0).then_some(Obj(a))
+}
+
+fn shown(at: u64, slot: u8) -> Result<&'static Shown, String> {
+    let o = bound(at, slot).ok_or_else(|| format!("nothing bound to slot {slot}"))?;
+    match &things::of(o).what {
+        What::Shown(s) => Ok(s),
+        _ => Err(format!("a view in slot {slot} that can't be had")),
+    }
+}
+
+fn held(o: Obj) -> Result<&'static Held, String> {
+    match &things::of(o).what {
+        What::Resource(h) => Ok(h),
+        _ => Err("a resource that can't be had".into()),
+    }
+}
+
+fn coded(o: Obj) -> Result<&'static Coded, String> {
+    match &things::of(o).what {
+        What::Program(c) if c.program.usable() => Ok(c),
+        What::Program(c) => Err(format!("{} can't be had", c.program.name)),
+        _ => Err("a program that can't be had".into()),
+    }
+}
+
+impl Layer {
+    /// Something that doesn't go as it should: said a few times per kind.
+    pub fn say(&mut self, what: String) {
+        let n = self.said.get(&what).copied().unwrap_or(0) + 1;
+        if matches!(n, 1 | 100 | 10000) {
+            super::log(1, &format!("{what} ({n} times, frame {})", self.frame));
+        }
+        self.said.insert(what, n);
+    }
+
+    fn note(&mut self, line: impl FnOnce(&Layer) -> String) {
+        if self.trace.is_some() {
+            let l = line(self);
+            self.trace.as_mut().expect("a trace").push(l);
+        }
+    }
+
+    /// The contents of a buffer of constants as they are now, copied once for each content and frame.
+    fn constant(&mut self, o: Obj) -> Result<Bound, String> {
+        let h = held(o)?;
+        let version = js::version(o);
+        // SAFETY: only the recording touches it, and this is it.
+        let c = unsafe { &mut *h.copy.get() };
+        if let Some(r) = h.get().filter(|_| h.written.load(Relaxed)) {
+            self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false });
+            return Ok(Bound::new(r.raw_buffer().ok_or("an image as constants")?, 0, h.desc.width));
+        }
+        if c.frame != self.frame || c.version != version {
+            if c.mapped.1 != version {
+                c.mapped = (0, 0);
+            }
+            let from = if c.mapped.0 != 0 { c.mapped.0 } else { js::contents(o) };
+            // SAFETY: the engine's memory for this buffer, as long as it says.
+            c.at = unsafe { self.rec.constants(from as *const u8, h.desc.width.min(65536)) }.ok_or("no memory for constants")?;
+            (c.frame, c.version) = (self.frame, version);
+        }
+        Ok(c.at)
+    }
+
+    /// What a stage's slots hold, in the order its program wants it. Returns the form of the program that fits.
+    fn gather(&mut self, s: &Slots, coded: &'static Coded) -> Result<&'static Arc<Program>, String> {
+        let (mut read, mut written) = (0u128, 0u16);
+        for e in &coded.program.shader().table {
+            match e.kind {
+                EntryKind::Buffer if shown(s.resources, e.slot)?.converts(e.stride) => read |= 1 << e.slot,
+                EntryKind::RwBuffer if shown(s.writable, e.slot)?.converts(e.stride) => written |= 1 << e.slot,
+                _ => {}
+            }
+        }
+        let p = coded.form(read, written);
+        if !p.usable() {
+            return Err(format!("{} can't be had for what is bound", p.name));
+        }
+        let shader = p.shader();
+        let first = region(shader.stage).word as usize;
+        for (i, e) in shader.table.iter().enumerate() {
+            let wrong = |x: String| format!("{}, slot {}: {x}", p.name, e.slot);
+            let n = match e.kind {
+                EntryKind::Sampler if e.slot >= FIXED_SAMPLERS => coded.fixed_sampler((e.slot - FIXED_SAMPLERS) as usize, &shader.samplers).map_err(wrong)?,
+                EntryKind::Sampler => match bound(s.samplers, e.slot).map(|o| &things::of(o).what) {
+                    Some(What::Sampler(n)) => *n,
+                    _ => return Err(wrong("no sampler".into())),
+                },
+                _ => {
+                    let writes = matches!(e.kind, EntryKind::RwTexture(..) | EntryKind::RwBuffer | EntryKind::RwTexels(_) | EntryKind::Counter);
+                    let v = shown(if writes { s.writable } else { s.resources }, e.slot).map_err(wrong)?;
+                    let r = v.resource();
+                    if r.followed {
+                        self.live(r)?;
+                        self.uses.push(v.uses(writes));
+                    }
+                    if self.trace.is_some() {
+                        self.read += &format!(" {}{}={:x}", if writes { 'u' } else { 't' }, e.slot, r.name.load(Relaxed));
+                    }
+                    match e.kind {
+                        EntryKind::Texture(d, _) => v.sampled(d),
+                        EntryKind::RwTexture(d, _) => v.stored(d),
+                        EntryKind::Buffer | EntryKind::RwBuffer => v.words(),
+                        EntryKind::Texels(_) => v.texels(false),
+                        EntryKind::RwTexels(_) => v.texels(true),
+                        _ => r.counter.as_ref().map(|c| c.index).ok_or("a count of a buffer that has none".into()),
+                    }
+                    .map_err(wrong)?
+                }
+            };
+            let w = &mut self.words[first + i / 2];
+            *w = if i % 2 == 0 { *w & 0xFFFF_0000 | n } else { *w & 0xFFFF | n << 16 };
+        }
+        for c in &shader.constants {
+            let o = bound(s.constants, c.slot).ok_or_else(|| format!("{}: no constants in slot {}", p.name, c.slot))?;
+            let at = self.constant(o)?;
+            self.constants.push(at);
+        }
+        Ok(p)
+    }
+
+    /// A buffer the processor writes whenever it likes: what it holds when the frame is handed over, for everything that reads it
+    /// in this frame.
+    fn live(&mut self, r: &'static Resource) -> Result<(), String> {
+        let Some((h, 0)) = things::at(r.name.load(Relaxed)) else { return Ok(()) };
+        let Some(seen) = &h.live else { return Ok(()) };
+        if seen.swap(self.frame, Relaxed) != self.frame {
+            let p = self.rec.memory(h.desc.width, 16).ok_or("no memory for contents")?;
+            // SAFETY: the buffer's own memory, which the engine keeps beyond the frame.
+            unsafe { self.rec.late(h.memory as *const u8, &p) };
+            self.rec.fill_buffer(r, 0, p.at);
+        }
+        Ok(())
+    }
+
+    fn fresh(&mut self) {
+        self.constants.clear();
+        self.uses.clear();
+        self.read.clear();
+    }
+
+    fn draw(&mut self, c: Graphics, amount: Amount) -> Result<(), String> {
+        self.fresh();
+        let vertex = self.gather(&c.slots(0), coded(c.vertex().ok_or("no vertex program")?)?)?;
+        let pixel = match c.pixel() {
+            Some(o) => Some(self.gather(&c.slots(1), coded(o)?)?),
+            None => None,
+        };
+        // Targets.
+        let mut targets = Targets::default();
+        let mut name = 1u64;
+        let mut keeps = (false, false);
+        for (i, o) in c.targets().into_iter().chain([c.depth_target()]).enumerate() {
+            let Some(o) = o else { continue };
+            let What::Target(t, depth, stencil) = &things::of(o).what else { return Err("a target that can't be had".into()) };
+            if i < 8 {
+                targets.colors[i] = Some(*t);
+            } else {
+                targets.depth = Some(*t);
+                keeps = (*depth, *stencil);
+            }
+            name = (name ^ (t.view as *const View as u64) ^ (i as u64) << 56).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(31);
+        }
+        // States.
+        // SAFETY: the engine's pointer to its device.
+        let [raster, blend, depth] = js::defaults(unsafe { rd(super::patch::base() + DEVICE) });
+        let (r, b, d) = (things::of(c.raster().unwrap_or(raster)), things::of(c.blend().unwrap_or(blend)), things::of(c.depth().unwrap_or(depth)));
+        let (What::Raster(raster, wireframe, clamp_depth), What::Blend(blend), What::Depth(depth)) = (&r.what, &b.what, &d.what) else { return Err("a state that can't be had".into()) };
+        let raster = gpu::RasterState {
+            cull_front: raster.cull_front,
+            cull_back: raster.cull_back,
+            front_ccw: raster.front_ccw,
+            stencil_ref: c.stencil_ref(),
+            depth_write: depth.depth_write && !keeps.0,
+            stencil_write: if keeps.1 { 0 } else { depth.stencil_write },
+            ..*depth
+        };
+        // Inputs.
+        let shader = vertex.shader();
+        let fetched = !shader.vertex_inputs.is_empty();
+        let mut buffers = [Bound::NONE; VERTICES];
+        let mut n = 0;
+        let mut layout = None;
+        if fetched {
+            let What::Layout(l) = &things::of(c.layout().ok_or("no input layout")?).what else { return Err("an input layout that can't be had".into()) };
+            let mut strides = [0u32; VERTICES];
+            for (i, slot) in l.slots.iter().enumerate() {
+                let Some((o, stride, offset)) = c.vertices(*slot as u64) else { continue };
+                let h = held(o)?;
+                h.first_used()?;
+                let r = h.get().ok_or("constants as vertices")?;
+                let b = r.raw_buffer().ok_or("an image as vertices")?;
+                strides[i] = stride;
+                buffers[i] = Bound::new(b, offset, (b.size as u32).saturating_sub(offset));
+                if r.followed {
+                    self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false });
+                }
+            }
+            n = l.slots.len();
+            layout = Some(l.with(&strides));
+        }
+        let mut indices = None;
+        if !matches!(amount, Amount::Plain { .. }) {
+            let (o, wide, offset) = c.indices().ok_or("no indices")?;
+            let h = held(o)?;
+            h.first_used()?;
+            let r = h.get().ok_or("constants as indices")?;
+            let b = r.raw_buffer().ok_or("an image as indices")?;
+            if offset != 0 {
+                self.say(format!("indices from byte {offset}"));
+            }
+            indices = Some((Bound::new(b, offset, (b.size as u32).saturating_sub(offset)), wide));
+            if r.followed {
+                self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false });
+            }
+        }
+        // (The console adds the base to what it fetches, not to the program's count of vertices.)
+        let based = fetched || shader.reads_base;
+        let (mut count, mut instances, mut first, mut base, mut indirect) = (0, 0, 0, 0, None);
+        match amount {
+            Amount::Plain { count: c, instances: i, first: f } => (count, instances, first) = (c, i, if based { f } else { 0 }),
+            Amount::Indexed { count: c, instances: i, first: f, base: b } => (count, instances, first, base) = (c, i, f, if based { b as i32 } else { 0 }),
+            Amount::Indirect { buffer, offset } => indirect = Some((held(buffer)?.get().ok_or("constants as arguments")?, offset)),
+        }
+        let (viewport, scissor) = c.viewport();
+        self.note(|l| {
+            let t: Vec<String> = targets.colors.iter().chain([&targets.depth]).map(|t| t.as_ref().map_or("-".into(), |t| format!("{:x}.{}", t.resource.name.load(Relaxed), t.mip))).collect();
+            format!("draw {} {} {count}x{instances} from {first} base {base}{} to {} view {}x{} reads{}", vertex.name, pixel.map_or("-", |p| &p.name), if indirect.is_some() { " indirect" } else { "" }, t.join(" "), viewport.width, viewport.height, l.read)
+        });
+        self.counts.draws += 1;
+        self.rec.draw(&Draw {
+            vertex,
+            pixel,
+            targets: &targets,
+            targets_name: name,
+            blend_name: b as *const _ as u64,
+            blend,
+            blend_constants: c.blend_constants(),
+            raster,
+            wireframe: *wireframe,
+            clamp_depth: *clamp_depth,
+            viewport,
+            scissor: Some(scissor),
+            topology: c.topology().ok_or("a topology nobody knows")?,
+            words: &self.words,
+            constants: &self.constants,
+            uses: &self.uses,
+            layout: layout.as_ref(),
+            vertex_buffers: &buffers[..n],
+            indices,
+            count,
+            instances,
+            first,
+            base,
+            first_instance: 0,
+            indirect,
+        });
+        Ok(())
+    }
+
+    fn dispatch(&mut self, s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>) -> Result<(), String> {
+        self.fresh();
+        let coded = coded(program.ok_or("no program")?)?;
+        // Counts that are to begin anew.
+        for e in coded.program.shader().table.iter().filter(|e| e.kind == EntryKind::Counter) {
+            // SAFETY: the context's counts, one for each slot.
+            let n: u32 = unsafe { rd(s.counters + e.slot as u64 * 4) };
+            if n != KEEP {
+                self.rec.set_counter(shown(s.writable, e.slot)?.resource(), n);
+            }
+        }
+        let p = self.gather(&s, coded)?;
+        for u in self.uses.iter().filter(|u| u.writes) {
+            if let Some((h, _)) = things::at(u.resource.name.load(Relaxed)) {
+                h.written.store(true, Relaxed);
+            }
+        }
+        let indirect = match indirect {
+            Some((o, at)) => Some((held(o)?.get().ok_or("constants as arguments")?, at)),
+            None => None,
+        };
+        self.note(|l| format!("dispatch {} {groups:?}{}{}", p.name, if indirect.is_some() { " indirect" } else { "" }, l.read));
+        self.counts.dispatches += 1;
+        self.rec.dispatch(p, &self.words, &self.constants, &self.uses, groups, indirect);
+        Ok(())
+    }
+
+    /// The processor was given memory to write a resource's next contents to. They may still be written when the list is handed
+    /// over, so they are taken then, and go where they belong at this place of the list.
+    fn written(&mut self, o: Obj, part: u32, from: u64, row: u32, bytes: u32) -> Result<(), String> {
+        let h = held(o)?;
+        h.written.store(h.desc.bind & bind::CONSTANT == 0, Relaxed);
+        if h.desc.bind & bind::CONSTANT != 0 {
+            // SAFETY: as in `constant`.
+            let c = unsafe { &mut *h.copy.get() };
+            (c.mapped, c.frame) = ((from, js::version(o)), 0);
+            return Ok(());
+        }
+        let r = h.get().ok_or("nothing to write to")?;
+        let (size, texture) = match h.desc.dimension {
+            Dimension::Buffer => (if bytes == 0 { h.desc.width } else { bytes.min(h.desc.width) }, None),
+            _ => {
+                let t = r.texture.as_ref().ok_or("a texture that is none")?;
+                let (mip, layer) = (part % t.mips, part / t.mips);
+                let s = t.size(mip);
+                (row * t.format.rows(s[0], s[1]).0 * s[2], Some((Region { mip, layer, layers: 1, offset: [0; 3], size: s }, t.format)))
+            }
+        };
+        self.counts.maps += 1;
+        self.counts.map_bytes += size as u64;
+        let p = self.rec.memory(size.next_multiple_of(4), 16).ok_or("no memory for contents")?;
+        // SAFETY: the memory the engine was given, which lasts beyond the frame.
+        unsafe { self.rec.late(from as *const u8, &p) };
+        match texture {
+            None => self.rec.fill_buffer(r, 0, p.at),
+            Some((g, f)) => {
+                let block = if f.is_block() { 4 } else { 1 };
+                self.rec.fill_image(r, g, p.at, row / f.bytes() * block, 0);
+            }
+        }
+        self.note(|_| format!("written {:x} part {part}, {size} bytes", h.memory));
+        Ok(())
+    }
+
+    fn copy(&mut self, to: Obj, to_part: u32, from: Obj, from_part: u32) -> Result<(), String> {
+        let (a, b) = (held(to)?, held(from)?);
+        self.counts.copies += 1;
+        self.note(|_| format!("copy {:x} part {from_part} to {:x} part {to_part}", b.memory, a.memory));
+        let x = a.get().ok_or("a copy into constants")?;
+        a.written.store(true, Relaxed);
+        if a.desc.dimension == Dimension::Buffer {
+            return match b.get() {
+                Some(y) => {
+                    self.rec.copy_buffer(x, 0, y, 0, a.desc.width.min(b.desc.width));
+                    Ok(())
+                }
+                None => {
+                    let c = self.constant(from)?;
+                    self.rec.fill_buffer(x, 0, c);
+                    Ok(())
+                }
+            };
+        }
+        let y = b.get().ok_or("a copy out of constants")?;
+        let (t, u) = (x.texture.as_ref().ok_or("a texture that is none")?, y.texture.as_ref().ok_or("a texture that is none")?);
+        let (m, n) = (to_part % t.mips, from_part % u.mips);
+        let size = u.size(n);
+        let g = |mip, layer| Region { mip, layer, layers: 1, offset: [0; 3], size };
+        if x.is_depth() == y.is_depth() {
+            self.rec.copy_image(x, g(m, to_part / t.mips), y, g(n, from_part / u.mips));
+            return Ok(());
+        }
+        self.by_buffer(x, g(m, to_part / t.mips), y, g(n, from_part / u.mips), u.format)
+    }
+
+    /// A copy between depth and colour goes through a buffer.
+    fn by_buffer(&mut self, to: &'static Resource, b: Region, from: &'static Resource, a: Region, f: Format) -> Result<(), String> {
+        let (rows, row) = f.rows(a.size[0], a.size[1]);
+        let between = look::between(rows * row)?;
+        self.rec.image_to_buffer(between, 0, from, a, false);
+        self.rec.buffer_to_image(to, b, between, 0, 0, 0);
+        Ok(())
+    }
+
+    /// Bytes from address to address, as the engine's code asks for them in a few places.
+    fn bytes(&mut self, to: u64, from: u64, size: u32) -> Result<(), String> {
+        let (a, at) = things::at(to).ok_or_else(|| format!("{size} bytes to memory of no resource"))?;
+        self.counts.copies += 1;
+        self.note(|_| format!("bytes {from:x} to {to:x}, {size}"));
+        let x = a.get().ok_or("bytes into constants")?;
+        let source = things::at(from).and_then(|(b, f)| Some((b, b.get()?, f)));
+        // (The engine moves what it has loaded from files to other memory, to keep that in one piece.)
+        a.filled.store(true, Release);
+        a.sum.store(0, Relaxed);
+        if let Some((b, ..)) = source {
+            b.ready()?;
+        }
+        match (a.desc.dimension, source) {
+            (Dimension::Buffer, Some((b, y, f))) if b.desc.dimension == Dimension::Buffer => self.rec.copy_buffer(x, at as u32, y, f as u32, size),
+            (Dimension::Buffer, None) => {
+                let p = self.rec.memory(size.next_multiple_of(4), 16).ok_or("no memory for contents")?;
+                // SAFETY: memory the engine says it copies from; it lasts beyond the frame.
+                unsafe { self.rec.late(from as *const u8, &p) };
+                self.rec.fill_buffer(x, at as u32, p.at);
+            }
+            (_, Some((b, y, f))) if b.desc.dimension != Dimension::Buffer => {
+                // Whole levels, one after the other in both.
+                let (p, q) = (things::pixels(a, &a.words), things::pixels(b, &b.words));
+                let mut done = 0u64;
+                while done < size as u64 {
+                    let ((m, l, n), (o, k, _)) = (p.at(at + done).ok_or("bytes into the middle of a level")?, q.at(f + done).ok_or("bytes out of the middle of a level")?);
+                    let s = y.texture.as_ref().expect("a texture").size(o);
+                    let g = |mip, layer| Region { mip, layer, layers: 1, offset: [0; 3], size: s };
+                    self.rec.copy_image(x, g(m, l), y, g(o, k));
+                    done += n;
+                }
+            }
+            _ => return Err(format!("{size} bytes between a texture and a buffer")),
+        }
+        Ok(())
+    }
+}
+
+// --- The functions ----------------------------------------------------------------------------------------------------------
+
+/// Records, if this run draws natively and the engine isn't within one of its own functions already.
+fn record(what: &str, f: impl FnOnce(&mut Layer) -> Result<(), String>) {
+    if usable() {
+        with(|l| {
+            if let Err(e) = f(l) {
+                l.say(format!("{what}: {e}"));
+            }
+        });
+    }
+}
+
+extern "sysv64" fn create_buffer(d: u64, desc: u64, data: u64, out: u64) -> u64 {
+    let r = own::create_buffer()(d, desc, data, out);
+    made(out);
+    r
+}
+extern "sysv64" fn create_texture_1d(d: u64, desc: u64, data: u64, out: u64) -> u64 {
+    let r = own::create_texture_1d()(d, desc, data, out);
+    made(out);
+    r
+}
+extern "sysv64" fn create_texture_2d(d: u64, desc: u64, data: u64, out: u64) -> u64 {
+    let r = own::create_texture_2d()(d, desc, data, out);
+    made(out);
+    r
+}
+extern "sysv64" fn create_texture_3d(d: u64, desc: u64, data: u64, out: u64) -> u64 {
+    let r = own::create_texture_3d()(d, desc, data, out);
+    made(out);
+    r
+}
+extern "sysv64" fn create_texture_from_file(d: u64, words: u64, data: u64, out: u64, bind: u32) -> u64 {
+    let r = {
+        // (It is made through one of the others.)
+        let _w = within();
+        own::create_texture_from_file()(d, words, data, out, bind)
+    };
+    made(out);
+    r
+}
+/// A texture from a file, with its pixels.
+extern "sysv64" fn load_texture(texture: u64, how: u64, file: u64) -> u64 {
+    let r = own::load_texture()(texture, how, file);
+    // SAFETY: the engine's own texture, which holds the layer's.
+    let o = Obj(unsafe { rd(texture + 0x40) });
+    if usable() && o.0 != 0 {
+        if let What::Resource(h) = &things::of(o).what {
+            if let Err(e) = h.ready() {
+                super::log(2, &format!("the pixels of a texture: {e}"));
+            }
+        }
+    }
+    r
+}
+extern "sysv64" fn create_compute_program(d: u64, file: u64, size: u64, out: u64) -> u64 {
+    let r = own::create_compute_program()(d, file, size, out);
+    made(out);
+    r
+}
+extern "sysv64" fn create_pixel_program(d: u64, file: u64, size: u64, out: u64) -> u64 {
+    let r = own::create_pixel_program()(d, file, size, out);
+    made(out);
+    r
+}
+extern "sysv64" fn create_vertex_program(d: u64, file: u64, size: u64, out: u64) -> u64 {
+    let r = own::create_vertex_program()(d, file, size, out);
+    made(out);
+    r
+}
+
+/// An object was made, and is handed out only after this: ours is there before anyone uses it.
+fn made(out: u64) {
+    if !usable() || out == 0 || inside() {
+        return;
+    }
+    // SAFETY: where the engine wants the object's address.
+    let o = Obj(unsafe { rd(out) });
+    if o.0 != 0 {
+        things::adopt(o);
+    }
+}
+
+extern "sysv64" fn destroyed(o: u64) {
+    if usable() {
+        things::forget(Obj(o));
+    }
+    own::destroyed()(o);
+}
+
+thread_local! {
+    /// The engine's function has written its draw.
+    static EMITTED: Cell<bool> = const { Cell::new(false) };
+    /// The context a batch is being drawn through, whose draws the engine writes past its own layer.
+    static BATCH: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The game's library calls wrote a draw: those of a batch come only this way.
+pub fn emitted(count: u32) {
+    EMITTED.set(true);
+    let c = BATCH.get();
+    if c != 0 && !inside() {
+        let g = Graphics(c);
+        record("a batch", |l| l.draw(g, Amount::Plain { count, instances: g.instances(), first: 0 }));
+    }
+}
+
+/// Runs the engine's own draw, then ours if it drew.
+fn drawn(theirs: impl FnOnce(), c: u64, amount: Amount) {
+    if inside() {
+        return theirs();
+    }
+    EMITTED.set(false);
+    {
+        let _w = within();
+        theirs();
+    }
+    let they = EMITTED.get();
+    if !usable() {
+        return;
+    }
+    with(|l| match (they, l.draw(Graphics(c), amount)) {
+        (true, Err(e)) => {
+            l.counts.only_theirs += 1;
+            l.say(format!("a draw left out: {e}"));
+        }
+        (false, Ok(())) => {
+            l.counts.only_ours += 1;
+            l.say("a draw the engine left out".into());
+        }
+        _ => {}
+    });
+}
+
+extern "sysv64" fn draw(c: u64, count: u32, first: u32) {
+    drawn(|| own::draw()(c, count, first), c, Amount::Plain { count, instances: 1, first });
+}
+extern "sysv64" fn draw_indexed(c: u64, count: u32, first: u32, base: u32, x: u32) {
+    drawn(|| own::draw_indexed()(c, count, first, base, x), c, Amount::Indexed { count, instances: 1, first, base });
+}
+extern "sysv64" fn draw_instanced(c: u64, count: u32, instances: u32, first: u32, base: u32) {
+    drawn(|| own::draw_instanced()(c, count, instances, first, base), c, Amount::Indexed { count, instances, first, base });
+}
+extern "sysv64" fn draw_indirect(c: u64, buffer: u64, offset: u32) {
+    drawn(|| own::draw_indirect()(c, buffer, offset), c, Amount::Indirect { buffer: Obj(buffer), offset });
+}
+#[allow(clippy::too_many_arguments)]
+extern "sysv64" fn draw_batch(renderer: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64) {
+    // SAFETY: the renderer keeps the context of the frame there.
+    let old = BATCH.replace(unsafe { rd(renderer + 0x2D8) });
+    own::draw_batch()(renderer, b, c, d, e, f, g, h, i);
+    BATCH.set(old);
+}
+
+extern "sysv64" fn clear_target(c: u64, view: u64, color: u64) {
+    if !inside() {
+        // SAFETY: four floats.
+        let k: [f32; 4] = unsafe { rd(color) };
+        record("a clear", |l| {
+            let What::Target(t, ..) = &things::of(Obj(view)).what else { return Err("a target that can't be had".into()) };
+            l.note(|_| format!("clear {:x}.{} {k:?}", t.resource.name.load(Relaxed), t.mip));
+            l.rec.clear(*t, Some(k), None, None);
+            Ok(())
+        });
+    }
+    let _w = within();
+    own::clear_target()(c, view, color);
+}
+extern "sysv64" fn clear_depth(c: u64, view: u64, flags: u32, stencil: u32, depth: f32) {
+    if !inside() {
+        record("a clear", |l| {
+            let What::Target(t, ..) = &things::of(Obj(view)).what else { return Err("a target that can't be had".into()) };
+            l.note(|_| format!("clear {:x}.{} depth {depth} stencil {} of {flags}", t.resource.name.load(Relaxed), t.mip, stencil & 255));
+            l.rec.clear(*t, None, (flags & 1 != 0).then_some(depth), (flags & 2 != 0).then_some(stencil as u8));
+            Ok(())
+        });
+    }
+    let _w = within();
+    own::clear_depth()(c, view, flags, stencil, depth);
+}
+
+/// Ours first: the engine forgets the counts a dispatch began with.
+fn dispatched(s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>) {
+    if !inside() && (indirect.is_some() || groups[0] != 0) {
+        record("a dispatch", |l| l.dispatch(s, program, groups, indirect));
+    }
+}
+extern "sysv64" fn dispatch_wait(c: u64, x: u32, y: u32, z: u32) {
+    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None);
+    let _w = within();
+    own::dispatch_wait()(c, x, y, z);
+}
+extern "sysv64" fn dispatch(c: u64, x: u32, y: u32, z: u32) {
+    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None);
+    let _w = within();
+    own::dispatch()(c, x, y, z);
+}
+extern "sysv64" fn dispatch_indirect(c: u64, buffer: u64, offset: u32) {
+    dispatched(Graphics(c).slots(5), Graphics(c).compute(), [0; 3], Some((Obj(buffer), offset)));
+    let _w = within();
+    own::dispatch_indirect()(c, buffer, offset);
+}
+extern "sysv64" fn async_dispatch_wait(c: u64, x: u32, y: u32, z: u32) {
+    dispatched(Compute(c).slots(), Compute(c).program(), [x, y, z], None);
+    let _w = within();
+    own::async_dispatch_wait()(c, x, y, z);
+}
+extern "sysv64" fn async_dispatch(c: u64, x: u32, y: u32, z: u32) {
+    dispatched(Compute(c).slots(), Compute(c).program(), [x, y, z], None);
+    let _w = within();
+    own::async_dispatch()(c, x, y, z);
+}
+
+/// The number of elements appended through a view, into the first word of a buffer. A view not yet used, and one whose count is
+/// to begin anew, have the count they begin with.
+fn counted(counters: u64, to: u64, view: u64) {
+    if inside() {
+        return;
+    }
+    record("a count", |l| {
+        let x = held(Obj(to))?;
+        let r = x.get().ok_or("a count into constants")?;
+        x.written.store(true, Relaxed);
+        let o = Obj(view);
+        let slot: u32 = o.rd(0x84);
+        // SAFETY: the context's counts.
+        let begins = if slot == KEEP { o.rd::<u32>(0x88) } else { unsafe { rd(counters + (slot as u64 & 7) * 4) } };
+        if slot == KEEP || begins != KEEP {
+            let p = l.rec.memory(4, 16).ok_or("no memory for a count")?;
+            // SAFETY: four bytes, as asked for.
+            unsafe { (p.ptr as *mut u32).write(if begins == KEEP { 0 } else { begins }) };
+            l.rec.fill_buffer(r, 0, p.at);
+            return Ok(());
+        }
+        let What::Shown(v) = &things::of(o).what else { return Err("a view that can't be had".into()) };
+        l.rec.copy_counter(r, 0, v.resource());
+        Ok(())
+    });
+}
+extern "sysv64" fn copy_count(c: u64, to: u64, x: u64, view: u64) {
+    counted(c + 0x20D8, to, view);
+    let _w = within();
+    own::copy_count()(c, to, x, view);
+}
+extern "sysv64" fn async_copy_count(c: u64, to: u64, view: u64) {
+    counted(c + 0x2158, to, view);
+    let _w = within();
+    own::async_copy_count()(c, to, view);
+}
+
+extern "sysv64" fn copy_part(c: u64, to: u64, to_part: u32, from: u64, from_part: u32) {
+    if !inside() {
+        record("a copy", |l| l.copy(Obj(to), to_part, Obj(from), from_part));
+    }
+    let _w = within();
+    own::copy_part()(c, to, to_part, from, from_part);
+}
+extern "sysv64" fn async_copy(c: u64, to: u64, from: u64) {
+    if !inside() {
+        record("a copy", |l| l.copy(Obj(to), 0, Obj(from), 0));
+    }
+    let _w = within();
+    own::async_copy()(c, to, from);
+}
+extern "sysv64" fn copy_depth(c: u64, to: u64, from: u64) {
+    if !inside() {
+        record("a copy of depth", |l| l.copy(Obj(to), 0, Obj(from), 0));
+    }
+    let _w = within();
+    own::copy_depth()(c, to, from);
+}
+extern "sysv64" fn copy_bytes(w: u64, to: u64, from: u64, size: u32) {
+    if !inside() {
+        record("a copy of bytes", |l| l.bytes(to, from, size));
+    }
+    own::copy_bytes()(w, to, from, size);
+}
+extern "sysv64" fn async_copy_bytes(w: u64, to: u64, from: u64, size: u32) {
+    if !inside() {
+        record("a copy of bytes", |l| l.bytes(to, from, size));
+    }
+    own::async_copy_bytes()(w, to, from, size);
+}
+
+/// How a resource is mapped: to be read.
+const READ: u32 = 1;
+
+/// What a map has given out, if it is for writing.
+fn mapped(o: u64, part: u32, out: u64, bytes: u32) {
+    // SAFETY: the engine's answer: an address, bytes from row to row.
+    let (at, row): (u64, u32) = unsafe { (rd(out), rd(out + 8)) };
+    if at != 0 {
+        record("a map", |l| l.written(Obj(o), part, at, row, bytes));
+    }
+}
+extern "sysv64" fn map(c: u64, o: u64, part: u32, how: u32, flags: u32, bytes: u32, out: u64) -> u64 {
+    let w = within();
+    let r = own::map()(c, o, part, how, flags, bytes, out);
+    if !w.nested() && how != READ {
+        mapped(o, part, out, bytes);
+    } else if !w.nested() {
+        look::census("read", o, std::time::Duration::ZERO);
+    }
+    r
+}
+extern "sysv64" fn async_map(o: u64, out: u64) {
+    own::async_map()(o, out);
+    // (Nothing says what for. What the processor may only write is written.)
+    if !inside() && usable() && js::Resource::of(Obj(o)).is_some_and(|d| d.cpu != 0 && d.cpu & js::usage::CPU_READ == 0) {
+        mapped(o, 0, out, 0);
+    } else if !inside() {
+        look::census("read", o, std::time::Duration::ZERO);
+    }
+}
+extern "sysv64" fn compute_map(c: u64, o: u64, part: u32, how: u32, flags: u32, out: u64) -> u64 {
+    let r = own::compute_map()(c, o, part, how, flags, out);
+    if !inside() && how != READ {
+        mapped(o, part, out, 0);
+    }
+    r
+}
+extern "sysv64" fn compute_map_sized(c: u64, o: u64, part: u32, how: u32, flags: u32, bytes: u32, out: u64) -> u64 {
+    let r = own::compute_map_sized()(c, o, part, how, flags, bytes, out);
+    if !inside() && how != READ {
+        mapped(o, part, out, bytes);
+    }
+    r
+}
+/// New contents for a texture's part, as tight rows. (Constants get a new piece of the frame's memory, which their descriptor then
+/// points to: nothing to do for them.)
+extern "sysv64" fn update(c: u64, o: u64, part: u32, area: u64, data: u64) {
+    if !inside() && usable() && js::Resource::of(Obj(o)).is_some_and(|d| d.dimension != Dimension::Buffer) {
+        record("an update", |l| {
+            if area != 0 {
+                return Err("only an area of a texture".into());
+            }
+            let h = held(Obj(o))?;
+            h.written.store(true, Relaxed);
+            let r = h.get().ok_or("nothing to write to")?;
+            let t = r.texture.as_ref().ok_or("a texture that is none")?;
+            let (mip, layer) = (part % t.mips, part / t.mips);
+            let s = t.size(mip);
+            let (rows, row) = t.format.rows(s[0], s[1]);
+            let size = rows * row * s[2];
+            let p = l.rec.memory(size, 16).ok_or("no memory for contents")?;
+            // SAFETY: the caller's pixels, as many as the part has.
+            unsafe { std::ptr::copy_nonoverlapping(data as *const u8, p.ptr, size as usize) };
+            l.rec.fill_image(r, Region { mip, layer, layers: 1, offset: [0; 3], size: s }, p.at, 0, 0);
+            Ok(())
+        });
+    }
+    let _w = within();
+    own::update()(c, o, part, area, data);
+}
+
+/// The engine waits for work of a compute context.
+extern "sysv64" fn wait_for_compute(label: u64) {
+    let t = std::time::Instant::now();
+    own::wait_for_compute()(label);
+    look::census("wait", 0, t.elapsed());
+}
+
+/// The engine hands its frame over.
+extern "sysv64" fn present(chain: u64, x: u64) {
+    if usable() {
+        super::frame_end(chain);
+    }
+    own::present()(chain, x);
+}

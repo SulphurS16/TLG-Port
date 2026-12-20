@@ -388,6 +388,10 @@ static COMPUTE: Mutex<Vec<Option<&'static ComputeQueue>>> = Mutex::new(Vec::new(
 static EOP_EVENTS: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 pub static SUBMITS: AtomicU64 = AtomicU64::new(0);
 pub static FRAMES: AtomicU64 = AtomicU64::new(0);
+/// Frames the title has handed over: what `FRAMES` counts to once each is processed.
+pub static FLIPS_QUEUED: AtomicU64 = AtomicU64::new(0);
+/// The frame whose images are wanted (`dump_images`).
+pub static DUMP_AT: AtomicU64 = AtomicU64::new(u64::MAX);
 /// CPU time the GPU thread has used (user + kernel, 100 ns units; TLG_PERF):
 /// its work without waits, a measure that other GPU load hardly moves.
 pub static GFX_CPU_100NS: AtomicU64 = AtomicU64::new(0);
@@ -676,6 +680,9 @@ fn pm4_capture() -> bool {
 }
 
 pub fn submit(mut s: Submission) {
+    if s.flip.is_some() {
+        FLIPS_QUEUED.fetch_add(1, Ordering::Relaxed);
+    }
     if pm4_capture() || pm4_check() {
         let t0 = std::time::Instant::now();
         let roots: Vec<(u64, u32)> = s.dcb.iter().chain(s.ccb.iter()).copied().filter(|&(a, n)| a != 0 && n != 0).collect();
@@ -860,7 +867,7 @@ fn gfx_thread() {
                 r.verify_gpu_textures();
                 note_frame(FRAMES.load(Ordering::Relaxed), [r.draws, r.dispatches, r.skipped]);
                 let frame = FRAMES.load(Ordering::Relaxed);
-                if DUMP_REQUEST.swap(false, Ordering::Relaxed) || std::env::var("TLG_DUMP_IMAGES").ok().and_then(|v| v.parse::<u64>().ok()) == Some(frame) {
+                if DUMP_REQUEST.swap(false, Ordering::Relaxed) || DUMP_AT.load(Ordering::Relaxed) == frame || std::env::var("TLG_DUMP_IMAGES").ok().and_then(|v| v.parse::<u64>().ok()) == Some(frame) {
                     r.dump_images(frame);
                 }
             }

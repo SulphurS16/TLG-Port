@@ -26,6 +26,7 @@ mod pacing;
 mod padhid;
 mod menu_patches;
 mod menu_pointer;
+mod native;
 mod patch;
 mod pc_files;
 mod achievements;
@@ -725,6 +726,7 @@ fn poll_control(path: &Path, offset: &mut u64) {
                 *gpu::shaders::DEBUG_CAPTURES.lock() = Some(gpu::shaders::parse_debug_capture(parts.next().unwrap_or("")));
                 Ok(())
             }
+            "native" => native::command(&parts.collect::<Vec<_>>()),
             "quit" => {
                 info!("control: quit at flip {flip}");
                 shutdown(0);
@@ -999,6 +1001,13 @@ fn main() {
             &format!("The Vulkan renderer could not start:\n{e}\n\ntlg needs a graphics card and driver with Vulkan 1.3 (NVIDIA, AMD or Intel; update the graphics driver)."),
             1,
         );
+    }
+
+    // (Development: the native renderer beside this one, docs/native/PLAN.md.)
+    if native::wanted() {
+        if let Err(e) = native::start() {
+            warn!("native: {e}");
+        }
     }
 
     // Guest file system.

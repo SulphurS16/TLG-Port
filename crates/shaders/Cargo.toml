@@ -1,0 +1,14 @@
+[package]
+name = "shaders"
+version = "0.1.0"
+description = "PS4 shader programs to SPIR-V, each once and whole, with the resource slots the program itself lists"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gcn = { path = "../gcn" }
+rspirv = "0.13"
+
+[dev-dependencies]
+gpu = { path = "../gpu" }

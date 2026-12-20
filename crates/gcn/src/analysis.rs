@@ -862,8 +862,10 @@ fn step(st: &mut State, ins: &Inst, code_base: u64, plan: &mut Plan) {
                 }
             }
             Enc::Vopc => {
-                st.set(crate::OP_VCC_LO, Prov::Unknown);
-                st.set(crate::OP_VCC_HI, Prov::Unknown);
+                let d = ins.vopc_sdst();
+                st.set(d, Prov::Unknown);
+                st.set(d + 1, Prov::Unknown);
+                // (v_cmpx writes EXEC, which nothing here tracks.)
             }
             Enc::Vop2 if ins.op == 1 => st.set(ins.vdst(), Prov::Unknown), // v_readlane
             Enc::Vop2 if (37..=42).contains(&ins.op) => {

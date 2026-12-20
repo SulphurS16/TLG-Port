@@ -1,0 +1,438 @@
+//! What outlives a frame: resources and what they are made of, the memory frames write into, programs, and the running of tapes.
+
+use crate::crew::Crew;
+use crate::programs::{Helpers, Programs};
+use crate::resource::{BufferDesc, Cpu, Resource, Store, TextureDesc, bind, image_desc};
+use crate::tape::{Bound, Tape};
+use gpu::{Access, Buffer, Commands, Gpu, Region, Submission};
+use parking_lot::Mutex;
+use std::any::Any;
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
+
+/// Bytes of a piece of frames' memory.
+pub(crate) const CHUNK: u64 = 4 << 20;
+const MAX_CHUNKS: usize = 4096;
+/// Frames after which nothing that was let go can be named by a tape any more.
+const KEPT: u64 = 4;
+
+pub(crate) struct Chunk {
+    pub buffer: Buffer,
+    /// Larger than a piece, for one use.
+    big: bool,
+}
+
+struct Uploads {
+    cmd: Option<Commands>,
+    staging: Option<(Buffer, u64)>,
+    full: Vec<Buffer>,
+    /// Images written so far, to become readable when this is run.
+    images: Vec<Arc<Resource>>,
+    buffers: bool,
+}
+
+#[derive(Default)]
+pub struct Stats {
+    pub frames: AtomicU64,
+    pub draws: AtomicU64,
+    pub passes: AtomicU64,
+    pub work: AtomicU64,
+    pub steps: AtomicU64,
+    pub stops: AtomicU64,
+    /// Nanoseconds of making commands, of it waiting for pipelines, and of handing over.
+    pub build_ns: AtomicU64,
+    pub submit_ns: AtomicU64,
+    pub refused: AtomicU64,
+    /// Nanoseconds the device worked on frames it has said the time of.
+    pub device_ns: AtomicU64,
+    pub device_frames: AtomicU64,
+}
+
+pub struct Device {
+    pub gpu: &'static Gpu,
+    chunks: Vec<AtomicPtr<Chunk>>,
+    chunk_count: AtomicU32,
+    free_chunks: Mutex<Vec<u32>>,
+    /// Larger pieces no longer in use, with the frame since when.
+    free_big: Mutex<Vec<(u64, u32)>>,
+    /// Chunks a submission still reads.
+    busy: Mutex<Vec<(u64, u32)>>,
+    uploads: Mutex<Uploads>,
+    pub(crate) programs: Programs,
+    /// What was let go, with the frame it goes in.
+    graveyard: Mutex<Vec<(u64, Box<dyn Any + Send>)>>,
+    pub frame: AtomicU64,
+    /// Beginnings and ends of frames the device hasn't said the time of yet.
+    times: Mutex<VecDeque<(u32, u32)>>,
+    pub(crate) zeros: Buffer,
+    pub(crate) crew: Crew,
+    tapes: Mutex<Vec<Tape>>,
+    /// One submission after the other.
+    running: Mutex<()>,
+    pub stats: Stats,
+}
+
+impl Device {
+    /// `crew`: threads that help make commands.
+    pub fn new(gpu: &'static Gpu, helpers: Helpers, crew: usize) -> Result<&'static Device, String> {
+        let d = Device {
+            gpu,
+            chunks: (0..MAX_CHUNKS).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect(),
+            chunk_count: AtomicU32::new(0),
+            free_chunks: Mutex::new(Vec::new()),
+            free_big: Mutex::new(Vec::new()),
+            busy: Mutex::new(Vec::new()),
+            uploads: Mutex::new(Uploads { cmd: None, staging: None, full: Vec::new(), images: Vec::new(), buffers: false }),
+            programs: Programs::new(),
+            graveyard: Mutex::new(Vec::new()),
+            frame: AtomicU64::new(1),
+            times: Mutex::new(VecDeque::new()),
+            zeros: gpu.buffer(65536, true)?,
+            crew: Crew::new(crew),
+            tapes: Mutex::new(Vec::new()),
+            running: Mutex::new(()),
+            stats: Stats::default(),
+        };
+        let d: &'static Device = Box::leak(Box::new(d));
+        let mut c = gpu.commands()?;
+        c.fill_buffer(&d.zeros, 0, 65536, 0);
+        c.buffers(Access::CopyTo, Access::Input);
+        gpu.submit(vec![c.finish()], &[], None)?;
+        d.start_helpers(helpers);
+        Ok(d)
+    }
+
+    // --- Resources ----------------------------------------------------------------------------------------------------
+
+    /// Keeps something for the tapes and recordings that may still name it.
+    pub fn bury<T: Send + 'static>(&self, x: T) {
+        self.graveyard.lock().push((self.frame.load(Relaxed) + KEPT, Box::new(x)));
+    }
+
+    /// `count`: elements appended to it so far, for a buffer that counts them.
+    pub fn buffer(&self, d: BufferDesc, contents: Option<&[u8]>, count: Option<u32>) -> Result<Arc<Resource>, String> {
+        let table = d.bind & (bind::SHADER | bind::UNORDERED | bind::STREAM) != 0;
+        let b = if d.cpu == Cpu::Reads { self.gpu.readback_buffer(d.size as u64)? } else { self.gpu.buffer(d.size as u64, table)? };
+        let mut r = Resource::new(Store::Buffer(b), Some(d), None);
+        if let Some(n) = count {
+            let c = self.gpu.buffer(16, true)?;
+            self.staging(16, |u, b, at, out| {
+                out.fill(0);
+                out[..4].copy_from_slice(&n.to_le_bytes());
+                u.buffers = true;
+                u.cmd.as_mut().unwrap().copy_buffer(b, at, &c, 0, 16);
+            })?;
+            r.counter = Some(c);
+        }
+        let r = Arc::new(r);
+        match contents {
+            Some(c) => self.upload_buffer(&r, 0, c)?,
+            // (Video memory holds what was there before; a program that reads what nobody wrote is to find zeros, every time.)
+            None if d.cpu != Cpu::Reads => self.clean(|u| {
+                u.buffers = true;
+                u.cmd.as_mut().unwrap().fill_buffer(r.raw_buffer().unwrap(), 0, (d.size as u64).next_multiple_of(4).min(r.raw_buffer().unwrap().size), 0);
+            })?,
+            None => {}
+        }
+        Ok(r)
+    }
+
+    /// `fill`: writes level `mip` of layer `layer` (slices of a 3D image one after another) as tight rows of blocks. Without it the
+    /// image is black and empty.
+    pub fn texture(&self, d: TextureDesc, fill: Option<&mut dyn FnMut(u32, u32, &mut [u8])>) -> Result<Arc<Resource>, String> {
+        let i = self.gpu.image(&image_desc(&d))?;
+        let r = Arc::new(Resource::new(Store::Image(i), None, Some(d)));
+        match fill {
+            Some(f) if d.samples <= 1 => {
+                for layer in 0..d.layers {
+                    for mip in 0..d.mips {
+                        let size = d.size(mip);
+                        let (rows, row) = d.format.rows(size[0], size[1]);
+                        let bytes = rows as u64 * row as u64 * size[2] as u64;
+                        self.staging(bytes, |u, b, at, out| {
+                            f(mip, layer, out);
+                            Self::writable(u, &r, true);
+                            let c = u.cmd.as_mut().unwrap();
+                            c.copy_to_image(b, at, 0, 0, r.image().unwrap(), &Region { mip, layer, layers: 1, offset: [0; 3], size }, false);
+                        })?;
+                    }
+                }
+            }
+            _ => self.clean(|u| {
+                Self::writable(u, &r, true);
+                let c = u.cmd.as_mut().unwrap();
+                let i = r.image().unwrap();
+                for m in 0..d.mips {
+                    if r.is_depth() {
+                        c.clear_depth(i, m, 0, d.layers, Some(0.0), Some(0));
+                    } else if d.format.class() == gpu::FormatClass::Color {
+                        c.clear_image(i, m, 0, d.layers, [0; 4]);
+                    }
+                }
+            })?,
+        }
+        Ok(r)
+    }
+
+    /// New contents for one level and layer (of a volume all its slices) of an image only programs read: there before anything
+    /// recorded that hasn't run yet. `f` writes tight rows of blocks.
+    pub fn upload_texture(&self, r: &Arc<Resource>, mip: u32, layer: u32, f: impl FnOnce(&mut [u8])) -> Result<(), String> {
+        let d = r.texture.ok_or("pixels for a buffer")?;
+        let size = d.size(mip);
+        let (rows, row) = d.format.rows(size[0], size[1]);
+        self.staging(rows as u64 * row as u64 * size[2] as u64, |u, b, at, out| {
+            f(out);
+            Self::writable(u, r, false);
+            let c = u.cmd.as_mut().unwrap();
+            c.copy_to_image(b, at, 0, 0, r.image().unwrap(), &Region { mip, layer, layers: 1, offset: [0; 3], size }, false);
+        })
+    }
+
+    fn clean(&self, f: impl FnOnce(&mut Uploads)) -> Result<(), String> {
+        let mut u = self.uploads.lock();
+        self.begin_uploads(&mut u)?;
+        f(&mut u);
+        Ok(())
+    }
+
+    fn begin_uploads(&self, u: &mut Uploads) -> Result<(), String> {
+        if u.cmd.is_none() {
+            u.cmd = Some(self.gpu.commands()?);
+        }
+        Ok(())
+    }
+
+    /// An image of this batch of uploads, made ready to be written once; `new`: nothing in it counts yet.
+    fn writable(u: &mut Uploads, r: &Arc<Resource>, new: bool) {
+        if !u.images.iter().any(|x| Arc::ptr_eq(x, r)) {
+            let c = u.cmd.as_mut().unwrap();
+            c.image(r.image().unwrap(), if new { Access::Nothing } else { r.read_access() }, Access::CopyTo);
+            c.barriers();
+            u.images.push(r.clone());
+        }
+    }
+
+    /// Hands `f` memory for `bytes` bytes to fill, and the recording of uploads to copy from it.
+    fn staging(&self, bytes: u64, f: impl FnOnce(&mut Uploads, &Buffer, u64, &mut [u8])) -> Result<(), String> {
+        let mut u = self.uploads.lock();
+        self.begin_uploads(&mut u)?;
+        let need = bytes.next_multiple_of(64);
+        if u.staging.as_ref().is_none_or(|s| s.1 + need > s.0.size) {
+            if let Some(s) = u.staging.take() {
+                u.full.push(s.0);
+            }
+            u.staging = Some((self.gpu.staging_buffer(need.max(16 << 20))?, 0));
+        }
+        let (b, at) = u.staging.take().unwrap();
+        // SAFETY: this piece is handed out once.
+        let out = unsafe { std::slice::from_raw_parts_mut(b.ptr().add(at as usize), bytes as usize) };
+        f(&mut u, &b, at, out);
+        u.staging = Some((b, at + need));
+        Ok(())
+    }
+
+    /// Contents for a buffer no tape has used yet.
+    pub fn upload_buffer(&self, r: &Arc<Resource>, offset: u64, data: &[u8]) -> Result<(), String> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        self.staging(data.len() as u64, |u, b, at, out| {
+            out.copy_from_slice(data);
+            u.buffers = true;
+            u.cmd.as_mut().unwrap().copy_buffer(b, at, r.raw_buffer().unwrap(), offset, data.len() as u64);
+        })
+    }
+
+    fn take_uploads(&self) -> Option<Submission> {
+        let mut u = self.uploads.lock();
+        let mut c = u.cmd.take()?;
+        for r in std::mem::take(&mut u.images) {
+            let to = r.read_access();
+            c.image(r.image().unwrap(), Access::CopyTo, to);
+        }
+        if std::mem::take(&mut u.buffers) {
+            c.buffers(Access::CopyTo, Access::Input);
+        }
+        u.full.clear();
+        Some(c.finish())
+    }
+
+    // --- Frames' memory -----------------------------------------------------------------------------------------------
+
+    pub(crate) fn chunk(&self, id: u32) -> &'static Chunk {
+        // SAFETY: chunks in use are never freed.
+        unsafe { &*self.chunks[id as usize].load(Acquire) }
+    }
+
+    pub(crate) fn take_chunk(&self, bytes: u64) -> Result<u32, String> {
+        let big = bytes > CHUNK;
+        if !big {
+            if let Some(c) = self.free_chunks.lock().pop() {
+                return Ok(c);
+            }
+        } else {
+            // (The same few sizes are asked for again and again: one of those, not just any that is large enough.)
+            let mut g = self.free_big.lock();
+            if let Some(i) = g.iter().position(|f| self.chunk(f.1).buffer.size == bytes.next_multiple_of(16)) {
+                return Ok(g.swap_remove(i).1);
+            }
+        }
+        let buffer = if big { self.gpu.staging_buffer(bytes)? } else { self.gpu.upload_buffer(CHUNK)? };
+        let c = Box::into_raw(Box::new(Chunk { buffer, big }));
+        // (Numbers of big ones freed before are taken again.)
+        for i in 0..self.chunk_count.load(Acquire) as usize {
+            if self.chunks[i].compare_exchange(std::ptr::null_mut(), c, AcqRel, Relaxed).is_ok() {
+                return Ok(i as u32);
+            }
+        }
+        let i = self.chunk_count.fetch_add(1, AcqRel);
+        if i as usize >= MAX_CHUNKS {
+            return Err("frames hold too much memory".into());
+        }
+        match self.chunks[i as usize].compare_exchange(std::ptr::null_mut(), c, AcqRel, Relaxed) {
+            Ok(_) => Ok(i),
+            Err(_) => {
+                // SAFETY: never shared. (Another thread looking for a free number took this one meanwhile.)
+                drop(unsafe { Box::from_raw(c) });
+                self.take_chunk(bytes)
+            }
+        }
+    }
+
+    fn give_chunk(&self, id: u32) {
+        if self.chunk(id).big {
+            self.free_big.lock().push((self.frame.load(Relaxed), id));
+        } else {
+            self.free_chunks.lock().push(id);
+        }
+    }
+
+    // --- Running ------------------------------------------------------------------------------------------------------
+
+    pub(crate) fn tape(&self) -> Tape {
+        self.tapes.lock().pop().unwrap_or_default()
+    }
+
+    /// Runs a finished tape after everything before it. Returns the submission's number.
+    pub fn run(&'static self, mut t: Tape) -> Result<u64, String> {
+        for l in t.late.drain(..) {
+            // SAFETY: both were good when this was asked for, and are to stay so until now (`Recorder::late`).
+            unsafe { std::ptr::copy_nonoverlapping(l.from, l.to, l.size) };
+        }
+        let _one = self.running.lock();
+        let t0 = std::time::Instant::now();
+        let mut subs = Vec::new();
+        let begun = self.gpu.query(gpu::Query::Time);
+        if let Some(q) = begun {
+            let mut c = self.gpu.commands()?;
+            c.note_time(q);
+            subs.push(c.finish());
+        }
+        if let Some(s) = self.take_uploads() {
+            subs.push(s);
+        }
+        let (draws, passes, work, steps) = t.counts();
+        let stops = self.build(&mut t, &mut subs)?;
+        if let Some(a) = begun {
+            let mut c = self.gpu.commands()?;
+            match self.gpu.query(gpu::Query::Time) {
+                Some(b) => {
+                    c.note_time(b);
+                    self.times.lock().push_back((a, b));
+                }
+                None => self.gpu.forget(gpu::Query::Time, a),
+            }
+            subs.push(c.finish());
+        }
+        let t1 = std::time::Instant::now();
+        let n = self.gpu.submit(subs, &[], None)?;
+        let s = &self.stats;
+        for (to, v) in [(&s.draws, draws), (&s.passes, passes), (&s.work, work), (&s.steps, steps), (&s.stops, stops)] {
+            to.fetch_add(v as u64, Relaxed);
+        }
+        s.build_ns.fetch_add((t1 - t0).as_nanos() as u64, Relaxed);
+        s.submit_ns.fetch_add(t1.elapsed().as_nanos() as u64, Relaxed);
+        self.busy.lock().extend(t.chunks.iter().map(|&c| (n, c)));
+        t.clear();
+        self.tapes.lock().push(t);
+        Ok(n)
+    }
+
+    /// Runs one recording of the caller's own after everything so far (a copy out for a picture, say), waiting for and signalling
+    /// what a window's images ask for.
+    pub fn run_for(&self, wait: &[gpu::Semaphore], signal: Option<gpu::Semaphore>, f: impl FnOnce(&mut Commands)) -> Result<u64, String> {
+        let _one = self.running.lock();
+        let mut subs = Vec::new();
+        if let Some(s) = self.take_uploads() {
+            subs.push(s);
+        }
+        let mut c = self.gpu.commands()?;
+        f(&mut c);
+        subs.push(c.finish());
+        self.gpu.submit(subs, wait, signal)
+    }
+
+    /// Once a frame: gives back what is no longer used.
+    pub fn end_frame(&self) {
+        let frame = self.frame.fetch_add(1, AcqRel) + 1;
+        self.stats.frames.fetch_add(1, Relaxed);
+        let done = self.gpu.finished();
+        let mut back = Vec::new();
+        self.busy.lock().retain(|&(n, c)| {
+            if n <= done {
+                back.push(c);
+            }
+            n > done
+        });
+        back.into_iter().for_each(|c| self.give_chunk(c));
+        {
+            let mut g = self.times.lock();
+            while let Some(&(a, b)) = g.front() {
+                // (The second is there only once the first is.)
+                let Some(y) = self.gpu.answer(gpu::Query::Time, b) else { break };
+                let x = self.gpu.answer(gpu::Query::Time, a).unwrap_or(y);
+                self.stats.device_ns.fetch_add((y.saturating_sub(x) as f64 * self.gpu.caps.timestamps_ns) as u64, Relaxed);
+                self.stats.device_frames.fetch_add(1, Relaxed);
+                g.pop_front();
+            }
+        }
+        // (Dropped outside the lock: what goes may let other things go.)
+        let gone: Vec<_> = {
+            let mut g = self.graveyard.lock();
+            let mut gone = Vec::new();
+            let mut i = 0;
+            while i < g.len() {
+                if g[i].0 <= frame { gone.push(g.swap_remove(i)) } else { i += 1 }
+            }
+            gone
+        };
+        drop(gone);
+        // Large pieces nobody has wanted for a while are given back.
+        self.free_big.lock().retain(|&(since, id)| {
+            let keep = since + 300 > frame;
+            if !keep {
+                let p = self.chunks[id as usize].swap(std::ptr::null_mut(), AcqRel);
+                // SAFETY: the device is past it and nothing names it.
+                drop(unsafe { Box::from_raw(p) });
+            }
+            keep
+        });
+        self.gpu.collect();
+    }
+
+    /// The whole of a buffer that stands for what isn't bound.
+    pub fn nothing(&self) -> Bound {
+        Bound::new(&self.zeros, 0, 65536)
+    }
+
+    /// Pipelines made so far, the time that took and the slowest since the last look, in nanoseconds.
+    pub fn pipelines_made(&self) -> (u64, u64, u64) {
+        (self.programs.made.load(Relaxed), self.programs.made_ns.load(Relaxed), self.programs.slowest_ns.swap(0, Relaxed))
+    }
+
+    /// Bytes of frames' memory made so far.
+    pub fn frame_memory(&self) -> u64 {
+        (0..self.chunk_count.load(Acquire) as usize).filter_map(|i| unsafe { self.chunks[i].load(Acquire).as_ref() }).map(|c| c.buffer.size).sum()
+    }
+}

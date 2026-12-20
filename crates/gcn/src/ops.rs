@@ -114,6 +114,9 @@ pub const VOP3: Table = &[
     (0x16F, "v_div_fmas_f32"), (0x170, "v_div_fmas_f64"), (0x171, "v_msad_u8"), (0x172, "v_qsad_pk_u16_u8"),
     (0x173, "v_mqsad_pk_u16_u8"), (0x174, "v_trig_preop_f64"), (0x175, "v_mqsad_u32_u8"), (0x176, "v_mad_u64_u32"),
     (0x177, "v_mad_i64_i32"),
+    // The PS4 Pro's (bit 16 of the first dword set).
+    (0x346, "v_lshl_add_u32"), (0x347, "v_add_lshl_u32"), (0x36D, "v_add3_u32"), (0x36F, "v_lshl_or_b32"),
+    (0x371, "v_and_or_b32"), (0x372, "v_or3_b32"),
 ];
 
 const CMP_F: [&str; 16] = ["f", "lt", "eq", "le", "gt", "lg", "ge", "o", "u", "nge", "nlg", "ngt", "nle", "neq", "nlt", "tru"];

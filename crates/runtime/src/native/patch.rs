@@ -1,0 +1,209 @@
+//! Our functions in place of the game's: a jump at the start of each, and a way to the game's own where ours goes on with it.
+//! The game's functions follow the System V calling convention, so ours are `extern "sysv64"`.
+//!
+//! Everything that depends on x86 is here. What is replaced by what stands in tables (`own!`), which a recompiler for other
+//! processors can read as well. Each entry names the first bytes it expects: a game of another version is left alone, and said so.
+
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering::*};
+
+/// One of the game's functions and ours.
+pub struct Replace {
+    /// Offset in the game's main module.
+    pub at: u32,
+    pub name: &'static str,
+    /// The sum of its first bytes (`sum`).
+    pub sum: u32,
+    pub ours: usize,
+    /// Where the game's own can be called from; None: it is replaced for good.
+    pub own: Option<&'static AtomicU64>,
+}
+
+/// Bytes of a function that are checked.
+const CHECKED: usize = 48;
+
+/// A sum of a function's first bytes, so that tables needn't hold the game's code.
+pub fn sum(code: &[u8]) -> u32 {
+    code.iter().take(CHECKED).fold(0x811C_9DC5u32, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
+/// Puts the tables' functions in, all or none: half a takeover is worse than none.
+pub fn install(p: &mut crate::patch::Patcher, tables: &[Vec<Replace>]) -> Result<usize, String> {
+    let all = || tables.iter().flatten();
+    let wrong: Vec<String> = all()
+        .filter_map(|r| {
+            let o = r.at as usize;
+            let have = sum(p.image.get(o..o + CHECKED)?);
+            (have != r.sum).then(|| format!("{} at +{:#x} is {have:#010x}", r.name, r.at))
+        })
+        .collect();
+    if !wrong.is_empty() {
+        return Err(format!("not the functions expected: {}", wrong.join(", ")));
+    }
+    for r in all() {
+        one(p, r).map_err(|e| format!("{} (+{:#x}): {e}", r.name, r.at))?;
+    }
+    Ok(all().count())
+}
+
+fn one(p: &mut crate::patch::Patcher, r: &Replace) -> Result<(), String> {
+    let o = r.at as usize;
+    let ip = p.base + r.at as u64;
+    let code = p.image[o..(o + 64).min(p.image.len())].to_vec();
+    let (ins, len) = prologue(&code, ip)?;
+    if let Some(own) = r.own {
+        let at = p.next_trampoline();
+        let thunk = thunk_code(&ins, ip + len as u64, at)?;
+        p.emit_trampoline(&thunk).ok_or("no room near the game's code")?;
+        own.store(at, Release);
+    }
+    let mut hop = vec![0xFF, 0x25, 0, 0, 0, 0]; // jmp [rip]
+    hop.extend_from_slice(&(r.ours as u64).to_le_bytes());
+    let hop = p.emit_trampoline(&hop).ok_or("no room near the game's code")?;
+    let rel = i32::try_from(hop as i64 - (ip as i64 + 5)).map_err(|_| "out of reach")?;
+    p.image[o] = 0xE9;
+    p.image[o + 1..o + 5].copy_from_slice(&rel.to_le_bytes());
+    for b in &mut p.image[o + 5..o + len] {
+        *b = 0xCC;
+    }
+    Ok(())
+}
+
+/// The first whole instructions of the function at `ip` (in `code`) that cover a jump (5 bytes), and their length.
+fn prologue(code: &[u8], ip: u64) -> Result<(Vec<iced_x86::Instruction>, usize), String> {
+    use iced_x86::{Decoder, DecoderOptions, FlowControl};
+    let mut dec = Decoder::with_ip(64, code, ip, DecoderOptions::NONE);
+    let (mut list, mut n) = (Vec::new(), 0usize);
+    while n < 5 {
+        if !dec.can_decode() {
+            return Err("its first bytes run past the module".into());
+        }
+        let i = dec.decode();
+        if i.is_invalid() {
+            return Err("its first bytes are not valid instructions".into());
+        }
+        n += i.len();
+        let ends = matches!(i.flow_control(), FlowControl::Return | FlowControl::UnconditionalBranch | FlowControl::IndirectBranch | FlowControl::Interrupt | FlowControl::Exception);
+        list.push(i);
+        if ends && n < 5 {
+            return Err("the function is shorter than the jump".into());
+        }
+    }
+    Ok((list, n))
+}
+
+/// The function's first instructions at `thunk_ip`, then a jump back.
+fn thunk_code(prologue: &[iced_x86::Instruction], back: u64, thunk_ip: u64) -> Result<Vec<u8>, String> {
+    use iced_x86::{BlockEncoder, BlockEncoderOptions, Code, Instruction, InstructionBlock};
+    let mut list = prologue.to_vec();
+    list.push(Instruction::with_branch(Code::Jmp_rel32_64, back).map_err(|e| e.to_string())?);
+    let block = InstructionBlock::new(&list, thunk_ip);
+    BlockEncoder::encode(64, block, BlockEncoderOptions::NONE).map(|r| r.code_buffer).map_err(|e| format!("its first instructions cannot be moved: {e}"))
+}
+
+/// # Safety
+/// `a` is readable memory of the game.
+#[inline]
+pub unsafe fn rd<T: Copy>(a: u64) -> T {
+    unsafe { std::ptr::read_unaligned(a as *const T) }
+}
+/// # Safety
+/// `a` is memory of the game that may be written now.
+#[inline]
+pub unsafe fn wr<T: Copy>(a: u64, v: T) {
+    unsafe { std::ptr::write_unaligned(a as *mut T, v) }
+}
+
+/// Where the game's main module lies.
+pub fn base() -> u64 {
+    static BASE: AtomicU64 = AtomicU64::new(0);
+    match BASE.load(Relaxed) {
+        0 => {
+            let b = crate::loader::main_module().map_or(0, |m| m.base);
+            BASE.store(b, Relaxed);
+            b
+        }
+        b => b,
+    }
+}
+
+/// Where in the game's code the function that is running now was called from, as an offset: the first address on the stack that
+/// lies there. (For notes: what the game left on the stack can pass for one.)
+#[inline(never)]
+pub fn caller() -> u64 {
+    let (from, to) = (base(), base() + CODE);
+    let mut here = 0u64;
+    let at = &raw mut here as u64;
+    // SAFETY: this thread's own stack, upwards from here.
+    (1..512).map(|i| unsafe { rd::<u64>(at + i * 8) }).find(|a| (from..to).contains(a)).map_or(0, |a| a - from)
+}
+/// The game's code lies before this offset.
+const CODE: u64 = 0x1500000;
+
+thread_local! {
+    /// Within one of the functions already taken: those it calls itself aren't taken again.
+    static INSIDE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this is called from within another function that ours took.
+pub fn inside() -> bool {
+    INSIDE.get()
+}
+/// Until it is dropped, this thread is within one of ours.
+pub struct Within(bool);
+pub fn within() -> Within {
+    Within(INSIDE.replace(true))
+}
+impl Within {
+    /// It already was before.
+    pub fn nested(&self) -> bool {
+        self.0
+    }
+}
+impl Drop for Within {
+    fn drop(&mut self) {
+        INSIDE.set(self.0);
+    }
+}
+
+/// A table of the game's functions that ours stand in for: name, offset in the main module, the sum of its first bytes, signature,
+/// ours. Makes `table()`, and `own::<name>()`, the game's own function, for those marked `also`: they do things the engine goes on
+/// with.
+macro_rules! own {
+    ($($name:ident $(($also:ident))?: $at:literal $sum:literal, fn($($t:ty),*) $(-> $r:ty)?, $ours:path;)*) => {
+        #[allow(non_upper_case_globals, dead_code)]
+        mod own {
+            pub mod at {
+                $(pub static $name: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);)*
+            }
+            $($crate::native::patch::own_one!([$($also)?] $name fn($($t),*) $(-> $r)?);)*
+        }
+        pub fn table() -> Vec<$crate::native::patch::Replace> {
+            vec![$($crate::native::patch::Replace {
+                at: $at,
+                name: stringify!($name),
+                sum: $sum,
+                ours: $ours as extern "sysv64" fn($($t),*) $(-> $r)? as usize,
+                own: $crate::native::patch::own_place!([$($also)?] $name),
+            }),*]
+        }
+    };
+}
+macro_rules! own_one {
+    ([] $($rest:tt)*) => {};
+    ([also] $name:ident fn($($t:ty),*) $(-> $r:ty)?) => {
+        /// The game's own function.
+        #[inline]
+        pub fn $name() -> extern "sysv64" fn($($t),*) $(-> $r)? {
+            let a = at::$name.load(std::sync::atomic::Ordering::Acquire);
+            debug_assert!(a != 0);
+            // SAFETY: the thunk `install` made for this function; ours runs only once it is there.
+            unsafe { std::mem::transmute::<u64, extern "sysv64" fn($($t),*) $(-> $r)?>(a) }
+        }
+    };
+}
+macro_rules! own_place {
+    ([] $name:ident) => { None };
+    ([also] $name:ident) => { Some(&own::at::$name) };
+}
+pub(crate) use {own, own_one, own_place};
