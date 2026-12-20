@@ -4,7 +4,7 @@
 use super::js::{self, Dimension, Obj, Shows, kind, usage};
 use super::patch::{rd, wr};
 use super::pixels::Pixels;
-use super::{device, log};
+use super::{device, frames, log};
 use crate::gpu::resources::copy_from_guest;
 use frame::{Bound, BufferDesc, Cpu, Program, Resource, Target, TextureDesc, Uses, VERTICES, ViewKey, bind};
 use gpu::{Attribute, Blend, Compare, IDENTITY, RasterState, SamplerDesc, StencilFace, VertexLayout, ViewKind};
@@ -61,9 +61,80 @@ pub struct Held {
     pub written: AtomicBool,
     /// From a file: whether its contents, loaded after it was made, have arrived here.
     pub filled: AtomicBool,
-    /// The processor keeps a buffer's address and writes there whenever it likes (the pools of bone matrices); the frame its
+    /// The processor keeps a buffer's address and writes there whenever it likes (the pools of bone matrices); the recording its
     /// contents were last asked for, or `TOLD`.
     pub live: Option<AtomicU64>,
+    /// Of what the processor reads, while ours is the only renderer.
+    pub reads: Option<Reads>,
+    /// Memory given out for new contents. (Only the recording touches it.)
+    pub given: UnsafeCell<Given>,
+}
+
+/// What was given out last, and in which recording; for constants memory that stays.
+#[derive(Default)]
+pub struct Given {
+    pub number: u64,
+    pub ptr: u64,
+    pub size: u32,
+    pub shadow: Option<Vec<u64>>,
+}
+
+/// Contents the processor reads: each recording that writes them gets the buffer that was written longest ago.
+pub struct Reads {
+    parts: Vec<Part>,
+    slots: [Arc<Resource>; READS],
+    /// The recordings that wrote them last, 0: none.
+    written: Mutex<[u64; READS]>,
+}
+/// As many recordings as can be under way, and one whose contents are whole.
+const READS: usize = 5;
+
+/// Where one level and layer lies in such a buffer, as tight rows.
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub offset: u32,
+    pub row: u32,
+    pub slice: u32,
+}
+
+impl Reads {
+    fn new(d: &js::Resource) -> Result<Reads, String> {
+        let mut parts = Vec::new();
+        let mut size = 0;
+        if d.dimension == Dimension::Buffer {
+            parts.push(Part { offset: 0, row: d.width, slice: 0 });
+            size = d.width;
+        } else {
+            let f = js::format(d.format);
+            for _ in 0..d.layers {
+                for m in 0..d.mips {
+                    let (rows, row) = f.rows((d.width >> m).max(1), (d.height >> m).max(1));
+                    parts.push(Part { offset: size, row, slice: rows * row });
+                    size = (size + rows * row * (d.depth >> m).max(1)).next_multiple_of(64);
+                }
+            }
+        }
+        let one = || device().buffer(BufferDesc { size, bind: 0, stride: 0, cpu: Cpu::Reads }, None, None);
+        Ok(Reads { parts, slots: [one()?, one()?, one()?, one()?, one()?], written: Mutex::new([0; READS]) })
+    }
+    pub fn part(&self, n: u32) -> Option<Part> {
+        self.parts.get(n as usize).copied()
+    }
+    pub fn to_write(&self, number: u64) -> &'static Resource {
+        let mut g = self.written.lock();
+        let i = g.iter().position(|n| *n == number).unwrap_or_else(|| {
+            let i = (0..READS).min_by_key(|i| g[*i]).unwrap_or(0);
+            g[i] = number;
+            i
+        });
+        fixed(&self.slots[i])
+    }
+    /// Where the newest contents lie that the device is done with.
+    pub fn newest(&self) -> u64 {
+        let g = self.written.lock();
+        let i = (0..READS).filter(|i| g[*i] == 0 || frames::over(g[*i])).max_by_key(|i| g[*i]).unwrap_or(0);
+        self.slots[i].raw_buffer().map_or(0, |b| b.ptr() as u64)
+    }
 }
 
 /// It may be written unseen by its kind, but whoever writes it asks for memory each time, and gets other than the buffer's own.
@@ -78,7 +149,7 @@ pub struct Copied {
     pub mapped: (u64, u64),
 }
 
-// SAFETY: `copy` belongs to whoever holds the recording.
+// SAFETY: `copy` and `given` belong to whoever holds the recording.
 unsafe impl Send for Held {}
 unsafe impl Sync for Held {}
 
@@ -285,8 +356,8 @@ impl Coded {
 // --- Finding them -----------------------------------------------------------------------------------------------------------
 
 const PART: usize = 4096;
-type Part = [AtomicPtr<Thing>; PART];
-static PARTS: [AtomicPtr<Part>; 512] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 512];
+type Page = [AtomicPtr<Thing>; PART];
+static PARTS: [AtomicPtr<Page>; 512] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 512];
 /// Numbers given back, and the next one never given out.
 static NUMBERS: Mutex<(Vec<u32>, u32)> = Mutex::new((Vec::new(), 1));
 /// Resources by where they lie: how long they are, their number.
@@ -350,7 +421,7 @@ pub fn adopt(o: Obj) -> &'static Thing {
         })
     };
     if place(n).is_none() {
-        let p: Box<Part> = Box::new([const { AtomicPtr::new(std::ptr::null_mut()) }; PART]);
+        let p: Box<Page> = Box::new([const { AtomicPtr::new(std::ptr::null_mut()) }; PART]);
         let p = Box::into_raw(p);
         if PARTS[n as usize / PART].compare_exchange(std::ptr::null_mut(), p, AcqRel, Acquire).is_err() {
             // SAFETY: never shared. (Another thread was faster.)
@@ -476,7 +547,8 @@ fn buffer(o: Obj) -> Result<Held, String> {
     let copy = UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) });
     let live = desc.usage == usage::DYNAMIC && desc.bind == bind::SHADER;
     let later = desc.misc & usage::MISC_LATER != 0;
-    let held = |resource, sum| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], copy, sum: AtomicU64::new(sum), written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(|| AtomicU64::new(0)) };
+    let reads = if super::on_its_own() && desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
+    let held = |resource, sum| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], copy, sum: AtomicU64::new(sum), written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(|| AtomicU64::new(0)), reads, given: Default::default() };
     if desc.bind & !bind::CONSTANT == 0 && desc.bind != 0 {
         return Ok(held(None, 0));
     }
@@ -531,8 +603,9 @@ fn texture(o: Obj) -> Result<Held, String> {
         device().texture(d, Some(&mut |mip, layer, out: &mut [u8]| pixels.read(pixels.t.base, mip, layer, out)))?
     };
     r.name.store(js::memory(o), Relaxed);
+    let reads = if super::on_its_own() && desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
     let copy = UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) });
-    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, sum: AtomicU64::new(s), written: AtomicBool::new(drawn), filled: AtomicBool::new(!later || drawn), live: None })
+    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, sum: AtomicU64::new(s), written: AtomicBool::new(drawn), filled: AtomicBool::new(!later || drawn), live: None, reads, given: Default::default() })
 }
 
 /// Where a texture's levels lie.

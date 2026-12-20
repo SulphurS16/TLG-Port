@@ -157,6 +157,10 @@ impl Resource {
     pub fn is_depth(&self) -> bool {
         self.texture.is_some_and(|t| t.bind & bind::DEPTH != 0)
     }
+    /// Whether the processor reads what the device writes there.
+    pub fn read_back(&self) -> bool {
+        self.buffer.is_some_and(|b| b.cpu == Cpu::Reads)
+    }
     /// For traces.
     pub fn say(&self) -> String {
         let name = self.name.load(Relaxed);

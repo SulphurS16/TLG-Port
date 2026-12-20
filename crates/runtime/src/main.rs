@@ -818,10 +818,12 @@ pub fn shutdown(code: i32) -> ! {
     hle::libs::savedata::wait_writes(Duration::from_secs(3));
     gpu::vk::window::restore_display();
     if code == 0 || code == RESTARTED {
-        // (Pipelines compiling on workers go into the cache too.)
-        gpu::pcompile::idle(Duration::from_secs(3));
-        gpu::render::save_pipeline_cache(Duration::ZERO);
-        gpu::manifest::flush();
+        if native::mode() != native::Mode::Alone {
+            // (Pipelines compiling on workers go into the cache too.)
+            gpu::pcompile::idle(Duration::from_secs(3));
+            gpu::render::save_pipeline_cache(Duration::ZERO);
+            gpu::manifest::flush();
+        }
         if let Some(p) = config::try_paths() {
             let _ = std::fs::remove_file(p.running_marker());
         }
@@ -992,13 +994,24 @@ fn main() {
     // The renderer runs whether or not frames reach a window: headless runs (and a
     // window that could not be shown) render offscreen; screenshots still work.
     controllers::NONE_READ.store(cfg.headless || gpu::vk::window::BEHIND.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
-    if !cfg.headless {
-        let title = format!("The Last Guardian - tlg {}{}", env!("CARGO_PKG_VERSION"), if cfg.safe_mode { " (safe mode)" } else { "" });
+    let title = format!("The Last Guardian - tlg {}{}", env!("CARGO_PKG_VERSION"), if cfg.safe_mode { " (safe mode)" } else { "" });
+    // (The native renderer by itself, docs/native/PLAN.md: nothing of the old one is started.)
+    let single = native::mode() == native::Mode::Alone;
+    if single {
+        if let Err(e) = native::start() {
+            startup_failure("Graphics unavailable", &format!("The graphics could not start:\n{e}\n\nThe game needs a graphics card and driver with Vulkan 1.3 (NVIDIA, AMD or Intel). Update the graphics driver."), 1);
+        }
+        if !cfg.headless {
+            if let Err(e) = native::screen::open(&title) {
+                startup_failure("Graphics unavailable", &format!("The game's window could not be opened: {e}"), 1);
+            }
+        }
+    } else if !cfg.headless {
         if let Err(e) = gpu::vk::present::init(&title) {
             warn!("no presentation window ({e}): rendering offscreen");
         }
     }
-    if let Err(e) = gpu::vk::init().and_then(|_| {
+    if let Err(e) = if single { Ok(()) } else { gpu::vk::init().and_then(|_| {
         // (TLG_PIPELINE_CACHE=0: none - pipelines compile afresh, e.g. to
         // measure compile times.)
         if std::env::var("TLG_PIPELINE_CACHE").map_or(true, |v| v != "0") {
@@ -1007,7 +1020,7 @@ fn main() {
             gpu::manifest::init(paths.pipeline_cache().with_file_name("pipeline-manifest.bin"));
         }
         gpu::render::init()
-    }) {
+    }) } {
         startup_failure(
             "Graphics unavailable",
             &format!("The Vulkan renderer could not start:\n{e}\n\ntlg needs a graphics card and driver with Vulkan 1.3 (NVIDIA, AMD or Intel; update the graphics driver)."),
@@ -1016,7 +1029,7 @@ fn main() {
     }
 
     // (Development: the native renderer beside this one, docs/native/PLAN.md.)
-    if native::wanted() {
+    if native::mode() == native::Mode::Beside {
         if let Err(e) = native::start() {
             warn!("native: {e}");
         }

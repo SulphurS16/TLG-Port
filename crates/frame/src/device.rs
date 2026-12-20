@@ -133,7 +133,8 @@ impl Device {
                 u.buffers = true;
                 u.cmd.as_mut().unwrap().fill_buffer(r.raw_buffer().unwrap(), 0, (d.size as u64).next_multiple_of(4).min(r.raw_buffer().unwrap().size), 0);
             })?,
-            None => {}
+            // SAFETY: new memory the processor sees, as large as asked for.
+            None => unsafe { r.raw_buffer().unwrap().ptr().write_bytes(0, d.size as usize) },
         }
         Ok(r)
     }

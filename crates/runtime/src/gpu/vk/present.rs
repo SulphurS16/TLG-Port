@@ -309,7 +309,7 @@ static VSYNC: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static HDR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static FILTER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-fn vsync() -> crate::config::VSync {
+pub fn vsync() -> crate::config::VSync {
     use crate::config::VSync;
     match VSYNC.load(std::sync::atomic::Ordering::Relaxed) {
         1 => VSync::On,
@@ -329,7 +329,7 @@ fn hdr_setting() -> crate::config::Hdr {
     }
 }
 
-fn filter() -> crate::config::Filter {
+pub fn filter() -> crate::config::Filter {
     use crate::config::Filter;
     match FILTER.load(std::sync::atomic::Ordering::Relaxed) {
         1 => Filter::Smooth,
@@ -453,7 +453,7 @@ fn barrier(c: &super::Ctx, cmd: vk::CommandBuffer, img: vk::Image, old: vk::Imag
 /// Where a `sw` x `sh` frame goes in a `dw` x `dh` image: all of it
 /// (`scaling = stretch`), or the largest centred area of the frame's shape
 /// (`fit`; the rest black).
-fn dst_rect(sw: u32, sh: u32, dw: u32, dh: u32) -> (i32, i32, i32, i32) {
+pub fn dst_rect(sw: u32, sh: u32, dw: u32, dh: u32) -> (i32, i32, i32, i32) {
     if crate::config::settings().scaling == crate::config::Scaling::Stretch || sw == 0 || sh == 0 {
         return (0, 0, dw as i32, dh as i32);
     }

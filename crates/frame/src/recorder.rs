@@ -506,9 +506,9 @@ impl Recorder {
         if self.tape.order.work(n, l) {
             self.end_pass();
         }
-        // What nobody follows is left as programs read it: draws don't ask.
-        for t in l.iter().filter(|t| !t.resource.followed()) {
-            let back = Touch { to: t.resource.read_access().into(), ..*t };
+        // What nobody follows is left as programs read it: draws don't ask. What the processor reads is made ready for that.
+        for t in l.iter().filter(|t| !t.resource.followed() || t.to.writes() && t.resource.read_back()) {
+            let back = Touch { to: if t.resource.read_back() { Access::Host } else { t.resource.read_access() }.into(), ..*t };
             if t.to != back.to {
                 let n = self.tape.work.len() as u32;
                 self.tape.work.push(None);
@@ -659,6 +659,10 @@ impl Recorder {
     }
     pub fn draws(&self) -> usize {
         self.tape.draws.len()
+    }
+    /// Draws, passes, pieces of work and steps so far.
+    pub fn counts(&self) -> (usize, usize, usize, usize) {
+        self.tape.counts()
     }
     pub fn device(&self) -> &'static Device {
         self.dev

@@ -37,6 +37,8 @@ pub struct Swapchain {
     pub mode: Present,
     /// Images wanted beyond the usual number, from the next `resize` on.
     pub more: u32,
+    /// The window isn't what it was made for any more: `resize` first.
+    pub stale: bool,
 }
 
 /// An image to draw on and present: its number, what to wait for, what to signal.
@@ -61,7 +63,7 @@ impl Gpu {
     }
 
     pub fn swapchain(&'static self, surface: Surface, size: (u32, u32), mode: Present, hdr: bool) -> Result<Swapchain, String> {
-        let mut s = Swapchain { gpu: self, surface, raw: vk::SwapchainKHR::null(), images: vec![], views: vec![], hdr: None, ready: vec![], acquired: vec![], turn: 0, width: 0, height: 0, mode, more: 0 };
+        let mut s = Swapchain { gpu: self, surface, raw: vk::SwapchainKHR::null(), images: vec![], views: vec![], hdr: None, ready: vec![], acquired: vec![], turn: 0, width: 0, height: 0, mode, more: 0, stale: true };
         s.resize(size, mode, hdr)?;
         Ok(s)
     }
@@ -125,24 +127,32 @@ impl Swapchain {
             for _ in 0..self.images.len() + 1 {
                 self.acquired.push(err("semaphore", g.dev.create_semaphore(&Default::default(), None))?);
             }
-            (self.width, self.height, self.mode, self.hdr) = (e.width, e.height, mode, wide.map(|w| w.1));
+            (self.width, self.height, self.mode, self.hdr, self.stale) = (e.width, e.height, mode, wide.map(|w| w.1), false);
             gpu_log!(0, "swapchain {}x{} {:?} {:?}, {} images, {pm:?}", e.width, e.height, f.format, f.color_space, self.images.len());
             Ok(true)
         }
     }
 
-    /// The next image to draw on. None: the window changed, `resize` first.
+    /// The next image to draw on. None: the window changed (`stale`), or has none free.
     pub fn acquire(&mut self) -> Result<Option<Presented>, String> {
         self.acquire_within(1_000_000_000)
     }
     /// The same, waiting for a free one for so many nanoseconds.
     pub fn acquire_within(&mut self, ns: u64) -> Result<Option<Presented>, String> {
+        if self.raw == vk::SwapchainKHR::null() {
+            self.stale = true;
+            return Ok(None);
+        }
         self.turn = (self.turn + 1) % self.acquired.len();
         let wait = self.acquired[self.turn];
         // SAFETY: one more semaphore than images, used in turn: this one's last wait is over.
         match unsafe { self.gpu.swap.acquire_next_image(self.raw, ns, wait, vk::Fence::null()) } {
             Ok((i, _)) => Ok(Some(Presented { index: i as usize, wait, signal: self.ready[i as usize] })),
-            Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::TIMEOUT | vk::Result::NOT_READY) => Ok(None),
+            Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => Ok(None),
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+                self.stale = true;
+                Ok(None)
+            }
             Err(e) => Err(format!("next image: {e}")),
         }
     }

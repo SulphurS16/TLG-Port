@@ -5,22 +5,26 @@
 //! * `js` reads the engine's objects and contexts as they lie in memory.
 //! * `things` keeps the native half of each object; `pixels` and `tiling` read the game's textures.
 //! * `layer` is the table and what its functions do.
+//! * `frames` runs what is recorded, on a thread of its own; `alone` is what a frame needs around it when nothing of the PS4's
+//!   library runs; `screen` shows the picture.
 //! * `look` is for development: pictures of the targets, traces, numbers.
 //!
-//! `TLG_NATIVE=beside` runs it beside the old renderer, which still shows the picture and gives the game what it reads back; what
-//! both draw can be compared target by target.
+//! `TLG_NATIVE=1` draws the game with it alone. `TLG_NATIVE=beside` runs it beside the old renderer, which then shows the picture and
+//! gives the game what it reads back; what both draw can be compared target by target.
 
+pub mod alone;
+pub mod frames;
 pub mod js;
 pub mod layer;
 pub mod look;
 pub mod patch;
 pub mod pixels;
+pub mod screen;
 pub mod things;
 pub mod tiling;
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::*};
-use std::sync::mpsc;
 
 static DEVICE: OnceLock<&'static frame::Device> = OnceLock::new();
 /// Whether calls are taken: the device is open.
@@ -35,11 +39,32 @@ pub fn usable() -> bool {
     ON.load(Acquire)
 }
 
-/// Whether this run draws natively as well.
-pub fn wanted() -> bool {
-    static W: OnceLock<bool> = OnceLock::new();
-    *W.get_or_init(|| std::env::var("TLG_NATIVE").is_ok_and(|v| v == "beside"))
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// The old renderer draws.
+    Off,
+    /// Both draw, for comparing them.
+    Beside,
+    /// Ours is the only one.
+    Alone,
 }
+
+/// How this run draws.
+pub fn mode() -> Mode {
+    static M: OnceLock<Mode> = OnceLock::new();
+    *M.get_or_init(|| match std::env::var("TLG_NATIVE").as_deref() {
+        Ok("beside") => Mode::Beside,
+        Ok("1") => Mode::Alone,
+        _ => Mode::Off,
+    })
+}
+
+/// Whether nothing of the PS4's graphics library and its driver runs: ours is the only renderer.
+#[inline]
+pub fn on_its_own() -> bool {
+    ALONE.load(Relaxed)
+}
+static ALONE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn log(level: u8, text: &str) {
     match level {
@@ -76,9 +101,15 @@ fn helper_begins(i: usize) {
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
 }
 
-/// A finished frame on its way to the device, and who waits for it.
-type Job = (frame::Tape, mpsc::Sender<Result<u64, String>>);
-static RUNNER: parking_lot::Mutex<Option<mpsc::Sender<Job>>> = parking_lot::Mutex::new(None);
+/// A recording couldn't be run: without the old renderer nothing goes on.
+fn broken(number: u64, e: &str) {
+    ON.store(false, Release);
+    log(2, &format!("stopped at recording {number}: {e}"));
+    if on_its_own() {
+        crate::config::user_error("The Last Guardian (tlg)", &format!("The graphics stopped working: {e}\n\nUpdating the graphics driver may help."));
+        crate::fatal_exit(1, "the graphics device failed");
+    }
+}
 
 /// Opens the device, before the game's code runs.
 pub fn start() -> Result<(), String> {
@@ -90,20 +121,11 @@ pub fn start() -> Result<(), String> {
     let d = frame::Device::new(g, frame::Helpers { count: (cores / 2).clamp(1, 12), begin: helper_begins, save: keep_cache }, (cores / 4).clamp(1, 6))?;
     DEVICE.set(d).map_err(|_| "started twice")?;
     layer::begin(frame::Recorder::new(d));
-    let (tx, rx) = mpsc::channel::<Job>();
-    *RUNNER.lock() = Some(tx);
-    // (Threads of the game have small stacks, too small for a graphics driver.)
-    std::thread::Builder::new()
-        .name("native frames".into())
-        .spawn(move || {
-            crate::log::set_thread_name("native frames");
-            while let Ok((tape, done)) = rx.recv() {
-                let _ = done.send(device().run(tape));
-            }
-        })
-        .map_err(|e| e.to_string())?;
+    frames::start(broken)?;
+    alone::start()?;
+    ALONE.store(mode() == Mode::Alone, Relaxed);
     ON.store(true, Release);
-    log(0, &format!("open beside the old renderer: {} ({}), pipeline cache {} KiB{}", g.caps.name, g.caps.driver, cache.len() >> 10, if g.validating() { ", with the validation layer" } else { "" }));
+    log(0, &format!("open{}: {} ({}), pipeline cache {} KiB{}", if on_its_own() { "" } else { " beside the old renderer" }, g.caps.name, g.caps.driver, cache.len() >> 10, if g.validating() { ", with the validation layer" } else { "" }));
     Ok(())
 }
 
@@ -114,6 +136,10 @@ pub fn install(p: &mut crate::patch::Patcher) {
         Err(e) => {
             ON.store(false, Release);
             log(2, &format!("nothing of the game's graphics layer taken over: {e}"));
+            if on_its_own() {
+                crate::config::user_error("Game files unusable", "This is another version of the game than the port knows. It needs update 1.03.");
+                crate::fatal_exit(1, "another version of the game");
+            }
         }
     }
 }
@@ -139,38 +165,22 @@ fn frame_end(chain: u64) {
         crate::gpu::render::DUMP_RAW.store(true, Relaxed);
         crate::gpu::DUMP_AT.lock().push(crate::gpu::FLIPS_QUEUED.load(Relaxed) + 1);
     }
-    let Some((tape, shots, lines, n, counts)) = layer::with(|l| {
+    let Some((number, steps, shots, lines, n, counts)) = layer::with(|l| {
         let mut shots = name.as_ref().map(|_| look::take(l));
         let watched = look::WATCH.load(Relaxed) != 0 && shots.is_none();
         if watched {
             look::WATCH.fetch_sub(1, Relaxed);
             look::take_buffers(l, shots.insert(Vec::new()));
         }
-        let tape = l.rec.finish();
-        let lines = l.trace.take();
-        if look::TRACE.load(Relaxed) > 0 {
-            look::TRACE.fetch_sub(1, Relaxed);
-            l.trace = Some(Vec::new());
-        } else if look::FOLLOW.lock().is_some() {
-            l.trace = Some(Vec::new());
-        }
+        let steps = l.rec.counts();
+        let number = l.hand_over(None);
+        let lines = l.next_trace();
         l.frame += 1;
-        (tape, shots, lines, l.frame - 1, l.counts)
+        (number, steps, shots, lines, l.frame - 1, l.counts)
     }) else {
         return;
     };
-    let steps = tape.counts();
-    let (tx, rx) = mpsc::channel();
-    let sent = RUNNER.lock().as_ref().is_some_and(|r| r.send((tape, tx)).is_ok());
-    let ran = if sent { rx.recv().unwrap_or(Err("the thread for frames ended".into())) } else { Err("no thread for frames".into()) };
-    let number = match ran {
-        Ok(n) => n,
-        Err(e) => {
-            ON.store(false, Release);
-            log(2, &format!("stopped in frame {n}: {e}"));
-            return;
-        }
-    };
+    let Some(number) = frames::ran(number) else { return };
     let d = device();
     d.end_frame();
     if let Some(l) = lines {
@@ -210,12 +220,13 @@ pub fn command(a: &[&str]) -> Result<(), String> {
             let x = |v: &str| u64::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| "a number in hex");
             look::PEEK.lock().push((x(a)?, x(at)? as u32, x(n)? as u32));
         }
+        ["words", a, rest @ ..] => look::words(a, rest.first().and_then(|v| v.parse().ok()).unwrap_or(4))?,
         ["watch", n, rest @ ..] => {
             look::ALIKE.store(rest == ["alike"], Relaxed);
             *look::WRITERS.lock() = Some(Default::default());
             look::WATCH.store(n.parse().map_err(|_| "a number of frames")?, Relaxed);
         }
-        _ => return Err("native dump <name> [frames] | trace [frames] | report | verify | census | made | follow <text>|off | watch <frames> [alike] | peek <address> <byte> <words>".into()),
+        _ => return Err("native dump <name> [frames] | trace [frames] | report | verify | census | made | follow <text>|off | watch <frames> [alike] | peek <address> <byte> <words> | words <address, +offset, [pointer]+offset> [count]".into()),
     }
     Ok(())
 }

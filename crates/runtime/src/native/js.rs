@@ -337,6 +337,8 @@ pub struct Slots {
     pub samplers: u64,
     pub writable: u64,
     pub counters: u64,
+    /// The context forgets the counts a dispatch began with.
+    pub forgets: bool,
 }
 
 /// The context a frame's graphics list is recorded through.
@@ -354,7 +356,7 @@ impl Graphics {
     /// 0 vertex, 1 pixel, 5 compute.
     pub fn slots(self, stage: u64) -> Slots {
         let c = self.0;
-        Slots { constants: c + 0x280 + stage * 0x80, resources: c + 0x580 + stage * 0x400, samplers: c + 0x1D80 + stage * 0x80, writable: c + 0x2098, counters: c + 0x20D8 }
+        Slots { constants: c + 0x280 + stage * 0x80, resources: c + 0x580 + stage * 0x400, samplers: c + 0x1D80 + stage * 0x80, writable: c + 0x2098, counters: c + 0x20D8, forgets: false }
     }
     pub fn vertex(self) -> Option<Obj> {
         self.obj(0x4698)
@@ -428,7 +430,7 @@ pub struct Compute(pub u64);
 impl Compute {
     pub fn slots(self) -> Slots {
         let c = self.0;
-        Slots { constants: c + 0x21F8, resources: c + 0x1D18, samplers: c + 0x2178, writable: c + 0x2118, counters: c + 0x2158 }
+        Slots { constants: c + 0x21F8, resources: c + 0x1D18, samplers: c + 0x2178, writable: c + 0x2118, counters: c + 0x2158, forgets: true }
     }
     pub fn program(self) -> Option<Obj> {
         let a = unsafe { rd::<u64>(self.0 + 0x1D10) };

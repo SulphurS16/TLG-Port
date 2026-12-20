@@ -197,6 +197,12 @@ fn flip_interval(rate: u32) -> Option<Duration> {
     }
 }
 
+/// The same for whoever paces frames himself: the shortest time from one to the next now.
+pub fn frame_interval() -> Option<Duration> {
+    let rate = PORT.lock().as_ref().map_or(1, |p| p.flip_rate);
+    flip_interval(rate)
+}
+
 /// How late a flip may be and still keep the schedule (the next one then
 /// comes that much sooner).
 const SCHEDULE_SLACK: Duration = Duration::from_millis(4);
@@ -399,7 +405,10 @@ sysv! {
             vblanks: 0,
         });
         drop(g);
-        crate::thread::spawn_host("vblank", 1 << 20, Box::new(vblank_thread)).expect("vblank thread");
+        // (Alone, the native renderer shows its pictures itself.)
+        if !crate::native::on_its_own() {
+            crate::thread::spawn_host("vblank", 1 << 20, Box::new(vblank_thread)).expect("vblank thread");
+        }
         crate::info!("sceVideoOutOpen -> 1");
         1
     }

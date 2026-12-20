@@ -207,6 +207,7 @@ sysv! {
     fn sceGnmGetEqEventType(ev: *const u64) -> u32 { if ev.is_null() { 0 } else { *ev as u32 } }
     fn sceGnmGetEqTimeStamp(ev: *const u64) -> u64 { if ev.is_null() { 0 } else { *ev.add(2) } }
     fn sceGnmMapComputeQueue(pipe: u32, queue: u32, base: u64, size_dw: u32, rptr: u64) -> i32 {
+        if crate::native::on_its_own() { return 1; }
         gpu::map_compute_queue(pipe, queue, base, size_dw, rptr)
     }
     fn sceGnmMapComputeQueueWithPriority(pipe: u32, queue: u32, base: u64, size_dw: u32, rptr: u64, prio: u32) -> i32 {
@@ -225,6 +226,10 @@ sysv! {
 const MAX_SUBMIT_DCBS: u32 = 4096;
 
 fn submit(count: u32, dcb: *const u64, dcb_sizes: *const u32, ccb: *const u64, ccb_sizes: *const u32, flip: Option<FlipRequest>) -> i32 {
+    if crate::native::on_its_own() {
+        crate::error!("commands of the PS4's library handed over, though nothing reads them: {:x?}", crate::native::patch::callers(8));
+        return 0;
+    }
     if dcb.is_null() || dcb_sizes.is_null() || count == 0 || count > MAX_SUBMIT_DCBS {
         crate::error!("sceGnmSubmit*CommandBuffers rejected: count {count}, dcb {dcb:?}, sizes {dcb_sizes:?}");
         return ERR_INVALID;

@@ -158,6 +158,7 @@ fn of(u: Use) -> (vk::PipelineStageFlags2, vk::AccessFlags2, vk::ImageLayout) {
         Access::Present => (S::NONE, A::NONE, L::PRESENT_SRC_KHR),
         Access::Build => (S::ACCELERATION_STRUCTURE_BUILD_KHR, A::ACCELERATION_STRUCTURE_READ_KHR | A::ACCELERATION_STRUCTURE_WRITE_KHR | A::SHADER_READ, L::UNDEFINED),
         Access::Trace => (shaders, A::ACCELERATION_STRUCTURE_READ_KHR, L::UNDEFINED),
+        Access::Host => (S::HOST, A::HOST_READ, L::UNDEFINED),
         Access::Indirect => (S::DRAW_INDIRECT, A::INDIRECT_COMMAND_READ, L::UNDEFINED),
         Access::Input => (S::VERTEX_INPUT | S::DRAW_INDIRECT | shaders, A::VERTEX_ATTRIBUTE_READ | A::INDEX_READ | A::UNIFORM_READ | A::INDIRECT_COMMAND_READ | A::SHADER_STORAGE_READ | A::SHADER_SAMPLED_READ, L::UNDEFINED),
     }

@@ -178,6 +178,8 @@ pub enum Access {
     Build,
     /// Trees asked by programs.
     Trace,
+    /// Read by the processor, once the submission is over. (Buffers it sees.)
+    Host,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

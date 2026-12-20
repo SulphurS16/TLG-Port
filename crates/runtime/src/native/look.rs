@@ -253,7 +253,7 @@ fn half(v: u32) -> f32 {
 /// Writes them, once the device has been there.
 pub fn write(shots: Vec<Shot>, name: &str, back: u64) {
     let Some(d) = folder(name) else { return };
-    let (shots, buffers): (Vec<Shot>, Vec<Shot>) = shots.into_iter().partition(|s| s.memory.is_none());
+    let (shots, buffers): (Vec<Shot>, Vec<Shot>) = shots.into_iter().partition(|s| s.memory.is_none() || super::on_its_own());
     *BUFFERS.lock() = Some((crate::gpu::FLIPS_QUEUED.load(Relaxed) + 1, Some(d.clone()), buffers));
     let n = shots.len();
     for s in shots {
@@ -422,4 +422,35 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
         );
     }
     *g = Some(Last { at: std::time::Instant::now(), frames, counts: c, ns });
+}
+
+/// Words of eight bytes of the game's memory, as they are now. Where: an address, `+offset` in its program, and `[...]` around
+/// either for what a pointer there points to, with offsets after it: `[+59f2b40]+190`.
+pub fn words(at: &str, count: u64) -> Result<(), String> {
+    fn find(s: &str) -> Result<u64, String> {
+        let hex = |v: &str| u64::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| format!("{v}: a number in hex"));
+        if let Some(end) = s.strip_prefix('[').and(s.rfind(']')) {
+            let p = find(&s[1..end])?;
+            let v = read(p).ok_or_else(|| format!("{p:#x} can't be read"))?;
+            return Ok(v + if s.len() > end + 1 { hex(s[end + 1..].trim_start_matches('+'))? } else { 0 });
+        }
+        match s.strip_prefix('+') {
+            Some(o) => Ok(super::patch::base() + hex(o)?),
+            None => hex(s),
+        }
+    }
+    fn read(a: u64) -> Option<u64> {
+        use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let (mut v, mut n) = (0u64, 0usize);
+        // SAFETY: asked of the system, which says no where nothing can be read.
+        let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), a as *const _, &raw mut v as *mut _, 8, &mut n) };
+        (ok != 0 && n == 8).then_some(v)
+    }
+    let a = find(at)?;
+    for i in (0..count.min(256)).step_by(4) {
+        let l: Vec<String> = (i..(i + 4).min(count)).map(|k| read(a + k * 8).map_or("-".into(), |v| format!("{v:016x}"))).collect();
+        log(0, &format!("words {:x}: {}", a + i * 8, l.join(" ")));
+    }
+    Ok(())
 }
