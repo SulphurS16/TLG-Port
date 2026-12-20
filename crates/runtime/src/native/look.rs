@@ -282,6 +282,26 @@ pub fn trace(lines: Vec<String>, frame: u64, name: Option<&str>) {
     log(0, &format!("{} lines in {}", lines.len(), p.display()));
 }
 
+/// A text (an address, a program's name): lines of every frame that hold it are kept in one file, where they differ from the frame
+/// before.
+pub static FOLLOW: Mutex<Option<(String, Vec<String>)>> = Mutex::new(None);
+pub fn follow(lines: &[String], frame: u64) {
+    let mut g = FOLLOW.lock();
+    let Some((text, last)) = g.as_mut() else { return };
+    let now: Vec<String> = lines.iter().filter(|l| l.contains(text.as_str())).cloned().collect();
+    if now == *last {
+        return;
+    }
+    if let Some(mut f) = crate::run_dir().and_then(|d| std::fs::OpenOptions::new().create(true).append(true).open(d.join("native_follow.txt")).ok()) {
+        use std::io::Write;
+        let _ = writeln!(f, "frame {frame}: {} lines", now.len());
+        for l in &now {
+            let _ = writeln!(f, "  {l}");
+        }
+    }
+    *last = now;
+}
+
 /// Resources nobody has told us were written, whose memory isn't what it was when they were made.
 pub fn verify() {
     let (mut n, mut bytes, mut changed) = (0, 0u64, 0);
@@ -335,6 +355,14 @@ pub fn toggle_census() {
     for ((what, who, memory), (n, took)) in l {
         let name = things::at(memory).and_then(|(h, _)| h.get()).map_or(String::new(), |r| r.say());
         log(0, &format!("census: {what} from +{who:#x}, {n} times, {:.2} ms each: {name}", took.as_secs_f64() * 1e3 / n as f64));
+    }
+}
+
+/// Says when something that is drawn to or written is made and when it goes, while `native made` is on.
+pub static MADE: AtomicBool = AtomicBool::new(false);
+pub fn made(what: &str, h: &Held) {
+    if MADE.load(Relaxed) && h.desc.bind & (bind::TARGET | bind::DEPTH | bind::UNORDERED) != 0 {
+        log(0, &format!("{what} {:x}: {}, from {:x?}", h.memory, h.get().map_or(String::new(), |r| r.say()), super::patch::callers(4)));
     }
 }
 

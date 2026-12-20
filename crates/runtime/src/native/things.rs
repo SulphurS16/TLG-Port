@@ -338,6 +338,9 @@ pub fn adopt(o: Obj) -> &'static Thing {
     });
     let view = if matches!(o.kind(), kind::TARGET_VIEW..=kind::UNORDERED_VIEW) { view_words(o) } else { (0, [0; 6]) };
     let held = if let What::Resource(h) = &what { Some((h.memory, h.size)) } else { None };
+    if let What::Resource(h) = &what {
+        super::look::made("made", h);
+    }
     let t = Box::into_raw(Box::new(Thing { serial: o.serial(), view, what }));
     let n = {
         let mut g = NUMBERS.lock();
@@ -369,6 +372,7 @@ pub fn forget(o: Obj) {
     let n: u32 = o.rd(NUMBER);
     let Some(t) = by_number(n).filter(|t| t.serial == o.serial()) else { return };
     if let What::Resource(h) = &t.what {
+        super::look::made("gone", h);
         let mut g = PLACES.write();
         if g.get(&h.memory).is_some_and(|p| p.1 == n) {
             g.remove(&h.memory);

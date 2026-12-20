@@ -151,6 +151,8 @@ fn frame_end(chain: u64) {
         if look::TRACE.load(Relaxed) > 0 {
             look::TRACE.fetch_sub(1, Relaxed);
             l.trace = Some(Vec::new());
+        } else if look::FOLLOW.lock().is_some() {
+            l.trace = Some(Vec::new());
         }
         l.frame += 1;
         (tape, shots, lines, l.frame - 1, l.counts)
@@ -172,7 +174,11 @@ fn frame_end(chain: u64) {
     let d = device();
     d.end_frame();
     if let Some(l) = lines {
-        look::trace(l, n, name.as_deref());
+        if look::FOLLOW.lock().is_some() {
+            look::follow(&l, n);
+        } else {
+            look::trace(l, n, name.as_deref());
+        }
     }
     if let Some(shots) = shots {
         d.gpu.wait(number);
@@ -198,6 +204,8 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["report"] => look::REPORT.store(true, Relaxed),
         ["verify"] => look::VERIFY.store(true, Relaxed),
         ["census"] => look::toggle_census(),
+        ["follow", text] => *look::FOLLOW.lock() = (*text != "off").then(|| (text.to_string(), Vec::new())),
+        ["made"] => drop(look::MADE.fetch_xor(true, Relaxed)),
         ["peek", a, at, n] => {
             let x = |v: &str| u64::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| "a number in hex");
             look::PEEK.lock().push((x(a)?, x(at)? as u32, x(n)? as u32));
@@ -207,7 +215,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
             *look::WRITERS.lock() = Some(Default::default());
             look::WATCH.store(n.parse().map_err(|_| "a number of frames")?, Relaxed);
         }
-        _ => return Err("native dump <name> [frames] | trace [frames] | report | verify | census | watch <frames> [alike] | peek <address> <byte> <words>".into()),
+        _ => return Err("native dump <name> [frames] | trace [frames] | report | verify | census | made | follow <text>|off | watch <frames> [alike] | peek <address> <byte> <words>".into()),
     }
     Ok(())
 }
