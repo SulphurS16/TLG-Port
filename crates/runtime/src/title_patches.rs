@@ -188,6 +188,7 @@ pub fn apply(p: &mut Patcher, name: &str) {
     }
     crate::menu_patches::apply(p, name);
     crate::pc_prompts::apply(p, name);
+    crate::guides::apply(p, name);
     crate::readback_guard::apply(p, name);
     if crate::config::settings().pc.get("skip_intro").is_some_and(|v| v == "on") {
         match patch_logos(p) {
@@ -692,6 +693,9 @@ pub fn add_camera_turn(yaw: f32, pitch: f32) -> bool {
                 Err(c) => cur = c,
             }
         }
+    }
+    if yaw != 0.0 || pitch != 0.0 {
+        crate::guides::mouse_turned();
     }
     true
 }

@@ -361,7 +361,7 @@ pub const PC: &[(&str, &str, &str)] = &[
     // Display
     ("aspect_ratio", "auto", "auto|16:9|16:10|21:9|32:9"),
     // Interface
-    ("button_prompts", "auto", "auto|playstation|xbox|keyboard"),
+    ("button_prompts", "auto", "auto|playstation|xbox|keyboard|off"),
     ("hud_size", "100", "50-150"),
     ("menu_pointer", "on", "on|off"),
     ("skip_intro", "off", "on|off"),
@@ -551,7 +551,8 @@ chromatic_aberration = on
 vignette = on
 # Aspect ratio: auto (the display's), 16:9, 16:10, 21:9 or 32:9.
 aspect_ratio = auto
-# Button prompts: auto (the device in use), playstation, xbox or keyboard.
+# Button prompts: auto (the device in use), playstation, xbox, keyboard or
+# off (hidden).
 button_prompts = auto
 # Menu and HUD size, 50-150 (%).
 hud_size = 100

@@ -1,5 +1,5 @@
-//! Host input aggregation for the DualShock 4 pad: XInput controller, a
-//! DualShock 4 / DualSense over HID, the output window's keyboard and mouse
+//! Host input aggregation for the DualShock 4 pad: the controllers
+//! (`controllers`, `pads`), the output window's keyboard and mouse
 //! (bindings in the user folder's `input.txt`, tlg_config::bindings, written
 //! with the defaults on first use), and a scripted timeline for
 //! reproducible runs.
@@ -36,7 +36,6 @@ pub use tlg_config::bindings::{
     BTN_CIRCLE, BTN_CROSS, BTN_DOWN, BTN_L1, BTN_L2, BTN_L3, BTN_LEFT, BTN_OPTIONS, BTN_R1, BTN_R2, BTN_R3, BTN_RIGHT, BTN_SQUARE, BTN_TOUCHPAD, BTN_TRIANGLE, BTN_UP,
 };
 use tlg_config::bindings::{Bindings, Control, Input, Stick};
-use windows_sys::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
 
 /// Pad state in DS4 terms (sticks 0..255, centre 0x80; y grows downwards).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,52 +267,15 @@ fn scripted(st: &mut PadState, flip: u64) {
     }
 }
 
-pub fn xinput_state() -> Option<XINPUT_STATE> {
-    for i in 0..4 {
-        let mut s: XINPUT_STATE = unsafe { std::mem::zeroed() };
-        if unsafe { XInputGetState(i, &mut s) } == 0 {
-            return Some(s);
-        }
+/// The state these buttons, sticks and axes give (`press`'s names).
+pub fn named_state(names: &str) -> Result<PadState, String> {
+    let mut st = PadState::default();
+    for step in parse_script(&format!("0:{names}:1"))? {
+        st.buttons |= step.buttons;
+        step.sticks.iter().for_each(|&s| apply_stick(&mut st, s));
+        apply_axes(&mut st, &step.axes);
     }
-    None
-}
-
-fn axis(v: i16, invert: bool) -> u8 {
-    let f = (v as f32 + 32768.0) / 65535.0;
-    let f = if invert { 1.0 - f } else { f };
-    (f * 255.0).round().clamp(0.0, 255.0) as u8
-}
-
-fn xinput(st: &mut PadState) {
-    let Some(s) = xinput_state() else { return };
-    let g = s.Gamepad;
-    let map = [
-        (0x0001, BTN_UP),
-        (0x0002, BTN_DOWN),
-        (0x0004, BTN_LEFT),
-        (0x0008, BTN_RIGHT),
-        (0x0010, BTN_OPTIONS),  // Start
-        (0x0020, BTN_TOUCHPAD), // Back
-        (0x0040, BTN_L3),
-        (0x0080, BTN_R3),
-        (0x0100, BTN_L1),
-        (0x0200, BTN_R1),
-        (0x1000, BTN_CROSS),
-        (0x2000, BTN_CIRCLE),
-        (0x4000, BTN_SQUARE),
-        (0x8000, BTN_TRIANGLE),
-    ];
-    for (x, p) in map {
-        if g.wButtons & x != 0 {
-            st.buttons |= p;
-        }
-    }
-    st.l2 = st.l2.max(g.bLeftTrigger);
-    st.r2 = st.r2.max(g.bRightTrigger);
-    st.lx = axis(g.sThumbLX, false);
-    st.ly = axis(g.sThumbLY, true);
-    st.rx = axis(g.sThumbRX, false);
-    st.ry = axis(g.sThumbRY, true);
+    Ok(st)
 }
 
 /// Bindings changed while the game runs (the PC Settings' Key Bindings
@@ -637,41 +599,10 @@ fn keyboard_mouse(st: &mut PadState) {
     }
 }
 
-/// A DualShock 4 / DualSense read over HID (`padhid`): its sticks and
-/// triggers replace the XInput ones (the same physical pad when a wrapper
-/// also presents it as XInput), buttons add up.
-fn hid(st: &mut PadState) {
-    let Some(h) = crate::padhid::state() else { return };
-    st.buttons |= h.buttons;
-    (st.lx, st.ly, st.rx, st.ry) = (h.lx, h.ly, h.rx, h.ry);
-    st.l2 = st.l2.max(h.l2);
-    st.r2 = st.r2.max(h.r2);
-}
-
 /// Current combined pad state.
-/// A pad source's read made a difference: a button went down, a stick or
-/// trigger moved well away from rest (the prompts follow the device in use).
-fn source_active(before: &PadState, after: &PadState) -> bool {
-    let off = |v: u8| (v as i32 - 0x80).abs() > 0x40;
-    let moved = |a: u8, b: u8| off(b) && (a as i32 - b as i32).abs() > 8;
-    after.buttons & !before.buttons != 0 || moved(before.lx, after.lx) || moved(before.ly, after.ly) || moved(before.rx, after.rx) || moved(before.ry, after.ry) || (after.l2 > 60 && before.l2 <= 60) || (after.r2 > 60 && before.r2 <= 60)
-}
-
 pub fn pad_state() -> PadState {
     use crate::pc_prompts::{Style, used};
-    let mut st = PadState::default();
-    let a = st;
-    xinput(&mut st);
-    if source_active(&a, &st) {
-        used(Style::Xbox);
-    }
-    // (A DualShock 4 or DualSense read over HID after XInput: a pad that a
-    // wrapper also presents as XInput counts as itself.)
-    let a = st;
-    hid(&mut st);
-    if source_active(&a, &st) {
-        used(Style::PlayStation);
-    }
+    let mut st = crate::controllers::read();
     let a = st;
     keyboard_mouse(&mut st);
     if st.buttons != a.buttons || st.lx != a.lx || st.ly != a.ly || st.rx != a.rx || st.ry != a.ry {
@@ -693,6 +624,7 @@ pub fn pad_state() -> PadState {
     // (The prompts' glow places follow the device: written here, between
     // the game's frames.)
     crate::pc_prompts::tick();
+    crate::guides::tick();
     // (An open PC settings page takes the input; the game sees no buttons.)
     crate::pc_menu::take_pad(st)
 }
@@ -711,5 +643,7 @@ mod tests {
         assert_eq!(s[1].hold, 3);
         assert!(parse_script("700:jump").is_err());
         assert!(parse_script("x:cross").is_err());
+        assert_eq!(named_state("cross+ls_up+rx=200").unwrap(), PadState { buttons: BTN_CROSS, ly: 0, rx: 200, ..PadState::default() });
+        assert!(named_state("jump").is_err());
     }
 }

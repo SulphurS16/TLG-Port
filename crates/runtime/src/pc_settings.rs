@@ -119,7 +119,7 @@ pub static PAGES: &[Page] = &[
         id: "controls",
         title: "Controls",
         items: &[
-            item("button_prompts", "Button Prompts", "Automatic shows the device you last used.", Kind::Choice(&[("auto", "Automatic"), ("playstation", "PlayStation"), ("xbox", "Xbox"), ("keyboard", "Keyboard")])),
+            item("button_prompts", "Button Prompts", "Automatic shows the device you last used. Off hides the prompts.", Kind::Choice(&[("auto", "Automatic"), ("playstation", "PlayStation"), ("xbox", "Xbox"), ("keyboard", "Keyboard"), ("off", "Off")])),
             item("mouse_sensitivity", "Mouse Sensitivity", "How fast the mouse turns the camera.", Kind::Slider(10, 300, 10, "")),
             item("keys", "Key Bindings", "Keys and mouse buttons for each control.", Kind::Page("keys")),
         ],

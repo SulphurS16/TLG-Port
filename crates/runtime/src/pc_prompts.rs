@@ -3,7 +3,7 @@
 //! to press glowing) show the device the player uses - drawn here in the
 //! game's line-art style (black shapes, thin white outlines, white
 //! labels). PC Settings `button_prompts`: automatic follows the device
-//! last used, or one style always.
+//! last used, or one style always, or hides them (`guides`).
 //!
 //! - Xbox pad: the pad's picture, the glow on its button.
 //! - Keyboard and mouse: the prompt's own keys, large and named as bound
@@ -68,19 +68,30 @@ pub fn used(s: Style) {
     }
 }
 
-/// The prompt style in force.
+/// The kind of device last used, whatever the prompts show.
+pub fn last_used() -> Style {
+    from_u8(LAST.load(Ordering::Relaxed))
+}
+
+/// The prompt style in force (hidden prompts: as automatic).
 pub fn style() -> Style {
     match crate::pc_settings::get("button_prompts").as_str() {
         "playstation" => Style::PlayStation,
         "xbox" => Style::Xbox,
         "keyboard" => Style::Keyboard,
-        _ => from_u8(LAST.load(Ordering::Relaxed)),
+        _ => last_used(),
     }
 }
 
 /// The `button_prompts` setting changed.
 pub fn changed() {
-    crate::info!("prompts: {:?}", style());
+    let off = crate::pc_settings::get("button_prompts") == "off";
+    if off {
+        crate::info!("prompts: hidden");
+    } else {
+        crate::info!("prompts: {:?}", style());
+    }
+    crate::guides::hide(off);
     refresh();
 }
 

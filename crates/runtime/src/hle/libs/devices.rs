@@ -8,7 +8,6 @@ use crate::hle::Registry;
 use crate::{fixed, reg, sysv};
 use parking_lot::Mutex;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::UI::Input::XboxController::{XInputSetState, XINPUT_VIBRATION};
 
 // ---------------------------------------------------------------------------
 // AudioOut
@@ -163,7 +162,8 @@ sysv! {
     // ---- Pad
     fn scePadOpen(user: i32, kind: i32, index: i32, param: *const u8) -> i32 {
         if user != crate::hle::libs::app::USER_ID { return 0x80920005u32 as i32; }
-        crate::info!("scePadOpen user {user} type {kind} index {index} -> 1 (XInput {}; keyboard via window)", if crate::input::xinput_state().is_some() { "connected" } else { "not detected" });
+        crate::info!("scePadOpen user {user} type {kind} index {index} -> 1");
+        crate::controllers::start();
         1
     }
     fn scePadReadState(h: i32, data: *mut PadData) -> i32 {
@@ -208,8 +208,7 @@ sysv! {
     }
     fn scePadSetVibration(h: i32, param: *const u8) -> i32 {
         if !param.is_null() {
-            let mut v = XINPUT_VIBRATION { wLeftMotorSpeed: (*param as u16) * 257, wRightMotorSpeed: (*param.add(1) as u16) * 257 };
-            XInputSetState(0, &mut v);
+            crate::controllers::vibrate(*param, *param.add(1));
         }
         0
     }

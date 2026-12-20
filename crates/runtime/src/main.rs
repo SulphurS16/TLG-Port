@@ -11,6 +11,7 @@
 mod log;
 mod audio;
 mod config;
+mod controllers;
 mod debug_mem;
 mod sampler;
 mod tune;
@@ -18,12 +19,14 @@ mod ehframe;
 mod envmon;
 mod exception;
 mod gpu;
+mod guides;
 mod hle;
 mod input;
 mod loader;
 mod mem;
 mod pacing;
 mod padhid;
+mod pads;
 mod menu_patches;
 mod menu_pointer;
 mod native;
@@ -572,6 +575,11 @@ fn poll_control(path: &Path, offset: &mut u64) {
                     None => Err("key: expected a virtual-key code in hex".into()),
                 }
             }
+            "fakepad" => {
+                // fakepad <1-8> off | rest | <buttons+axes>: a controller's state
+                // until changed, in place of the PC's (1-4 XInput, 5-8 PlayStation).
+                controllers::fake(parts.next().unwrap_or(""), parts.next().unwrap_or(""))
+            }
             "mousebtn" => {
                 // mousebtn <mask> [wheel]: a PC page's mouse buttons (1 left, 2 right).
                 let mask = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -803,6 +811,7 @@ fn write_pgo_profile() {
 }
 
 pub fn shutdown(code: i32) -> ! {
+    controllers::quiet();
     // A save being written finishes first.
     hle::libs::savedata::wait_writes(Duration::from_secs(3));
     gpu::vk::window::restore_display();
@@ -980,6 +989,7 @@ fn main() {
     };
     // The renderer runs whether or not frames reach a window: headless runs (and a
     // window that could not be shown) render offscreen; screenshots still work.
+    controllers::NONE_READ.store(cfg.headless, std::sync::atomic::Ordering::Relaxed);
     if !cfg.headless {
         let title = format!("The Last Guardian - tlg {}{}", env!("CARGO_PKG_VERSION"), if cfg.safe_mode { " (safe mode)" } else { "" });
         if let Err(e) = gpu::vk::present::init(&title) {
