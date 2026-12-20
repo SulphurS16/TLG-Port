@@ -7208,8 +7208,11 @@ impl Renderer {
             }
             // A render target at this address with padded dimensions: copy into a
             // shadow image (from the most recently rendered one if several exist).
+            // (Only to read it. What a shader writes goes to an image of its own,
+            // kept alike with the target by `sync_alias`: a shadow's contents are
+            // nobody's, and the ambient occlusion's blur was lost in one.)
             let im = img!(self);
-            if let Some(src) = im.by_base.get(&t.base).and_then(|ks| {
+            if let Some(src) = im.by_base.get(&t.base).filter(|_| !storage).and_then(|ks| {
                 ks.iter()
                     .copied()
                     .filter(|k| im.images[k].gpu_written && k.width >= t.width && k.height >= t.height && same_surface(k.width, k.height, t.width, t.height) && format_class(k.format) == format_class(store_fmt) && !k.depth)

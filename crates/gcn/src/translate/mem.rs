@@ -73,11 +73,14 @@ pub fn stage_inputs(tr: &mut T) -> R<()> {
                             tr.to_u(w)?
                         }
                         12 => {
+                            // Not zero for a front face, zero for a back one: the title's
+                            // 449 programs that read it all ask for this form
+                            // (SPI_BARYC_CNTL.FRONT_FACE_ALL_BITS) and compare with 0 to
+                            // turn the normals of surfaces seen from behind. (A sign
+                            // would be the register's other form.)
                             let f = e(tr.b.load(tr.t.bool_, None, ff, None, []))?;
-                            let one = tr.f(1.0);
-                            let m1 = tr.f(-1.0);
-                            let s = e(tr.b.select(tr.t.f32, None, f, one, m1))?;
-                            tr.to_u(s)?
+                            let (one, zero) = (tr.u(1), tr.u(0));
+                            e(tr.b.select(tr.t.u32, None, f, one, zero))?
                         }
                         _ => tr.u(0),
                     };
