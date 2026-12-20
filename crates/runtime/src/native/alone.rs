@@ -145,13 +145,14 @@ pub fn present(renderer: u64, scene: u64) {
     });
     part(2);
     look::note(|| format!("present, scene {scene:x}"));
+    let hdr = screen::is_hdr(renderer);
     let t0 = Instant::now();
     let mut f = FLOW.lock();
     let at = due(&mut f, t0);
     let dump = look::DUMP.lock().take();
     let beside = layer::with_beside(|l| (l.counts, l.trace.take())).unwrap_or_default();
     let handed: Option<(u64, (usize, usize, usize, usize), Counts)> = layer::with(|l| {
-        let shots = picture.map_or(Vec::new(), |r| screen::shots(l, r));
+        let shots = picture.map_or(Vec::new(), |r| screen::shots(l, r, hdr));
         let taken = dump.map(|(name, ..)| (look::take(l), name));
         if let Some(r) = picture {
             l.rec.other(&[(r, Access::CopyFrom)], |_| {});
@@ -161,6 +162,7 @@ pub fn present(renderer: u64, scene: u64) {
             l.extend(b.into_iter().map(|x| format!("{x} [beside]")));
         }
         l.frame += 1;
+        super::upscaling::next_frame(l);
         let steps = l.rec.counts();
         let n = l.hand_over(Some(Box::new(move |submission| {
             screen::write(shots, submission);
@@ -171,7 +173,7 @@ pub fn present(renderer: u64, scene: u64) {
                 device().gpu.wait(submission);
                 look::write(shots, &name, 0);
             }
-            shown(picture, at, t0);
+            shown(picture, hdr, at, t0);
         })));
         (n, steps, counts)
     });
@@ -209,11 +211,11 @@ pub fn present(renderer: u64, scene: u64) {
 const BEGIN_FRAME: u64 = 0x1495480;
 
 /// The frame has been handed to the device: it is shown when its time comes. (On the thread for frames.)
-fn shown(picture: Option<&'static frame::Resource>, at: Instant, recorded: Instant) {
+fn shown(picture: Option<&'static frame::Resource>, hdr: bool, at: Instant, recorded: Instant) {
     let ready = Instant::now();
     screen::until(at);
     let t = Instant::now();
-    let seen = picture.is_some_and(screen::show);
+    let seen = picture.is_some_and(|p| screen::show(p, hdr));
     let n = FRAMES.fetch_add(1, AcqRel) + 1;
     crate::title_patches::camlog_tick(n);
     if !seen && crate::gpu::vk::window::get().is_some() {

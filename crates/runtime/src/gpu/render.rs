@@ -6154,6 +6154,7 @@ impl Renderer {
             width: rw,
             height: rh,
             ldr: upscaling,
+            jitter: None,
         };
         // Layouts: the inputs shader-read-only for the upscaler, all back to
         // GENERAL after it.

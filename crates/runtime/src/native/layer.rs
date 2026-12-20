@@ -7,7 +7,8 @@
 use super::js::{Compute, Dimension, Graphics, Obj, Slots};
 use super::patch::{inside, own, rd, within, wr};
 use super::things::{self, Coded, Held, Shown, What};
-use super::{alone, frames, js, look, on_its_own as single, usable};
+use crate::hle::libs::videoout;
+use super::{alone, frames, js, look, upscaling, on_its_own as single, usable};
 use frame::{Bound, Draw, Program, Recorder, Resource, Targets, Uses, VERTICES, bind};
 use gpu::{Format, Region, View};
 use parking_lot::Mutex;
@@ -61,6 +62,9 @@ own! {
 
     before_frame(also): 0xc49540 0x0, fn(u64, u64, u32), before_frame;
     take_back(also): 0xc4c570 0x0, fn(u64, u64), take_back;
+    copy_whole(also): 0x147e860 0x0, fn(u64, u64, u64), copy_whole;
+    create_unordered_view(also): 0x14999e0 0x0, fn(u64, u64, u64) -> u64, create_unordered_view;
+    create_shader_view(also): 0x1493620 0x0, fn(u64, u64, u64) -> u64, create_shader_view;
     prepare_draw(also): 0x1488580 0x0, fn(u64, u32, u32) -> u64, prepare_draw;
     commit_draw(also): 0x14a4ab0 0x0, fn(u64), commit_draw;
     decompress(also): 0x147c680 0x0, fn(u64, u64), decompress;
@@ -98,6 +102,7 @@ pub struct Layer {
     read: String,
     said: HashMap<String, u32>,
     pub counts: Counts,
+    pub upscaling: upscaling::State,
     /// The dispatch at hand is one the engine waits for at once (only its line says so: ours come in order by what they touch).
     waits: bool,
 }
@@ -144,6 +149,7 @@ pub fn begin(lane: usize, rec: Recorder) {
         read: String::new(),
         said: HashMap::new(),
         counts: Counts::default(),
+        upscaling: Default::default(),
         waits: false,
     });
 }
@@ -347,8 +353,16 @@ impl Layer {
     fn draw(&mut self, c: Graphics, amount: Amount) -> Result<(), String> {
         self.fresh();
         let vertex = self.gather(&c.slots(0), coded(c.vertex().ok_or("no vertex program")?)?)?;
+        let mut role = upscaling::Role::Any;
         let pixel = match c.pixel() {
-            Some(o) => Some(self.gather(&c.slots(1), coded(o)?)?),
+            Some(o) => {
+                let x = coded(o)?;
+                role = x.role;
+                if role != upscaling::Role::Any && upscaling::leaves_out(self, role) {
+                    return Ok(());
+                }
+                Some(self.gather(&c.slots(1), x)?)
+            }
             None => None,
         };
         // Targets.
@@ -427,7 +441,30 @@ impl Layer {
             Amount::Indexed { count: c, instances: i, first: f, base: b } => (count, instances, first, base) = (c, i, f, if based { b as i32 } else { 0 }),
             Amount::Indirect { buffer, offset } => indirect = Some((held(buffer)?.get().ok_or("constants as arguments")?, offset)),
         }
-        let (viewport, scissor) = c.viewport();
+        let (mut viewport, mut scissor) = c.viewport();
+        let topology = c.topology().ok_or("a topology nobody knows")?;
+        if crate::gpu::ui_area_active() && topology == gpu::Topology::Triangles && targets.depth.is_none() && targets.colors[0].is_some_and(|t| videoout::is_display_buffer(t.resource.name.load(Relaxed))) {
+            let size = targets.colors[0].map_or([1; 3], |t| t.resource.texture.map_or([1; 3], |x| x.size(0)));
+            (viewport, scissor) = interface(viewport, scissor, size[0] as f32, size[1] as f32);
+        }
+        if single() {
+            if let (Some(m), Some(z), true) = (targets.colors[4..].iter().flatten().last(), targets.depth, targets.colors[4].is_some()) {
+                upscaling::surfaces(self, m.resource, z.resource);
+            }
+            if role == upscaling::Role::Sprite && targets.depth.is_none() {
+                if let (Some(t), Some(p)) = (targets.colors[0], upscaling::first_texture(c.slots(1).resources, 0)) {
+                    if videoout::is_display_buffer(t.resource.name.load(Relaxed)) && upscaling::scales(self, p, t.resource) {
+                        return Ok(());
+                    }
+                }
+            }
+            // (The scene's own draws shift by a part of a texel from frame to frame while an upscaler is at work.)
+            if targets.depth.is_some() {
+                if let Some((x, y)) = crate::gpu::scene_jitter(viewport.width, viewport.height, raster.depth_test) {
+                    (viewport.x, viewport.y) = (viewport.x + x, viewport.y + y);
+                }
+            }
+        }
         self.note(|l| {
             let t: Vec<String> = targets.colors.iter().chain([&targets.depth]).map(|t| t.as_ref().map_or("-".into(), |t| format!("{:x}.{}", t.resource.name.load(Relaxed), t.mip))).collect();
             format!("draw {} {} {count}x{instances} from {first} base {base}{} to {} view {}x{} reads{}", vertex.name, pixel.map_or("-", |p| &p.name), if indirect.is_some() { " indirect" } else { "" }, t.join(" "), viewport.width, viewport.height, l.read)
@@ -446,7 +483,7 @@ impl Layer {
             clamp_depth: *clamp_depth,
             viewport,
             scissor: Some(scissor),
-            topology: c.topology().ok_or("a topology nobody knows")?,
+            topology,
             words: &self.words,
             constants: &self.constants,
             uses: &self.uses,
@@ -464,8 +501,13 @@ impl Layer {
     }
 
     fn dispatch(&mut self, s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>) -> Result<(), String> {
-        self.fresh();
         let coded = coded(program.ok_or("no program")?)?;
+        if coded.role == upscaling::Role::Brightness && single() {
+            if let Some(light) = upscaling::first_texture(s.resources, 0) {
+                upscaling::scene_done(self, light);
+            }
+        }
+        self.fresh();
         // Counts that are to begin anew.
         for e in coded.program.shader().table.iter().filter(|e| e.kind == EntryKind::Counter) {
             // SAFETY: the context's counts, one for each slot.
@@ -593,6 +635,10 @@ impl Layer {
         let x = self.target(a).ok_or("a copy into constants")?;
         a.written.store(true, Relaxed);
         if a.desc.dimension == Dimension::Buffer {
+            if a.desc.width != b.desc.width && a.reads.is_some() {
+                // (What is missing is to read as nothing, not as what was there before.)
+                self.rec.fill(x, 0);
+            }
             return match b.get() {
                 Some(y) => {
                     self.rec.copy_buffer(x, 0, y, 0, a.desc.width.min(b.desc.width));
@@ -679,6 +725,71 @@ impl Layer {
     }
 }
 
+/// The game's interface (menus, prompts, subtitles) is lists of triangles drawn over the finished picture. It goes into an area of its
+/// own there: the size chosen for it, and 16:9 on wider pictures.
+fn interface(v: gpu::Viewport, s: gpu::Rect, w: f32, h: f32) -> (gpu::Viewport, gpu::Rect) {
+    let (ax, ay, aw, ah) = crate::gpu::ui_area(w, h);
+    let (kx, ky) = (aw / w, ah / h);
+    let at = |x: i32, a: f32, k: f32| (a + x as f32 * k).round() as i32;
+    let (x0, y0) = (at(s.x, ax, kx).max(0), at(s.y, ay, ky).max(0));
+    let (x1, y1) = (at(s.x + s.width as i32, ax, kx).min(w as i32), at(s.y + s.height as i32, ay, ky).min(h as i32));
+    (
+        gpu::Viewport { x: ax + v.x * kx, y: ay + v.y * ky, width: v.width * kx, height: v.height * ky, ..v },
+        gpu::Rect { x: x0, y: y0, width: (x1 - x0).max(0) as u32, height: (y1 - y0).max(0) as u32 },
+    )
+}
+
+// --- Textures of the port's own -----------------------------------------------------------------------------------------------
+// The port draws its texts and button pictures into textures the game has loaded from its archive. It knows them by their shape.
+
+/// A texture has its pixels now, at `h.memory`.
+fn loaded(h: &Held) {
+    let d = &h.desc;
+    if d.dimension != Dimension::D2 || d.mips > 1 || d.layers > 1 {
+        return;
+    }
+    match js::format(d.format).0 {
+        27..=29 => crate::pc_files::note_image(h.memory, d.width, d.height),
+        97..=99 if (d.width, d.height) == (256, 128) => crate::pc_prompts::note_texture(h.memory),
+        _ => {}
+    }
+}
+
+/// New texels of the port's for rows of one of the game's textures, as tight rows.
+pub fn texels(address: u64, first: u32, rows: u32, data: &[u8]) {
+    if !usable() {
+        return;
+    }
+    let Some((h, 0)) = things::at(address) else { return };
+    record("texels of the port's", |l| {
+        let r = h.get().ok_or("nothing to write to")?;
+        let t = r.texture.ok_or("a texture that is none")?;
+        let (n, row) = t.format.rows(t.width, rows);
+        if data.len() != (n * row) as usize {
+            return Err(format!("{} bytes for {n} rows of {row}", data.len()));
+        }
+        let p = l.rec.memory(n * row, 16).ok_or("no memory for contents")?;
+        // SAFETY: as many bytes as were just asked for.
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), p.ptr, data.len()) };
+        l.rec.fill_image(r, Region { mip: 0, layer: 0, layers: 1, offset: [0, first as i32, 0], size: [t.width, rows, 1] }, p.at, 0, 0);
+        Ok(())
+    });
+}
+
+/// The same for all of one, as it lies in the game's memory by now.
+pub fn reread(address: u64) {
+    if !usable() {
+        return;
+    }
+    let Some((h, 0)) = things::at(address) else { return };
+    let Some(t) = h.get().and_then(|r| r.texture) else { return };
+    let (n, row) = t.format.rows(t.width, t.height);
+    let mut data = vec![0u8; (n * row) as usize];
+    let p = things::pixels(h, &h.words);
+    p.read(p.t.base, 0, 0, &mut data);
+    texels(address, 0, t.height, &data);
+}
+
 // --- The functions ----------------------------------------------------------------------------------------------------------
 
 /// Records, if this run draws natively and the engine isn't within one of its own functions already.
@@ -734,6 +845,7 @@ extern "sysv64" fn load_texture(texture: u64, how: u64, file: u64) -> u64 {
             if let Err(e) = h.ready() {
                 super::log(2, &format!("the pixels of a texture: {e}"));
             }
+            loaded(h);
         }
     }
     r
@@ -979,6 +1091,57 @@ extern "sysv64" fn async_copy_count(c: u64, to: u64, view: u64) {
     theirs(|| own::async_copy_count()(c, to, view));
 }
 
+/// The whole of a resource. The engine's own function refuses a buffer of another size and goes on as if it had copied: a mesh that has
+/// grown still had its old buffer, and what the processor then read was anything, which now and then ended the game when an area
+/// was loaded. Here what fits is copied.
+extern "sysv64" fn copy_whole(c: u64, to: u64, from: u64) {
+    let (a, b) = (js::Resource::of(Obj(to)), js::Resource::of(Obj(from)));
+    match (a, b) {
+        (Some(x), Some(y)) if single() && to != from && x.dimension == Dimension::Buffer && y.dimension == Dimension::Buffer => {
+            if x.width != y.width {
+                record("a copy between sizes", |l| {
+                    l.say(format!("a copy between buffers of {} and {} bytes", y.width, x.width));
+                    Ok(())
+                });
+            }
+            record("a copy", |l| l.copy(Obj(to), 0, Obj(from), 0));
+        }
+        _ => own::copy_whole()(c, to, from),
+    }
+}
+
+/// Views of a buffer's elements say no format: those have the size its maker gave them. The engine's loader makes buffers ahead, and a
+/// mesh may by now want another kind than when that was done: then no size is there, and the engine divided by it. It follows
+/// from the view, which shows all elements.
+fn structured(resource: u64, view: u64) {
+    if resource == 0 || view == 0 {
+        return;
+    }
+    let o = Obj(resource);
+    // SAFETY: the engine's description of the view: format, kind, first element, how many.
+    let [format, kind, first, count]: [u32; 4] = unsafe { rd(view) };
+    let Some(d) = js::Resource::of(o).filter(|d| d.dimension == Dimension::Buffer) else { return };
+    let all = first.saturating_add(count);
+    if format != 0 || kind != 1 || d.misc & (js::usage::MISC_STRUCTURED | js::usage::MISC_RAW) != 0 || all == 0 {
+        return;
+    }
+    let stride = (d.width / all).clamp(4, 2048) & !3;
+    super::log(1, &format!("a buffer of {} bytes (bind {:#x}, misc {:#x}) is seen as {all} elements, which it wasn't made for: {stride} bytes each", d.width, d.bind, d.misc));
+    // SAFETY: the resource's description, as its maker would have filled it in.
+    unsafe {
+        wr(o.0 + 0x190, d.misc | js::usage::MISC_STRUCTURED);
+        wr(o.0 + 0x194, stride);
+    }
+}
+extern "sysv64" fn create_unordered_view(resource: u64, view: u64, out: u64) -> u64 {
+    structured(resource, view);
+    own::create_unordered_view()(resource, view, out)
+}
+extern "sysv64" fn create_shader_view(resource: u64, view: u64, out: u64) -> u64 {
+    structured(resource, view);
+    own::create_shader_view()(resource, view, out)
+}
+
 extern "sysv64" fn copy_part(c: u64, to: u64, to_part: u32, from: u64, from_part: u32) {
     if !inside() {
         record("a copy", |l| l.copy(Obj(to), to_part, Obj(from), from_part));
@@ -1008,6 +1171,10 @@ extern "sysv64" fn async_copy_bytes(w: u64, to: u64, from: u64, size: u32) {
         // (Images go with the drawing: the other queue has nothing to do with them.)
         let buffer = things::at(to).is_some_and(|(h, _)| h.desc.dimension == Dimension::Buffer);
         record_in(if buffer { lane(w) } else { 0 }, "a copy of bytes", |l| l.bytes(to, from, size));
+        if !buffer {
+            crate::pc_files::moved(from, to);
+            crate::pc_prompts::moved(from, to);
+        }
     }
     theirs(|| own::async_copy_bytes()(w, to, from, size));
 }
@@ -1046,8 +1213,7 @@ fn answer(what: &str, out: u64, f: impl FnOnce(&mut Layer) -> Result<(u64, u32, 
 
 extern "sysv64" fn map(c: u64, o: u64, part: u32, how: u32, flags: u32, bytes: u32, out: u64) -> u64 {
     if single() {
-        // (Only textures are mapped to be read: for buffers the engine's function doesn't know that either.)
-        if how == READ && js::Resource::of(Obj(o)).is_some_and(|d| d.dimension != Dimension::Buffer) {
+        if how == READ && js::Resource::of(Obj(o)).is_some_and(|d| d.cpu & js::usage::CPU_READ != 0) {
             return answer("a map to read", out, |l| l.read(Obj(o), part));
         }
         return answer("a map", out, |l| l.give(Obj(o), part, how == GOES_ON, bytes));
@@ -1132,7 +1298,11 @@ extern "sysv64" fn wait_for_compute(label: u64) {
 /// The engine's compute work before its frame.
 extern "sysv64" fn before_frame(renderer: u64, scene: u64, on: u32) {
     if single() {
-        alone::begins();
+        // (It is called for the frame, and again as a job of its own for the work beside it.)
+        if on == 0 {
+            alone::begins();
+            super::screen::steer_hdr(renderer);
+        }
         look::note(|| format!("compute work begins, scene {scene:x}, {on}"));
     }
     own::before_frame()(renderer, scene, on);

@@ -319,7 +319,7 @@ pub fn vsync() -> crate::config::VSync {
     }
 }
 
-fn hdr_setting() -> crate::config::Hdr {
+pub fn hdr_setting() -> crate::config::Hdr {
     use crate::config::Hdr;
     match HDR.load(std::sync::atomic::Ordering::Relaxed) {
         1 => Hdr::Auto,

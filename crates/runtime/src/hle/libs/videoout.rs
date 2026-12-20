@@ -36,6 +36,9 @@ const COLORIMETRY_BT2020_PQ: u8 = 0x0C;
 /// regardless - its PQ frames then show wrongly in the window, screenshots
 /// convert them).
 fn game_hdr() -> bool {
+    if crate::native::on_its_own() {
+        return crate::native::screen::could_hdr();
+    }
     let env = std::env::var("TLG_HDR_GAME").ok();
     env.as_deref() == Some("force") || ((crate::config::settings().hdr == crate::config::Hdr::Game || env.is_some()) && crate::gpu::vk::present::hdr_active())
 }

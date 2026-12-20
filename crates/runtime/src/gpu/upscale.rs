@@ -464,9 +464,18 @@ fn features_supported(instance: &ash::Instance, pdev: vk::PhysicalDevice, names:
     Ok(())
 }
 
+/// The device they run on.
+struct On {
+    instance: ash::Instance,
+    pdev: vk::PhysicalDevice,
+    device: ash::Device,
+}
+static DEVICE: std::sync::OnceLock<On> = std::sync::OnceLock::new();
+
 /// Called right after vkCreateDevice: `queues` of family `qf` are the
 /// port's.
 pub fn device_created(instance: &ash::Instance, pdev: vk::PhysicalDevice, device: &ash::Device, qf: u32, queues: u32) {
+    let _ = DEVICE.set(On { instance: instance.clone(), pdev, device: device.clone() });
     if XESS_DEVICE_OK.load(Relaxed) && xess().is_some() {
         XESS_READY.store(true, Relaxed);
         crate::info!("upscaler: XeSS ready");
@@ -522,6 +531,9 @@ pub struct Inputs {
     /// The colour is tone-mapped (the upscaling path: the game's finished
     /// picture, sRGB-encoded) rather than the HDR scene.
     pub ldr: bool,
+    /// The jitter of the frame the colour belongs to; None: that of the
+    /// frame being finished (`advance_jitter`).
+    pub jitter: Option<(f32, f32)>,
 }
 
 impl Inputs {
@@ -588,7 +600,7 @@ fn halton(mut i: u32, base: u32) -> f32 {
 /// the frame being finished is returned (pixels, the viewport's offset).
 /// `ratio`: output over render size - 8 phases at the native size, 8 x
 /// ratio squared when upscaling (the vendors' guidance).
-fn advance_jitter(frame: u32, ratio: f32) -> (f32, f32) {
+pub fn advance_jitter(frame: u32, ratio: f32) -> (f32, f32) {
     let bits = super::JITTER.load(Relaxed);
     let cur = if bits == 0 { (0.0, 0.0) } else { (f32::from_bits((bits >> 32) as u32), f32::from_bits(bits as u32)) };
     // (`up_jitter_fixed`: a constant one.)
@@ -826,7 +838,7 @@ fn xess_record(cmd: vk::CommandBuffer, inp: &Inputs, reset: bool) -> bool {
         *st = None;
     }
     if st.is_none() {
-        let c = super::vk::ctx();
+        let Some(c) = DEVICE.get() else { return false };
         let mut h: Handle = std::ptr::null_mut();
         let r = unsafe { (x.create)(c.instance.handle(), c.pdev, c.device.handle(), &mut h) };
         if r != 0 || h.is_null() {
@@ -854,7 +866,7 @@ fn xess_record(cmd: vk::CommandBuffer, inp: &Inputs, reset: bool) -> bool {
         *st = Some(XessState { ctx: h, key, frame: 0 });
     }
     let s = st.as_mut().unwrap();
-    let (jx, jy) = advance_jitter(s.frame, inp.ratio());
+    let (jx, jy) = inp.jitter.unwrap_or_else(|| advance_jitter(s.frame, inp.ratio()));
     let (sx, sy) = jitter_scale();
     let (w, h) = (inp.in_width, inp.in_height);
     // (XeSS's jitter: the image's shift, as rendered.)
@@ -1470,7 +1482,7 @@ fn dlss_record(cmd: vk::CommandBuffer, inp: &Inputs, reset: bool) -> bool {
         }
         d.key = key;
     }
-    let (jx, jy) = advance_jitter(d.frame, inp.ratio());
+    let (jx, jy) = inp.jitter.unwrap_or_else(|| advance_jitter(d.frame, inp.ratio()));
     let (sx, sy) = jitter_scale();
     // The game's motion vectors: screen fraction, current - previous;
     // Streamline's: scaled into [-1, 1] screen fractions, current ->
@@ -1870,7 +1882,7 @@ fn fsr_record(cmd: vk::CommandBuffer, inp: &Inputs, reset: bool) -> bool {
         *st = None;
     }
     if st.is_none() {
-        let c = super::vk::ctx();
+        let Some(c) = DEVICE.get() else { return false };
         let mut backend = FfxBackendVk {
             header: FfxHeader::new(FFX_BACKEND_VK),
             device: c.device.handle(),
@@ -1917,7 +1929,7 @@ fn fsr_record(cmd: vk::CommandBuffer, inp: &Inputs, reset: bool) -> bool {
         *st = Some(FsrState { ctx: ctx as usize, key, frame: 0, last: std::time::Instant::now() });
     }
     let s = st.as_mut().unwrap();
-    let (jx, jy) = advance_jitter(s.frame, inp.ratio());
+    let (jx, jy) = inp.jitter.unwrap_or_else(|| advance_jitter(s.frame, inp.ratio()));
     let (sx, sy) = jitter_scale();
     let (mx, my) = mv_scale();
     let now = std::time::Instant::now();

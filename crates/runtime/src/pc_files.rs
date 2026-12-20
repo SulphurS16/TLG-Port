@@ -445,7 +445,15 @@ fn flush(a: &mut Atlas) {
     // SAFETY: the game's texture memory for the atlas (its descriptor's
     // base, the whole texture checked as guest memory); only our texels.
     unsafe { std::ptr::copy_nonoverlapping(band.as_ptr(), (base as usize + at) as *mut u8, band.len()) };
+    crate::native::layer::texels(base, b0, rows, &rgba);
     a.dirty = None;
+}
+
+/// The game has moved what it loaded to other memory.
+pub fn moved(from: u64, to: u64) {
+    if from != 0 && ATLAS_ADDR.load(Ordering::Acquire) == from {
+        note_image(to, ATLAS_W, ATLAS_H);
+    }
 }
 
 /// The texture cache made an RGBA8 image: if it is the atlas (by its

@@ -1189,6 +1189,26 @@ fn put(addr: u64, data: &[u8], marker: Option<[u8; 16]>) {
             std::ptr::copy_nonoverlapping(m.as_ptr(), addr as *mut u8, 16);
         }
     }
+    crate::native::layer::reread(addr);
+}
+
+/// The game has moved what it loaded to other memory.
+pub fn moved(from: u64, to: u64) {
+    if from == 0 {
+        return;
+    }
+    let mut st = SLOT_STATE.lock();
+    let mut any = st.shared == from;
+    if any {
+        st.shared = to;
+    }
+    for s in st.slots.iter_mut().filter(|s| s.addr == from) {
+        s.addr = to;
+        any = true;
+    }
+    if any {
+        WRITE_DUE.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Every picture seen gets the style's texels.

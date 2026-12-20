@@ -22,6 +22,7 @@ pub mod pixels;
 pub mod screen;
 pub mod things;
 pub mod tiling;
+pub mod upscaling;
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::*};
@@ -116,7 +117,13 @@ pub fn start() -> Result<(), String> {
     gpu::set_log(log);
     let cache = cache_file().and_then(|f| std::fs::read(f).ok()).unwrap_or_default();
     let validate = std::env::var("TLG_NATIVE_VALIDATE").is_ok_and(|v| v == "1");
-    let g = gpu::Gpu::new(&cache, validate, None)?;
+    ALONE.store(mode() == Mode::Alone, Relaxed);
+    crate::gpu::vk::layers::prepare(crate::config::settings().overlays);
+    // (Beside the old renderer the upscalers are that one's.)
+    let wishes = upscaling::Wishes::default();
+    let card = std::env::var("TLG_GPU").unwrap_or_else(|_| crate::config::settings().gpu.clone());
+    let card = if card.trim().eq_ignore_ascii_case("auto") { "" } else { card.trim() };
+    let g = gpu::Gpu::new(&cache, validate, card, on_its_own().then_some(&wishes as &dyn gpu::Extras))?;
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     let d = frame::Device::new(g, frame::Helpers { count: (cores / 2).clamp(1, 12), begin: helper_begins, save: keep_cache }, (cores / 4).clamp(1, 6))?;
     DEVICE.set(d).map_err(|_| "started twice")?;
@@ -124,7 +131,6 @@ pub fn start() -> Result<(), String> {
     layer::begin(1, frame::Recorder::new(d, true));
     frames::start(broken)?;
     alone::start()?;
-    ALONE.store(mode() == Mode::Alone, Relaxed);
     ON.store(true, Release);
     log(0, &format!("open{}: {} ({}), pipeline cache {} KiB{}", if on_its_own() { "" } else { " beside the old renderer" }, g.caps.name, g.caps.driver, cache.len() >> 10, if g.validating() { ", with the validation layer" } else { "" }));
     Ok(())

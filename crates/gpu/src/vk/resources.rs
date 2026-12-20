@@ -46,6 +46,16 @@ pub struct Image {
 }
 
 impl Image {
+    /// For the vendors' libraries (`Gpu::raw`): the image, its format, and what it was made to be used for.
+    pub fn raw(&self) -> (vk::Image, vk::Format, vk::ImageUsageFlags) {
+        let mut u = vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST;
+        for (bit, flag) in [(usage::SAMPLED, vk::ImageUsageFlags::SAMPLED), (usage::STORAGE, vk::ImageUsageFlags::STORAGE), (usage::COLOR, vk::ImageUsageFlags::COLOR_ATTACHMENT), (usage::DEPTH, vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT)] {
+            if self.desc.usage & bit != 0 {
+                u |= flag;
+            }
+        }
+        (self.raw, self.format, u)
+    }
     /// Whether it was made for views of this format too.
     fn sees(&self, f: Format) -> bool {
         let (a, b) = (self.desc.format.color(), f.color());
@@ -113,10 +123,6 @@ impl Image {
     }
     pub fn bytes(&self) -> u64 {
         self.memory.size
-    }
-    /// For the vendors' libraries.
-    pub fn raw(&self) -> (vk::Image, vk::Format) {
-        (self.raw, self.format)
     }
 }
 

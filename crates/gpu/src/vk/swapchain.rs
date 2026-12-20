@@ -27,8 +27,10 @@ pub struct Swapchain {
     pub images: Vec<Image>,
     /// Each to draw to.
     pub views: Vec<View>,
-    /// The window takes HDR pictures: HDR10's curve, or (true) linear light.
-    pub hdr: Option<bool>,
+    /// The window takes HDR10's pictures now (ten bits, BT.2020's colours, the PQ curve).
+    pub hdr: bool,
+    /// The display offers such a window.
+    pub wide: bool,
     ready: Vec<vk::Semaphore>,
     acquired: Vec<vk::Semaphore>,
     turn: usize,
@@ -63,7 +65,7 @@ impl Gpu {
     }
 
     pub fn swapchain(&'static self, surface: Surface, size: (u32, u32), mode: Present, hdr: bool) -> Result<Swapchain, String> {
-        let mut s = Swapchain { gpu: self, surface, raw: vk::SwapchainKHR::null(), images: vec![], views: vec![], hdr: None, ready: vec![], acquired: vec![], turn: 0, width: 0, height: 0, mode, more: 0, stale: true };
+        let mut s = Swapchain { gpu: self, surface, raw: vk::SwapchainKHR::null(), images: vec![], views: vec![], hdr: false, wide: false, ready: vec![], acquired: vec![], turn: 0, width: 0, height: 0, mode, more: 0, stale: true };
         s.resize(size, mode, hdr)?;
         Ok(s)
     }
@@ -82,10 +84,11 @@ impl Swapchain {
                 return Ok(false);
             }
             let formats = err("surface formats", g.surface.get_physical_device_surface_formats(g.pdev, self.surface.raw))?;
-            let wide = [(vk::Format::A2B10G10R10_UNORM_PACK32, vk::ColorSpaceKHR::HDR10_ST2084_EXT, false), (vk::Format::R16G16B16A16_SFLOAT, vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT, true)];
-            let wide = if hdr { wide.iter().find_map(|w| formats.iter().find(|f| f.format == w.0 && f.color_space == w.1).map(|f| (f, w.2))) } else { None };
+            let wide = formats.iter().find(|f| f.color_space == vk::ColorSpaceKHR::HDR10_ST2084_EXT && matches!(f.format, vk::Format::A2B10G10R10_UNORM_PACK32 | vk::Format::A2R10G10B10_UNORM_PACK32));
+            self.wide = wide.is_some();
+            let wide = wide.filter(|_| hdr);
             let plain = |f: &&vk::SurfaceFormatKHR| f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR;
-            let f = wide.map(|w| w.0).or(formats.iter().filter(plain).find(|f| f.format == vk::Format::B8G8R8A8_UNORM)).or(formats.iter().filter(plain).find(|f| f.format == vk::Format::R8G8B8A8_UNORM)).or(formats.first()).ok_or("the window has no format")?;
+            let f = wide.or(formats.iter().filter(plain).find(|f| f.format == vk::Format::B8G8R8A8_UNORM)).or(formats.iter().filter(plain).find(|f| f.format == vk::Format::R8G8B8A8_UNORM)).or(formats.first()).ok_or("the window has no format")?;
             let modes = g.surface.get_physical_device_surface_present_modes(g.pdev, self.surface.raw).unwrap_or_default();
             let want = match mode {
                 Present::Wait => vk::PresentModeKHR::FIFO,
@@ -117,7 +120,7 @@ impl Swapchain {
                 g.retire(Garbage::Swapchain(self.raw, sems));
             }
             self.raw = raw;
-            let d = ImageDesc { kind: ImageKind::D2, format: match f.format { vk::Format::R8G8B8A8_UNORM => Format::RGBA8, vk::Format::A2B10G10R10_UNORM_PACK32 => Format(24), vk::Format::R16G16B16A16_SFLOAT => Format::RGBA16F, _ => Format::BGRA8 }, width: e.width, height: e.height, depth: 1, layers: 1, mips: 1, samples: 1, usage: usage::COLOR, cube: false };
+            let d = ImageDesc { kind: ImageKind::D2, format: match f.format { vk::Format::R8G8B8A8_UNORM => Format::RGBA8, vk::Format::A2B10G10R10_UNORM_PACK32 | vk::Format::A2R10G10B10_UNORM_PACK32 => Format(24), vk::Format::R16G16B16A16_SFLOAT => Format::RGBA16F, _ => Format::BGRA8 }, width: e.width, height: e.height, depth: 1, layers: 1, mips: 1, samples: 1, usage: usage::COLOR, cube: false };
             for i in err("swapchain images", g.swap.get_swapchain_images(raw))? {
                 let i = Image::borrowed(g, i, d, f.format);
                 self.views.push(g.view(&i, &ViewDesc { kind: ViewKind::D2, format: d.format, mip: 0, mips: 1, layer: 0, layers: 1, stencil: false, swizzle: IDENTITY, usage: usage::COLOR })?);
@@ -127,7 +130,7 @@ impl Swapchain {
             for _ in 0..self.images.len() + 1 {
                 self.acquired.push(err("semaphore", g.dev.create_semaphore(&Default::default(), None))?);
             }
-            (self.width, self.height, self.mode, self.hdr, self.stale) = (e.width, e.height, mode, wide.map(|w| w.1), false);
+            (self.width, self.height, self.mode, self.hdr, self.stale) = (e.width, e.height, mode, wide.is_some(), false);
             gpu_log!(0, "swapchain {}x{} {:?} {:?}, {} images, {pm:?}", e.width, e.height, f.format, f.color_space, self.images.len());
             Ok(true)
         }

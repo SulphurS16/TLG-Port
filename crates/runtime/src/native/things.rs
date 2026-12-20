@@ -334,6 +334,8 @@ impl Laid {
 /// A program, and its forms for slots whose bound format has to convert.
 pub struct Coded {
     pub program: &'static Arc<Program>,
+    /// What it is to us, if anything (`upscaling`).
+    pub role: super::upscaling::Role,
     forms: Mutex<Vec<((u128, u16), &'static Arc<Program>)>>,
     /// The numbers of the samplers that stand in the program itself.
     samplers: OnceLock<Vec<u32>>,
@@ -542,7 +544,8 @@ fn plain() -> RasterState {
 
 /// The number of a sampler.
 pub fn sampler(d: &SamplerDesc) -> Result<u32, String> {
-    device().gpu.sampler(d)
+    let bias = f32::from_bits(d.bias) + super::upscaling::bias();
+    device().gpu.sampler(&SamplerDesc { bias: bias.to_bits(), ..*d })
 }
 
 fn buffer(o: Obj) -> Result<Held, String> {
@@ -631,8 +634,10 @@ fn shown(o: Obj, shows: Shows) -> Result<Shown, String> {
     let mut counts = false;
     let bytes = match shows {
         Shows::Buffer { format, first, count, flags } => {
+            // (Asked of the engine's object: it may have got a size for its elements since it was made, `layer::structured`.)
+            let stride = js::Resource::of(o.resource()).map_or(0, |d| d.stride);
             let one = match js::format(format).bytes() {
-                0 if h.desc.stride != 0 => h.desc.stride,
+                0 if stride != 0 => stride,
                 0 => 4,
                 n => n,
             };
@@ -681,8 +686,9 @@ fn program(o: Obj) -> Result<Coded, String> {
         Stage::Compute => "cs",
     };
     let d = device();
-    let program = d.program(&format!("{stage}_{:016x}", name_of(file)), file, d.options());
-    Ok(Coded { program, forms: Mutex::new(Vec::new()), samplers: OnceLock::new() })
+    let sum = name_of(file);
+    let program = d.program(&format!("{stage}_{sum:016x}"), file, d.options());
+    Ok(Coded { program, role: super::upscaling::role(sum), forms: Mutex::new(Vec::new()), samplers: OnceLock::new() })
 }
 
 /// What a program's file is called in notes; tools find its real name by it (`re/names.py`).

@@ -74,10 +74,13 @@ unsafe impl Sync for Gpu {}
 
 /// What libraries of other makers want of a device before it is opened (`Gpu::new`): given where it has it.
 pub trait Extras {
-    fn instance(&self) -> Vec<CString>;
-    fn device(&self, i: vk::Instance, p: vk::PhysicalDevice) -> Vec<CString>;
+    /// Of those the system offers.
+    fn instance(&self, have: &[vk::ExtensionProperties]) -> Vec<CString>;
+    fn device(&self, i: &ash::Instance, p: vk::PhysicalDevice) -> Vec<CString>;
     /// Structures of features by their type, alive as long as the library.
-    fn features(&self, i: vk::Instance, p: vk::PhysicalDevice) -> Vec<(vk::StructureType, *const std::ffi::c_void)>;
+    fn features(&self, i: &ash::Instance, p: vk::PhysicalDevice) -> Vec<(vk::StructureType, *const std::ffi::c_void)>;
+    /// The device is open: its family of queues that draws, with one queue.
+    fn opened(&self, _raw: &Raw, _family: u32) {}
 }
 pub struct Raw<'a> {
     pub instance: &'a ash::Instance,
@@ -141,9 +144,50 @@ fn without(what: &str) -> bool {
     std::env::var("GPU_WITHOUT").is_ok_and(|v| v.split(',').any(|x| x.trim() == what))
 }
 
+/// What of the base path a device lacks, in words.
+///
+/// # Safety
+/// A device of this instance.
+unsafe fn lacks(instance: &ash::Instance, p: vk::PhysicalDevice, version: u32) -> Vec<&'static str> {
+    if version < vk::API_VERSION_1_3 {
+        return vec!["Vulkan 1.3"];
+    }
+    let mut f13 = vk::PhysicalDeviceVulkan13Features::default();
+    let mut f12 = vk::PhysicalDeviceVulkan12Features::default();
+    let mut f2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut f12).push_next(&mut f13);
+    // SAFETY: plain queries.
+    let pushed = unsafe {
+        instance.get_physical_device_features2(p, &mut f2);
+        instance.enumerate_device_extension_properties(p).unwrap_or_default().iter().any(|e| e.extension_name_as_c_str() == Ok(khr::push_descriptor::NAME))
+    };
+    let f = f2.features;
+    [
+        ("dynamic rendering", f13.dynamic_rendering),
+        ("synchronization2", f13.synchronization2),
+        ("descriptor indexing", f12.descriptor_indexing),
+        ("partially bound descriptors", f12.descriptor_binding_partially_bound),
+        ("runtime descriptor arrays", f12.runtime_descriptor_array),
+        ("updates after binding", f12.descriptor_binding_sampled_image_update_after_bind & f12.descriptor_binding_storage_buffer_update_after_bind & f12.descriptor_binding_storage_image_update_after_bind & f12.descriptor_binding_uniform_texel_buffer_update_after_bind & f12.descriptor_binding_storage_texel_buffer_update_after_bind),
+        ("timeline semaphores", f12.timeline_semaphore),
+        ("queries reset by the processor", f12.host_query_reset),
+        ("independent blending", f.independent_blend),
+        ("block-compressed textures", f.texture_compression_bc),
+        ("writes to images of any format", f.shader_storage_image_write_without_format),
+        ("tables indexed while drawing", f.shader_sampled_image_array_dynamic_indexing & f.shader_storage_image_array_dynamic_indexing & f.shader_storage_buffer_array_dynamic_indexing),
+        ("64-bit integers in shaders", f.shader_int64),
+        ("clip distances", f.shader_clip_distance),
+        ("pushed descriptors", pushed as vk::Bool32),
+    ]
+    .iter()
+    .filter(|x| x.1 == vk::FALSE)
+    .map(|x| x.0)
+    .collect()
+}
+
 impl Gpu {
-    /// Opens the best device. `cache`: the pipeline cache kept from earlier runs.
-    pub fn new(cache: &[u8], validate: bool, extras: Option<&dyn Extras>) -> Result<&'static Gpu, String> {
+    /// Opens a device: the one that is `wanted` (a part of its name or its number, empty for none), or else the best one. `cache`: the
+    /// pipeline cache kept from earlier runs.
+    pub fn new(cache: &[u8], validate: bool, wanted: &str, extras: Option<&dyn Extras>) -> Result<&'static Gpu, String> {
         // SAFETY: Vulkan's own rules, followed throughout this function.
         unsafe {
             let entry = ash::Entry::load().map_err(|e| format!("no Vulkan: {e}"))?;
@@ -162,7 +206,7 @@ impl Gpu {
             if debug {
                 exts.push(ash::ext::debug_utils::NAME.as_ptr());
             }
-            let more: Vec<CString> = extras.map(|e| e.instance()).unwrap_or_default();
+            let more: Vec<CString> = extras.map(|e| e.instance(&have)).unwrap_or_default();
             for e in &more {
                 if has(e) && !exts.iter().any(|&p| CStr::from_ptr(p) == e.as_c_str()) {
                     exts.push(e.as_ptr());
@@ -189,29 +233,37 @@ impl Gpu {
             } else {
                 None
             };
-            // The device: one that does Vulkan 1.3 with what the base path needs, a discrete one before an integrated one.
-            let mut best: Option<(u32, vk::PhysicalDevice, u32)> = None;
-            for p in err("devices", instance.enumerate_physical_devices())? {
+            // The device: one that has what the base path needs before one that lacks some, a discrete one before an integrated one.
+            let wanted = std::env::var("GPU_DEVICE").unwrap_or_else(|_| wanted.to_string()).trim().to_lowercase();
+            let mut best: Option<(u32, vk::PhysicalDevice, u32, String, Vec<&str>)> = None;
+            for (i, p) in err("devices", instance.enumerate_physical_devices())?.into_iter().enumerate() {
                 let props = instance.get_physical_device_properties(p);
                 let name = props.device_name_as_c_str().unwrap_or(c"?").to_string_lossy().into_owned();
-                if props.api_version < vk::API_VERSION_1_3 {
-                    gpu_log!(0, "{name}: Vulkan {}.{} only", vk::api_version_major(props.api_version), vk::api_version_minor(props.api_version));
-                    continue;
-                }
+                let missing = lacks(&instance, p, props.api_version);
+                let version = |v: u32| format!("{}.{}.{}", vk::api_version_major(v), vk::api_version_minor(v), vk::api_version_patch(v));
+                let lack = if missing.is_empty() { String::new() } else { format!(", lacks {}", missing.join(", ")) };
+                gpu_log!(0, "card {i}: {name} ({:?}, Vulkan {}, driver {:#x}, vendor {:#06x}{lack})", props.device_type, version(props.api_version), props.driver_version, props.vendor_id);
                 let fam = instance.get_physical_device_queue_family_properties(p).iter().position(|q| q.queue_flags.contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE));
                 let Some(fam) = fam else { continue };
-                let wanted = std::env::var("GPU_DEVICE").is_ok_and(|v| name.to_lowercase().contains(&v.to_lowercase()));
+                let named = !wanted.is_empty() && (wanted.parse() == Ok(i) || name.to_lowercase().contains(&wanted));
                 let score = match props.device_type {
                     vk::PhysicalDeviceType::DISCRETE_GPU => 3,
                     vk::PhysicalDeviceType::INTEGRATED_GPU => 2,
                     vk::PhysicalDeviceType::VIRTUAL_GPU => 1,
                     _ => 0,
-                } + if wanted { 100 } else { 0 };
-                if best.is_none_or(|b| score > b.0) {
-                    best = Some((score, p, fam as u32));
+                } + if named { 100 } else { 0 }
+                    + if missing.is_empty() { 10 } else { 0 };
+                if best.as_ref().is_none_or(|b| score > b.0) {
+                    best = Some((score, p, fam as u32, name, missing));
                 }
             }
-            let (_, pdev, family) = best.ok_or("no graphics device with Vulkan 1.3")?;
+            let (score, pdev, family, name, missing) = best.ok_or("no graphics card with a Vulkan driver")?;
+            if !wanted.is_empty() && score < 100 {
+                gpu_log!(1, "no graphics card is called '{wanted}': {name} is taken");
+            }
+            if !missing.is_empty() {
+                return Err(format!("{name} lacks: {}", missing.join(", ")));
+            }
             // (One that can compute but not draw: work there runs beside the drawing.)
             let side = instance.get_physical_device_queue_family_properties(pdev).iter().position(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE) && !q.queue_flags.contains(vk::QueueFlags::GRAPHICS)).filter(|_| !without("beside")).map(|i| i as u32);
             let dev_exts: Vec<vk::ExtensionProperties> = instance.enumerate_device_extension_properties(pdev).unwrap_or_default();
@@ -289,32 +341,6 @@ impl Gpu {
                 instance.get_physical_device_properties2(pdev, &mut p);
             }
             let name = p2.properties.device_name_as_c_str().unwrap_or(c"?").to_string_lossy().into_owned();
-            let missing: Vec<&str> = [
-                ("dynamic rendering", f13.dynamic_rendering),
-                ("synchronization2", f13.synchronization2),
-                ("descriptor indexing", f12.descriptor_indexing),
-                ("partially bound descriptors", f12.descriptor_binding_partially_bound),
-                ("runtime descriptor arrays", f12.runtime_descriptor_array),
-                ("updates after binding", f12.descriptor_binding_sampled_image_update_after_bind & f12.descriptor_binding_storage_buffer_update_after_bind & f12.descriptor_binding_storage_image_update_after_bind & f12.descriptor_binding_uniform_texel_buffer_update_after_bind & f12.descriptor_binding_storage_texel_buffer_update_after_bind),
-                ("timeline semaphores", f12.timeline_semaphore),
-                ("queries reset by the processor", f12.host_query_reset),
-                ("independent blending", f.independent_blend),
-                ("block-compressed textures", f.texture_compression_bc),
-                ("writes to images of any format", f.shader_storage_image_write_without_format),
-                ("tables indexed while drawing", f.shader_sampled_image_array_dynamic_indexing & f.shader_storage_image_array_dynamic_indexing & f.shader_storage_buffer_array_dynamic_indexing),
-                ("64-bit integers in shaders", f.shader_int64),
-                ("clip distances", f.shader_clip_distance),
-            ]
-            .iter()
-            .filter(|x| x.1 == vk::FALSE)
-            .map(|x| x.0)
-            .collect();
-            if !missing.is_empty() {
-                return Err(format!("{name} lacks: {}", missing.join(", ")));
-            }
-            if !dhas(khr::push_descriptor::NAME) {
-                return Err(format!("{name} lacks pushed descriptors"));
-            }
             let mem_props = instance.get_physical_device_memory_properties(pdev);
             let direct = mem_props.memory_types_as_slice().iter().filter(|t| t.property_flags.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL | vk::MemoryPropertyFlags::HOST_VISIBLE)).map(|t| mem_props.memory_heaps[t.heap_index as usize].size).max().unwrap_or(0);
             let robust = f_robust.robust_buffer_access2 != 0 && f_robust.null_descriptor != 0 && !without("robust");
@@ -424,10 +450,11 @@ impl Gpu {
                     }
                 }
             };
-            for (ty, p) in extras.map(|e| e.features(instance.handle(), pdev)).unwrap_or_default() {
+            for (ty, p) in extras.map(|e| e.features(&instance, pdev)).unwrap_or_default() {
                 let n = |size: usize| (size - 16) / 4;
                 match ty {
                     vk::StructureType::PHYSICAL_DEVICE_FEATURES_2 => join(&raw mut want as *mut u8, (p as *const u8).add(16), &raw const f as *const u8, 0, std::mem::size_of::<vk::PhysicalDeviceFeatures>() / 4),
+                    vk::StructureType::PHYSICAL_DEVICE_VULKAN_1_1_FEATURES => join(&raw mut w11 as *mut u8, p as *const u8, &raw const f11 as *const u8, 16, n(std::mem::size_of::<vk::PhysicalDeviceVulkan11Features>())),
                     vk::StructureType::PHYSICAL_DEVICE_VULKAN_1_2_FEATURES => join(&raw mut w12 as *mut u8, p as *const u8, &raw const f12 as *const u8, 16, n(std::mem::size_of::<vk::PhysicalDeviceVulkan12Features>())),
                     vk::StructureType::PHYSICAL_DEVICE_VULKAN_1_3_FEATURES => join(&raw mut w13 as *mut u8, p as *const u8, &raw const f13 as *const u8, 16, n(std::mem::size_of::<vk::PhysicalDeviceVulkan13Features>())),
                     _ => {}
@@ -486,7 +513,7 @@ impl Gpu {
                 info = info.push_next(&mut w_fault);
             }
             // (What the vendors' libraries ask for beyond that, where the device has it.)
-            let more: Vec<CString> = extras.map(|e| e.device(instance.handle(), pdev)).unwrap_or_default();
+            let more: Vec<CString> = extras.map(|e| e.device(&instance, pdev)).unwrap_or_default();
             for e in &more {
                 if dhas(e) && !names.iter().any(|&p| CStr::from_ptr(p) == e.as_c_str()) {
                     names.push(e.as_ptr());
@@ -545,6 +572,9 @@ impl Gpu {
                 fault,
             }));
             g.fill_nulls()?;
+            if let Some(e) = extras {
+                e.opened(&g.raw(), family);
+            }
             std::thread::Builder::new().name("cleaner".into()).spawn(move || g.cleaner()).map_err(|e| e.to_string())?;
             Ok(g)
         }
