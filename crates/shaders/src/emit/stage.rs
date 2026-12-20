@@ -270,7 +270,6 @@ pub fn interpolate(tr: &mut T, i: &Inst) -> R<()> {
 impl T<'_> {
     /// Pixels for which the branch `op` says `when` are out: they go on as helpers of their neighbours.
     pub fn discard(&mut self, op: u16, when: bool) -> R<()> {
-        // (Branches are taken on the opposite for the odd ones; `dead`: the bit that decides is clear or set.)
         let taken = self.condition(op, false);
         let alive = if when { self.not(taken) } else { taken };
         self.let_live(alive);

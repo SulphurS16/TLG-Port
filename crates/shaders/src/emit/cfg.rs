@@ -350,10 +350,8 @@ impl Planner<'_> {
         // other ways meet elsewhere, and the way out stays in its arm.
         let mut outs: HashSet<V> = HashSet::from([V::End]);
         for &v in &post {
-            if let V::B(x) = v {
-                if self.entries[x] == 1 && next[&v].iter().all(|s| outs.contains(s)) {
-                    outs.insert(v);
-                }
+            if matches!(v, V::B(x) if self.entries[x] == 1) && next[&v].iter().all(|s| outs.contains(s)) {
+                outs.insert(v);
             }
         }
         // Post-dominators, children before parents.

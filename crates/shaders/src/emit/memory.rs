@@ -46,7 +46,7 @@ impl T<'_> {
     }
     /// The array of set 0 at `binding`, seen as elements of `ty`.
     pub fn table(&mut self, binding: u32, ty: Word, class: StorageClass) -> Word {
-        self.b.capability(Capability::RuntimeDescriptorArray);
+        self.need(Capability::RuntimeDescriptorArray);
         let array = self.b.type_runtime_array(ty);
         self.bound(array, class, SET_TABLE, binding)
     }
@@ -114,10 +114,9 @@ fn descriptor(tr: &mut T, d: u32, of: Option<Origin>) {
     for k in 0..4 {
         tr.set_s(d + k, tr.stage.absent[4]);
     }
-    if let Some(Origin::Slot(kind, slot)) = of {
-        if let Some(n) = elements_of(tr, kind, slot) {
-            tr.set_s(d + 2, n);
-        }
+    let Some(Origin::Slot(kind, slot)) = of else { return };
+    if let Some(n) = elements_of(tr, kind, slot) {
+        tr.set_s(d + 2, n);
     }
 }
 
@@ -132,7 +131,7 @@ fn elements_of(tr: &mut T, kind: u8, slot: u32) -> Option<Word> {
     let e = tr.map.table[k];
     if matches!(e.kind, EntryKind::Texels(_) | EntryKind::RwTexels(_)) {
         let (image, _) = texels(tr, k);
-        tr.b.capability(Capability::ImageQuery);
+        tr.need(Capability::ImageQuery);
         return Some(tr.make(tr.t.u, Op::ImageQuerySize, &[image]));
     }
     let words = length(tr, k);
@@ -164,6 +163,7 @@ fn buffers(tr: &mut T, written: bool) -> (Word, Word) {
     }
     let words = tr.rows(Op::TypeRuntimeArray, tr.t.u, None, 4);
     let block = tr.block(words);
+    tr.need(Capability::StorageBufferArrayDynamicIndexing);
     let v = tr.table(BUFFERS, block, StorageClass::StorageBuffer);
     if !written {
         tr.b.decorate(v, Decoration::NonWritable, []);
@@ -451,8 +451,8 @@ fn texels(tr: &mut T, k: usize) -> (Word, Num) {
     let (var, ty) = match tr.memory.texels.get(&kind) {
         Some(&t) => t,
         None => {
-            tr.b.capability(if written { Capability::ImageBuffer } else { Capability::SampledBuffer });
-            tr.b.capability(if written { Capability::StorageTexelBufferArrayDynamicIndexing } else { Capability::UniformTexelBufferArrayDynamicIndexing });
+            tr.need(if written { Capability::ImageBuffer } else { Capability::SampledBuffer });
+            tr.need(if written { Capability::StorageTexelBufferArrayDynamicIndexing } else { Capability::UniformTexelBufferArrayDynamicIndexing });
             let ty = tr.b.type_image(one, spirv::Dim::DimBuffer, 0, 0, 0, if written { 2 } else { 1 }, spirv::ImageFormat::Unknown, None);
             let v = tr.table(if written { STORAGE_TEXELS } else { TEXELS }, ty, StorageClass::UniformConstant);
             if written && tr.memory.coherent {
@@ -475,14 +475,14 @@ fn converted(tr: &mut T, i: &Inst, k: usize, index: Word) -> R<()> {
     let inside = if tr.o.robust {
         tr.bool(true)
     } else {
-        tr.b.capability(Capability::ImageQuery);
+        tr.need(Capability::ImageQuery);
         let n = tr.make(tr.t.u, Op::ImageQuerySize, &[image]);
         tr.is(Op::ULessThan, index, n)
     };
     let (n, data) = (i.op as u32 % 4 + 1, i.mem_vdata() as u32);
     if i.op < 4 {
         if written {
-            tr.b.capability(Capability::StorageImageReadWithoutFormat);
+            tr.need(Capability::StorageImageReadWithoutFormat);
         }
         let none = tr.b.constant_null(v4);
         let none = tr.typed(none, v4);
@@ -495,7 +495,7 @@ fn converted(tr: &mut T, i: &Inst, k: usize, index: Word) -> R<()> {
         }
         return Ok(());
     }
-    tr.b.capability(Capability::StorageImageWriteWithoutFormat);
+    tr.need(Capability::StorageImageWriteWithoutFormat);
     let parts: Vec<Word> = (0..4)
         .map(|c| {
             let v = if c < n { tr.v(data + c) } else { tr.u(0) };

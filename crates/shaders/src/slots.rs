@@ -128,19 +128,12 @@ pub(crate) fn origin(p: &Program, words: &[Prov]) -> Result<Origin, String> {
     }
 }
 
-fn readable(k: ResourceKind) -> bool {
-    matches!(k, ResourceKind::Texture(_) | ResourceKind::Typed | ResourceKind::Structured | ResourceKind::Bytes)
-}
-fn writable(k: ResourceKind) -> bool {
-    matches!(k, ResourceKind::RwTexture(_) | ResourceKind::RwTyped | ResourceKind::RwStructured | ResourceKind::RwBytes | ResourceKind::Append | ResourceKind::Consume)
-}
-
 /// The reflection's record of what a usage and slot name.
 pub(crate) fn named(p: &Program, kind: u8, slot: u32) -> Option<&crate::program::Resource> {
     match kind {
-        usage::RESOURCE => p.resource(slot, readable),
+        usage::RESOURCE => p.resource(slot, ResourceKind::read),
         usage::CONSTANTS => p.resource(slot, |k| k == ResourceKind::Constants),
-        usage::RW_RESOURCE => p.resource(slot, writable),
+        usage::RW_RESOURCE => p.resource(slot, ResourceKind::written),
         _ => None,
     }
 }

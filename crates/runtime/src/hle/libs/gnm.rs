@@ -522,11 +522,13 @@ sysv! {
     }
     fn sceGnmDispatchDirect(cmd: *mut u32, n: u32, x: u32, y: u32, z: u32, flags: u32) -> i32 {
         if cmd.is_null() || n != 9 || ((x | y | z) as i32) < 0 { return -1; }
+        crate::native::layer::emitted_dispatch();
         fill(cmd, &[header(pm4::op::DISPATCH_DIRECT, 4, pred(flags), true), x, y, z, (flags & 0x18) + 1], n);
         0
     }
     fn sceGnmDispatchIndirect(cmd: *mut u32, n: u32, data_offset: u32, flags: u32) -> i32 {
         if cmd.is_null() || n != 7 { return -1; }
+        crate::native::layer::emitted_dispatch();
         fill(cmd, &[header(pm4::op::DISPATCH_INDIRECT, 2, pred(flags), true), data_offset, (flags & 0x18) + 1], n);
         0
     }

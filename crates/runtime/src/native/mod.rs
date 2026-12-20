@@ -123,7 +123,12 @@ fn frame_end(chain: u64) {
     // (Pictures come with the lines of the frame they show: that is the next one.)
     let traced = layer::with(|l| l.trace.is_some()).unwrap_or(false);
     let mut wanted = look::DUMP.lock();
-    let name = if traced { wanted.take() } else { None };
+    let name = if traced { wanted.take() } else { None }.map(|(name, i, n)| {
+        if i + 1 < n {
+            *wanted = Some((name.clone(), i + 1, n));
+        }
+        if n > 1 { format!("{name}_{i}") } else { name }
+    });
     if wanted.is_some() {
         look::TRACE.fetch_max(1, Relaxed);
     }
@@ -132,10 +137,15 @@ fn frame_end(chain: u64) {
     if name.is_some() {
         // The old renderer's pictures of the same frame.
         crate::gpu::render::DUMP_RAW.store(true, Relaxed);
-        crate::gpu::DUMP_AT.store(crate::gpu::FLIPS_QUEUED.load(Relaxed) + 1, Relaxed);
+        crate::gpu::DUMP_AT.lock().push(crate::gpu::FLIPS_QUEUED.load(Relaxed) + 1);
     }
     let Some((tape, shots, lines, n, counts)) = layer::with(|l| {
-        let shots = name.as_ref().map(|_| look::take(l));
+        let mut shots = name.as_ref().map(|_| look::take(l));
+        let watched = look::WATCH.load(Relaxed) != 0 && shots.is_none();
+        if watched {
+            look::WATCH.fetch_sub(1, Relaxed);
+            look::take_buffers(l, shots.insert(Vec::new()));
+        }
         let tape = l.rec.finish();
         let lines = l.trace.take();
         if look::TRACE.load(Relaxed) > 0 {
@@ -164,9 +174,12 @@ fn frame_end(chain: u64) {
     if let Some(l) = lines {
         look::trace(l, n, name.as_deref());
     }
-    if let (Some(name), Some(shots)) = (name, shots) {
+    if let Some(shots) = shots {
         d.gpu.wait(number);
-        look::write(shots, &name, back);
+        match name {
+            Some(name) => look::write(shots, &name, back),
+            None => look::watch(shots),
+        }
     }
     if look::VERIFY.swap(false, Relaxed) {
         look::verify();
@@ -180,12 +193,20 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         return Err("the native renderer isn't on in this run".into());
     }
     match a {
-        ["dump", name] => *look::DUMP.lock() = Some(name.to_string()),
+        ["dump", name, rest @ ..] => *look::DUMP.lock() = Some((name.to_string(), 0, rest.first().and_then(|v| v.parse().ok()).unwrap_or(1))),
         ["trace", rest @ ..] => look::TRACE.store(rest.first().and_then(|v| v.parse().ok()).unwrap_or(1), Relaxed),
         ["report"] => look::REPORT.store(true, Relaxed),
         ["verify"] => look::VERIFY.store(true, Relaxed),
         ["census"] => look::toggle_census(),
-        _ => return Err("native dump <name> | trace [frames] | report | verify | census".into()),
+        ["peek", a, at, n] => {
+            let x = |v: &str| u64::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| "a number in hex");
+            look::PEEK.lock().push((x(a)?, x(at)? as u32, x(n)? as u32));
+        }
+        ["watch", n] => {
+            *look::WRITERS.lock() = Some(Default::default());
+            look::WATCH.store(n.parse().map_err(|_| "a number of frames")?, Relaxed);
+        }
+        _ => return Err("native dump <name> [frames] | trace [frames] | report | verify | census | watch <frames> | peek <address> <byte> <words>".into()),
     }
     Ok(())
 }

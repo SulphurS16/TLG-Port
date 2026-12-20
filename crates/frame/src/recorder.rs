@@ -66,7 +66,8 @@ struct Open {
     targets: Targets,
     name: u64,
     names: [usize; 9],
-    depth_read: bool,
+    /// How its depth is used: `Depth`, `DepthRead` or `DepthHalf`.
+    depth: Access,
     look: ([Format; 8], Format, u8),
     area: (u32, u32),
 }
@@ -234,7 +235,7 @@ impl Recorder {
             let mut t = Targets::default();
             if c.color.is_some() { t.colors[0] = Some(c.target) } else { t.depth = Some(c.target) }
             let rest = std::mem::replace(&mut self.clears, vec![c]);
-            self.begin_pass(&t, 0, false, None);
+            self.begin_pass(&t, 0, Access::Depth, None);
             self.clears = rest;
             self.end_pass();
         }
@@ -249,7 +250,7 @@ impl Recorder {
             if let (Some(c), Some(i)) = (color, p.names[..8].iter().position(|n| *n == v)) {
                 return self.tape.events.push((at, Event::Clear { colors: vec![(i as u32, c)], depth: None, stencil: None, layers }));
             }
-            if color.is_none() && p.names[8] == v && !p.depth_read {
+            if color.is_none() && p.names[8] == v && p.depth == Access::Depth {
                 return self.tape.events.push((at, Event::Clear { colors: vec![], depth, stencil, layers }));
             }
         }
@@ -260,7 +261,7 @@ impl Recorder {
         self.clears.push(Clear { target, color, depth, stencil });
     }
 
-    fn begin_pass(&mut self, t: &Targets, name: u64, depth_read: bool, viewport: Option<&Viewport>) {
+    fn begin_pass(&mut self, t: &Targets, name: u64, depth: Access, viewport: Option<&Viewport>) {
         self.end_pass();
         self.tape.order.pass(self.tape.passes.len() as u32);
         let (mut w, mut h, mut layers) = (u32::MAX, u32::MAX, u32::MAX);
@@ -283,8 +284,8 @@ impl Recorder {
                 look.1 = x.view.desc.format.depth();
                 let dep = c.and_then(|c| c.depth).map_or(Start::Keep, |d| Start::Clear([d, 0.0, 0.0, 0.0]));
                 let ste = c.and_then(|c| c.stencil).map_or(Start::Keep, |s| Start::Clear([0.0, s as f32, 0.0, 0.0]));
-                done.depth = Some((x.view, dep, ste, depth_read));
-                if depth_read { Access::DepthRead } else { Access::Depth }
+                done.depth = Some((x.view, dep, ste, depth));
+                depth
             };
             self.tape.order.in_pass(&Touch { resource: x.resource, mip: x.mip, mips: 1, to: to.into() });
         }
@@ -296,7 +297,7 @@ impl Recorder {
         let n = (self.tape.draws.len() as u32, self.tape.events.len() as u32);
         (done.draws, done.events) = (n.0..n.0, n.1..n.1);
         self.tape.passes.push(done);
-        self.pass = Some(Open { targets: *t, name, names: t.names(), depth_read, look, area: (w, h) });
+        self.pass = Some(Open { targets: *t, name, names: t.names(), depth, look, area: (w, h) });
         self.last.look = None;
     }
 
@@ -311,7 +312,7 @@ impl Recorder {
         }
         // What it reads, in order with the pass it goes into.
         let r = &d.raster;
-        let depth_written = r.depth_test && r.depth_write || r.stencil && r.stencil_write != 0;
+        let (depth_written, stencil_written) = (r.depth_test && r.depth_write, r.stencil && r.stencil_write != 0);
         let mut l = std::mem::take(&mut self.touches);
         l.clear();
         for u in d.uses {
@@ -321,15 +322,33 @@ impl Recorder {
         if let Some((b, _)) = d.indirect {
             l.push(Touch { resource: b, mip: 0, mips: 1, to: Access::Input.into() });
         }
-        let depth_sampled = d.targets.depth.is_some_and(|t| d.uses.iter().any(|u| std::ptr::eq(u.resource, t.resource)));
+        let of_depth = |t: &Touch| d.targets.depth.is_some_and(|x| std::ptr::eq(x.resource, t.resource));
+        // (Reading the depth whose stencil the pass writes is part of how that pass has it.)
+        let fits = |o: &crate::order::Order, depth: Access, t: &Touch| depth == Access::DepthHalf && of_depth(t) || o.fits(t);
         let fresh = match &self.pass {
-            Some(p) => p.name != d.targets_name || !self.clears.is_empty() || p.depth_read && depth_written || l.iter().any(|t| !self.tape.order.fits(t)),
+            Some(p) => {
+                let unfit = match p.depth {
+                    Access::DepthRead => depth_written || stencil_written,
+                    Access::DepthHalf => depth_written,
+                    _ => false,
+                };
+                p.name != d.targets_name || !self.clears.is_empty() || unfit || l.iter().any(|t| !fits(&self.tape.order, p.depth, t))
+            }
             None => true,
         };
         if fresh {
-            self.begin_pass(d.targets, d.targets_name, depth_sampled && !depth_written, Some(&d.viewport));
+            let how = match (l.iter().any(of_depth), depth_written, stencil_written) {
+                (true, false, false) => Access::DepthRead,
+                (true, false, true) => Access::DepthHalf,
+                _ => Access::Depth,
+            };
+            self.begin_pass(d.targets, d.targets_name, how, Some(&d.viewport));
         }
+        let depth = self.pass.as_ref().map_or(Access::Depth, |p| p.depth);
         for t in &l {
+            if depth == Access::DepthHalf && of_depth(t) {
+                continue;
+            }
             if self.tape.order.fits(t) {
                 self.tape.order.in_pass(t);
             } else {

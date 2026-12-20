@@ -399,6 +399,11 @@ impl Layer {
         for u in self.uses.iter().filter(|u| u.writes) {
             if let Some((h, _)) = things::at(u.resource.name.load(Relaxed)) {
                 h.written.store(true, Relaxed);
+                if look::WATCH.load(Relaxed) != 0 {
+                    if let Some(w) = look::WRITERS.lock().as_mut() {
+                        w.insert(h.memory, p.name.clone());
+                    }
+                }
             }
         }
         let indirect = match indirect {
@@ -444,7 +449,7 @@ impl Layer {
                 self.rec.fill_image(r, g, p.at, row / f.bytes() * block, 0);
             }
         }
-        self.note(|_| format!("written {:x} part {part}, {size} bytes", h.memory));
+        self.note(|_| format!("written {:x} part {part}, {size} bytes at {from:x} for {:x?}", h.memory, super::patch::callers(4)));
         Ok(())
     }
 
@@ -635,6 +640,14 @@ pub fn emitted(count: u32) {
     }
 }
 
+/// The game's library calls wrote a dispatch: if none of the functions above did it, it goes past us.
+pub fn emitted_dispatch() {
+    if usable() && !inside() {
+        let who = super::patch::callers(8);
+        with(|l| l.say(format!("a dispatch past the layer, from {who:x?}")));
+    }
+}
+
 /// Runs the engine's own draw, then ours if it drew.
 fn drawn(theirs: impl FnOnce(), c: u64, amount: Amount) {
     if inside() {
@@ -803,12 +816,14 @@ extern "sysv64" fn copy_bytes(w: u64, to: u64, from: u64, size: u32) {
     if !inside() {
         record("a copy of bytes", |l| l.bytes(to, from, size));
     }
+    let _w = within();
     own::copy_bytes()(w, to, from, size);
 }
 extern "sysv64" fn async_copy_bytes(w: u64, to: u64, from: u64, size: u32) {
     if !inside() {
         record("a copy of bytes", |l| l.bytes(to, from, size));
     }
+    let _w = within();
     own::async_copy_bytes()(w, to, from, size);
 }
 
@@ -891,9 +906,13 @@ extern "sysv64" fn wait_for_compute(label: u64) {
 }
 
 /// The engine hands its frame over.
-extern "sysv64" fn present(chain: u64, x: u64) {
+extern "sysv64" fn present(renderer: u64, x: u64) {
     if usable() {
-        super::frame_end(chain);
+        // SAFETY: the renderer keeps its swap chain there.
+        super::frame_end(unsafe { rd(renderer + 0x2D0) });
     }
-    own::present()(chain, x);
+    own::present()(renderer, x);
+    if usable() {
+        look::compare_buffers();
+    }
 }

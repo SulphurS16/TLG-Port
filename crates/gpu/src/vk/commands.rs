@@ -124,7 +124,7 @@ fn change(i: &Image, mip: u32, mips: u32, from: Use, to: Use) -> vk::ImageMemory
 pub struct Pass<'a> {
     pub colors: [Option<(&'a View, Load)>; 8],
     /// The view, what happens to its depth and to its stencil, whether it is only tested against.
-    pub depth: Option<(&'a View, Load, Load, bool)>,
+    pub depth: Option<(&'a View, Load, Load, Access)>,
     pub width: u32,
     pub height: u32,
     pub layers: u32,
@@ -151,6 +151,7 @@ fn of(u: Use) -> (vk::PipelineStageFlags2, vk::AccessFlags2, vk::ImageLayout) {
         Access::Others => (S::ALL_COMMANDS, A::MEMORY_READ | A::MEMORY_WRITE, L::GENERAL),
         Access::Color => (S::COLOR_ATTACHMENT_OUTPUT, A::COLOR_ATTACHMENT_READ | A::COLOR_ATTACHMENT_WRITE, L::COLOR_ATTACHMENT_OPTIMAL),
         Access::Depth => (tests, A::DEPTH_STENCIL_ATTACHMENT_READ | A::DEPTH_STENCIL_ATTACHMENT_WRITE, L::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+        Access::DepthHalf => (tests | shaders, A::DEPTH_STENCIL_ATTACHMENT_READ | A::DEPTH_STENCIL_ATTACHMENT_WRITE | A::SHADER_SAMPLED_READ, L::DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL),
         Access::DepthRead => (tests | shaders, A::DEPTH_STENCIL_ATTACHMENT_READ | A::SHADER_SAMPLED_READ, L::DEPTH_STENCIL_READ_ONLY_OPTIMAL),
         Access::CopyFrom => (S::ALL_TRANSFER, A::TRANSFER_READ, L::TRANSFER_SRC_OPTIMAL),
         Access::CopyTo => (S::ALL_TRANSFER, A::TRANSFER_WRITE, L::TRANSFER_DST_OPTIMAL),
@@ -414,18 +415,18 @@ impl Commands {
             flags |= vk::RenderingFlags::SUSPENDING;
         }
         let mut info = vk::RenderingInfo::default().flags(flags).render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width: p.width, height: p.height } }).layer_count(p.layers.max(1)).color_attachments(&colors);
-        let ds = |v: &View, l: Load, ro: bool| {
+        let ds = |v: &View, l: Load, how: Access, written: bool| {
             let a = vk::RenderingAttachmentInfo::default()
                 .image_view(v.raw)
-                .image_layout(if ro { vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL } else { vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL })
+                .image_layout(of(how.into()).2)
                 .load_op(load(l))
-                .store_op(if ro { vk::AttachmentStoreOp::NONE } else { vk::AttachmentStoreOp::STORE });
+                .store_op(if written { vk::AttachmentStoreOp::STORE } else { vk::AttachmentStoreOp::NONE });
             if let Load::Clear(c) = l { a.clear_value(vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: c[0], stencil: c[1] as u32 } }) } else { a }
         };
         let (d, s);
-        if let Some((v, dl, sl, ro)) = p.depth {
-            d = ds(v, dl, ro);
-            s = ds(v, sl, ro);
+        if let Some((v, dl, sl, how)) = p.depth {
+            d = ds(v, dl, how, how == Access::Depth);
+            s = ds(v, sl, how, how != Access::DepthRead);
             info = info.depth_attachment(&d);
             if v.desc.format.depth().class() == crate::FormatClass::DepthStencil {
                 info = info.stencil_attachment(&s);

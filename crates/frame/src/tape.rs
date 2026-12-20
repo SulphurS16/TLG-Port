@@ -3,7 +3,7 @@
 use crate::order::Order;
 use crate::programs::{Kept, Program};
 use crate::resource::Resource;
-use gpu::{Buffer, Commands, RasterState, Rect, Region, Topology, View, Viewport};
+use gpu::{Access, Buffer, Commands, RasterState, Rect, Region, Topology, View, Viewport};
 use std::sync::Arc;
 
 /// The most constant buffers a draw or dispatch has.
@@ -103,8 +103,8 @@ pub(crate) enum Start {
 
 pub(crate) struct PassDone {
     pub colors: [Option<(&'static View, Start)>; 8],
-    /// With whether it is only tested against.
-    pub depth: Option<(&'static View, Start, Start, bool)>,
+    /// With how it is used: `Depth`, `DepthRead` or `DepthHalf`.
+    pub depth: Option<(&'static View, Start, Start, Access)>,
     pub width: u32,
     pub height: u32,
     pub layers: u32,

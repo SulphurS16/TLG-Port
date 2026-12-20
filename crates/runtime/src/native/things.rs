@@ -635,12 +635,12 @@ pub fn sum_now(h: &Held) -> u64 {
     sum(&b)
 }
 
-/// Where the first of the engine's back buffers is, by its swap chain.
+/// The texture of the engine's back buffer this frame is drawn into, by its swap chain.
 pub fn back_buffer(chain: u64) -> Option<Obj> {
-    // SAFETY: the engine's swap chain: the number of the current one, and 0x48 bytes for each.
+    // SAFETY: the engine's swap chain: the frame's context, which says the number of the buffer; 0x48 bytes for each of these.
     unsafe {
-        let n = rd::<u32>(chain + 0x530) as u64 % 3;
-        let o = rd::<u64>(chain + 0x90 + n * 0x48);
+        let context: u64 = rd(chain + 0x40 + rd::<u32>(chain + 0x38) as u64 % 3 * 8);
+        let o: u64 = rd(chain + 0x90 + rd::<u32>(context + 0x4438) as u64 % 3 * 0x48);
         (o != 0).then_some(Obj(o))
     }
 }

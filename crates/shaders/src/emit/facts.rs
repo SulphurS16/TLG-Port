@@ -56,6 +56,8 @@ struct State {
     v: [Vector; 256],
     /// Scalar registers kept in lanes of vector registers.
     kept: BTreeMap<(u16, u32), Scalar>,
+    /// By pair of scalar registers: the pairs (a bit each) whose mask surely lies within this one's.
+    within: [u64; 64],
 }
 
 const SCC: usize = 128;
@@ -66,6 +68,8 @@ pub struct Facts {
     branches: HashMap<u32, Spread>,
     parked: HashSet<u32>,
     free: HashSet<u32>,
+    /// Instructions after which only lanes are at work that were before.
+    narrows: HashSet<u32>,
     any: HashSet<u32>,
     /// Registers in a row that hold constants from the one an indexed read counts from.
     tables: HashMap<u32, u32>,
@@ -130,6 +134,9 @@ impl State {
             let a = self.kept.entry(*k).or_insert(*b);
             *a = join(*a, *b);
         }
+        for (a, b) in self.within.iter_mut().zip(&o.within) {
+            *a &= b;
+        }
         *self != before
     }
     fn exec(&self) -> Scalar {
@@ -148,7 +155,61 @@ impl State {
     fn set(&mut self, r: u16, n: u16, x: Scalar) {
         for k in r..(r + n).min(128) {
             self.s[k as usize] = x;
+            // (A new value lies within nothing known, nor anything within it: `relate` says otherwise.)
+            let p = k as usize / 2;
+            self.within[p] = 0;
+            self.within.iter_mut().for_each(|w| *w &= !(1 << p));
         }
+    }
+
+    /// The masks a mask operand lies within, and those that lie within it, itself among both.
+    fn relations(&self, op: u16) -> Relations {
+        if op >= 128 {
+            return Relations::default();
+        }
+        let p = op as usize / 2;
+        let above = (0..64).filter(|&m| self.within[m] >> p & 1 != 0).fold(1 << p, |a, m| a | 1u64 << m);
+        Relations { above, below: self.within[p] | 1 << p }
+    }
+    /// Notes what is known of the mask just written to pair `d`.
+    fn relate(&mut self, d: u16, r: Relations) {
+        let p = d as usize / 2;
+        let others = !(1u64 << p);
+        self.within[p] = r.below & others;
+        for m in 0..64 {
+            if r.above & others & 1 << m != 0 {
+                self.within[m] |= 1 << p;
+            }
+        }
+    }
+}
+
+/// The pairs whose masks a mask lies within, and those that lie within it.
+#[derive(Clone, Copy, Default)]
+struct Relations {
+    above: u64,
+    below: u64,
+}
+impl Relations {
+    fn and(self, o: Relations) -> Relations {
+        Relations { above: self.above | o.above, below: self.below & o.below }
+    }
+    fn or(self, o: Relations) -> Relations {
+        Relations { above: self.above & o.above, below: self.below | o.below }
+    }
+    /// One of the two.
+    fn either(self, o: Relations) -> Relations {
+        Relations { above: self.above & o.above, below: self.below & o.below }
+    }
+    /// This without some of it, or with more.
+    fn less(self) -> Relations {
+        Relations { above: self.above, below: 0 }
+    }
+    fn more(self) -> Relations {
+        Relations { above: 0, below: self.below }
+    }
+    fn within_exec(self) -> bool {
+        self.above >> 63 != 0
     }
 }
 
@@ -161,6 +222,16 @@ impl Walk<'_> {
         if let Some(x) = self.facts.as_deref_mut() {
             f(x);
         }
+    }
+
+    /// After an instruction that writes a mask: how it lies to others, `before` it was written.
+    fn relate(&mut self, s: &mut State, i: &Inst, d: u16, before: Relations) {
+        if d == OP_EXEC_LO && before.within_exec() {
+            self.note(|f| {
+                f.narrows.insert(i.pc);
+            });
+        }
+        s.relate(d, before);
     }
 
     /// A scalar source read as a number.
@@ -196,7 +267,17 @@ impl Walk<'_> {
                 } else if i.op != 37 {
                     s.s[SCC] = x;
                 }
+                let (p, q) = (s.relations(i.ssrc0()), s.relations(i.ssrc1()));
+                let how = match i.op {
+                    11 => p.either(q),
+                    15 => p.and(q),
+                    17 => p.or(q),
+                    21 => p.less(),
+                    23 => p.more(),
+                    _ => Relations::default(),
+                };
                 s.set(i.sdst(), 2, x);
+                self.relate(s, i, i.sdst(), how);
             }
             Enc::Sop2 => {
                 // (Adding to a pointer, word by word, gives one: the program's way to its own constants.)
@@ -292,8 +373,10 @@ impl Walk<'_> {
             }
             4 => {
                 let (x, y) = if a < 127 { (s.scalar(a), s.scalar(a + 1)) } else { (s.scalar(a), s.scalar(a)) };
+                let how = s.relations(a);
                 s.set(d, 1, x);
                 s.set(d + 1, 1, y);
+                self.relate(s, i, d, how);
             }
             8 | 10 => {
                 let mut x = s.scalar(a);
@@ -309,7 +392,9 @@ impl Walk<'_> {
                     self.number(s, i, a);
                 }
                 s.s[SCC] = x;
+                let how = if i.op == 10 { s.relations(a).more() } else { Relations::default() };
                 s.set(d, 2, x);
+                self.relate(s, i, d, how);
             }
             31 => s.set(d, 2, Scalar { kind: Kind::Sharp, spread: Spread::None }),
             // (The call of the fetch program: its results are in their registers from the start.)
@@ -321,8 +406,23 @@ impl Walk<'_> {
                 }
                 let old = s.exec();
                 let new = Scalar { kind: Kind::Mask, spread: old.spread.max(x.spread) };
+                let (whole, p) = (s.relations(OP_EXEC_LO), s.relations(a));
+                let how = match i.op {
+                    36 => p.and(whole),
+                    37 => p.or(whole),
+                    39 => p.less(),
+                    _ => Relations::default(),
+                };
+                // (The source may be where the old EXEC goes: what is said of it then is said of something gone.)
+                let gone = !(1u64 << (d / 2));
                 s.set(d, 2, old);
+                s.relate(d, whole);
+                let mut how = Relations { above: how.above & gone, below: how.below & gone };
+                if i.op == 36 {
+                    how.above |= 1 << (d / 2);
+                }
                 s.set(OP_EXEC_LO, 2, new);
+                self.relate(s, i, OP_EXEC_LO, how);
                 s.s[SCC] = new;
             }
             _ => {
@@ -392,9 +492,15 @@ impl Walk<'_> {
         }
         let mask = Scalar { kind: Kind::Mask, spread: spread.max(exec.spread) };
         if compare {
-            s.set(if i.enc == Enc::Vop3 { i.vdst() } else { i.vopc_sdst() }, 2, mask);
+            // (Lanes at rest say no.)
+            let how = s.relations(OP_EXEC_LO).less();
+            let d = if i.enc == Enc::Vop3 { i.vdst() } else { i.vopc_sdst() };
+            s.set(d, 2, mask);
+            self.relate(s, i, d, how);
             if op >> 4 & 1 == 1 {
+                let how = s.relations(d);
                 s.set(OP_EXEC_LO, 2, mask);
+                self.relate(s, i, OP_EXEC_LO, Relations { above: how.above | 1 << 63, ..how });
             }
             return;
         }
@@ -476,7 +582,7 @@ fn body(code: &[Inst], r: &Range<usize>) -> Range<usize> {
 /// of those too) that hold numbers then, the same for all lanes.
 pub fn find(code: &[Inst], ranges: &[Range<usize>], sharps: u16, numbers: &[u16]) -> Facts {
     let next = successors(code, ranges);
-    let mut start = State { s: [Scalar { kind: Kind::Any, spread: Spread::None }; 129], v: [LOADED; 256], kept: BTreeMap::new() };
+    let mut start = State { s: [Scalar { kind: Kind::Any, spread: Spread::None }; 129], v: [LOADED; 256], kept: BTreeMap::new(), within: [0; 64] };
     start.set(0, sharps, Scalar { kind: Kind::Sharp, spread: Spread::None });
     for &r in numbers {
         start.set(r, 1, NUMBER);
@@ -567,36 +673,31 @@ impl Set {
     }
 }
 
-/// What is still read of the vector registers from a place on. Which lanes are at work changes only where EXEC is written, so
-/// the reads before the next such place and those after it count apart.
+/// The vector registers still read from a place on: by the lanes now at work, and by those now at rest.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 struct Live {
-    /// Read before EXEC is written again: by the lanes now at work.
-    soon: Set,
-    /// Read after that: what the lanes now at work have there.
-    later: Set,
-    /// Read after that: what the lanes now at rest have there.
+    work: Set,
     rest: Set,
 }
 
 impl Live {
     fn or(self, o: Live) -> Live {
-        Live { soon: self.soon.or(o.soon), later: self.later.or(o.later), rest: self.rest.or(o.rest) }
+        Live { work: self.work.or(o.work), rest: self.rest.or(o.rest) }
     }
     /// From after an instruction to before it; whether nobody misses, in the lanes at rest, what it would overwrite there.
-    fn back(&mut self, i: &Inst) -> bool {
+    fn back(&mut self, i: &Inst, narrows: &HashSet<u32>) -> bool {
         let w = regs::written(i).map_or(Set::default(), |(d, n)| Set::run(d, n));
         let mut r = Set::default();
         regs::read(i, &mut |d, n| r = r.or(Set::run(d, n)));
         let free = !self.rest.meets(w);
         if regs::writes_exec(i) {
-            let all = self.soon.or(self.later).or(self.rest);
-            *self = Live { soon: Set::default(), later: all, rest: all };
+            // (Who is at work behind it may have been either before; who was at rest stays so if it only sends lanes to rest.)
+            let all = self.work.or(self.rest);
+            *self = Live { work: all, rest: if narrows.contains(&i.pc) { self.rest } else { all } };
         } else {
-            self.soon = self.soon.without(w);
-            self.later = self.later.without(w);
+            self.work = self.work.without(w);
         }
-        self.soon = self.soon.or(r);
+        self.work = self.work.or(r);
         free
     }
 }
@@ -611,7 +712,7 @@ fn free_writes(code: &[Inst], ranges: &[Range<usize>], next: &[Vec<usize>], fact
         for b in (0..ranges.len()).rev() {
             let mut l = exit(&entry, b);
             for k in body(code, &ranges[b]).rev() {
-                l.back(&code[k]);
+                l.back(&code[k], &facts.narrows);
             }
             changed |= l != entry[b];
             entry[b] = l;
@@ -623,7 +724,7 @@ fn free_writes(code: &[Inst], ranges: &[Range<usize>], next: &[Vec<usize>], fact
     for b in 0..ranges.len() {
         let mut l = exit(&entry, b);
         for k in body(code, &ranges[b]).rev() {
-            if l.back(&code[k]) {
+            if l.back(&code[k], &facts.narrows) {
                 facts.free.insert(code[k].pc);
             }
         }

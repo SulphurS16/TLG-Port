@@ -140,7 +140,7 @@ impl Use {
     }
     /// Whether it may change what it touches.
     pub const fn writes(self) -> bool {
-        matches!(self.access, Access::Storage | Access::Others | Access::Color | Access::Depth | Access::CopyTo | Access::Build)
+        matches!(self.access, Access::Storage | Access::Others | Access::Color | Access::Depth | Access::DepthHalf | Access::CopyTo | Access::Build)
     }
 }
 impl From<Access> for Use {
@@ -165,6 +165,8 @@ pub enum Access {
     Depth,
     /// Tested against, and read by shaders, at once.
     DepthRead,
+    /// The same, while the stencil beside it is written.
+    DepthHalf,
     CopyFrom,
     CopyTo,
     Present,

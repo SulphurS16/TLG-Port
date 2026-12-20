@@ -22,6 +22,15 @@
 //! packed normal, which a float fetch would flush. So a typed slot is read and written as plain words, with the elements'
 //! size from the declared type (`Entry::stride`). Where the bound format is another one, the renderer asks for the slot to be
 //! converted by its format (`Options::texels`, `Options::rw_texels`).
+//!
+//! **What a device has to offer**: indexing arrays of sampled images, storage images and storage buffers by numbers known only
+//! while running (texel buffers too where slots are converted), arrays of descriptors without a size, images written without
+//! naming their format, pixels demoted to helpers, groups of 1,024 threads (256 in x). Some programs need more and say so:
+//! `Shader::reads_storage`, `Shader::quads`, draw parameters with `Shader::reads_base` or vertex inputs, cube arrays by the
+//! kinds in the table. How many lanes a subgroup has never matters (`Shader::lanes` is 0 for all of this game's programs).
+//!
+//! **The tools** (`examples`): `all`, `one`, `names` and `dis` look at the programs of a pack, `validate` runs `spirv-val` over
+//! them, `compile` and `offline` the drivers, and `check` compares what each gives with a model of the console.
 
 mod emit;
 mod listing;

@@ -1,6 +1,6 @@
 //! A program's listing for people: the machine code with, beside each access, the slot it goes to and its name in the source.
 
-use crate::program::{self, Block, Program, ResourceKind, STRUCTURE, Stage, register, usage};
+use crate::program::{Block, Program, ResourceKind, STRUCTURE, Stage, register, usage};
 use crate::slots::{Origin, behind, named, origin};
 use gcn::analysis::{ResKind, analyze};
 use gcn::{Enc, Inst};
@@ -63,7 +63,7 @@ pub fn listing(file: &[u8]) -> Result<String, String> {
                     let (n, c) = r.class();
                     format!("{n:?} x{c}")
                 };
-                let letter = if matches!(k, ResourceKind::Texture(_) | ResourceKind::Typed | ResourceKind::Structured | ResourceKind::Bytes) { "t" } else { "u" };
+                let letter = if k.read() { "t" } else { "u" };
                 format!("{letter}{} {} ({k:?}, {e})", r.slot, r.name)
             }
         };
@@ -121,7 +121,7 @@ pub fn listing(file: &[u8]) -> Result<String, String> {
                 Some(&k) => {
                     let l = &plan.loads[k];
                     let each = match l.dwords {
-                        // (Two or four V#s at once.)
+                        // (Two or four descriptors of four words at once.)
                         8 | 16 if matches!(behind(&p, &l.ptr, l.offset), Ok(Origin::Slot(usage::CONSTANTS | usage::SAMPLER, _))) => 4,
                         n => n,
                     };
@@ -176,6 +176,5 @@ pub fn listing(file: &[u8]) -> Result<String, String> {
     for e in &plan.errors {
         let _ = writeln!(o, "; not followed: {e}");
     }
-    let _ = program::STRUCTURE;
     Ok(out)
 }

@@ -6,14 +6,18 @@ use crate::{Blend, Format, FormatClass, PipelineDesc, Topology};
 use ash::vk;
 use std::sync::Arc;
 
-pub struct Module {
+/// A program for pipelines. (Copies are the same one.)
+#[derive(Clone)]
+pub struct Module(Arc<Raw>);
+
+struct Raw {
     gpu: &'static Gpu,
-    pub(crate) raw: vk::ShaderModule,
+    raw: vk::ShaderModule,
 }
 
-impl Drop for Module {
+impl Drop for Raw {
     fn drop(&mut self) {
-        // SAFETY: pipelines don't need their modules once made.
+        // SAFETY: whole pipelines don't need their modules once made, and parts keep theirs.
         unsafe { self.gpu.dev.destroy_shader_module(self.raw, None) };
     }
 }
@@ -36,6 +40,8 @@ impl Drop for Pipeline {
 pub struct Part {
     gpu: &'static Gpu,
     raw: vk::Pipeline,
+    /// (AMD's driver still reads them when pipelines are joined.)
+    _modules: Vec<Module>,
 }
 
 impl Drop for Part {
@@ -120,13 +126,13 @@ impl Gpu {
         };
         // SAFETY: the words come from this port's own translators, checked by the validator in development.
         let raw = err("program", unsafe { self.dev.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(spirv), None) })?;
-        Ok(Module { gpu: self, raw })
+        Ok(Module(Arc::new(Raw { gpu: self, raw })))
     }
 
     /// `lanes`: how many have to run together (0: whatever the device likes).
     pub fn compute(&'static self, m: &Module, lanes: u32) -> Result<Pipeline, String> {
         let mut size = vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo::default().required_subgroup_size(lanes);
-        let mut stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(m.raw).name(c"main");
+        let mut stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(m.0.raw).name(c"main");
         if lanes != 0 && self.caps.lanes.0 != self.caps.lanes.1 && (self.caps.lanes.0..=self.caps.lanes.1).contains(&lanes) {
             stage = stage.push_next(&mut size);
         }
@@ -143,19 +149,19 @@ impl Gpu {
 
     /// The layout of vertices, made ready for pipelines to be joined from parts. Of `d` only the layout and the topology count.
     pub fn part_input(&'static self, d: &PipelineDesc) -> Result<Part, String> {
-        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::VERTEX_INPUT_INTERFACE))? })
+        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::VERTEX_INPUT_INTERFACE))?, _modules: vec![] })
     }
     /// The programs before the rasterizer, with the size of patches, wireframe and the clamping of depth.
     pub fn part_front(&'static self, d: &PipelineDesc) -> Result<Part, String> {
-        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::PRE_RASTERIZATION_SHADERS))? })
+        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::PRE_RASTERIZATION_SHADERS))?, _modules: [d.vertex, d.control, d.evaluation, d.geometry].into_iter().flatten().cloned().collect() })
     }
     /// The pixel program (or that there is none).
     pub fn part_pixel(&'static self, d: &PipelineDesc) -> Result<Part, String> {
-        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::FRAGMENT_SHADER))? })
+        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::FRAGMENT_SHADER))?, _modules: d.pixel.into_iter().cloned().collect() })
     }
     /// The targets' formats, samples and blending.
     pub fn part_output(&'static self, d: &PipelineDesc) -> Result<Part, String> {
-        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::FRAGMENT_OUTPUT_INTERFACE))? })
+        Ok(Part { gpu: self, raw: self.make(d, Some(Lib::FRAGMENT_OUTPUT_INTERFACE))?, _modules: vec![] })
     }
     /// One pipeline of the four kinds of part. `best`: as good as one made in one piece, which takes about as long; a joined one
     /// is there at once otherwise.
@@ -181,7 +187,7 @@ impl Gpu {
             (d.pixel, vk::ShaderStageFlags::FRAGMENT, Lib::FRAGMENT_SHADER),
         ] {
             if let (Some(m), true) = (m, has(of)) {
-                stages.push(vk::PipelineShaderStageCreateInfo::default().stage(s).module(m.raw).name(c"main"));
+                stages.push(vk::PipelineShaderStageCreateInfo::default().stage(s).module(m.0.raw).name(c"main"));
             }
         }
         let attrs: Vec<_> = d.layout.attributes.iter().map(|a| vk::VertexInputAttributeDescription { location: a.location as u32, binding: a.buffer as u32, format: vk_format(a.format), offset: a.offset as u32 }).collect();

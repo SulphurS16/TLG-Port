@@ -54,7 +54,7 @@ pub struct Way {
     pub flat: bool,
     /// The group's lanes, or the quad's, all go where one of them has to.
     pub vote: bool,
-    /// A loop that lanes at rest must not enter: only lanes at work find its way out.
+    /// A loop lanes at rest must not enter: only lanes at work find its way out.
     pub guard: bool,
     /// The group's lanes part here; what they do with group memory until they meet again.
     pub apart: Option<Access>,
@@ -215,6 +215,8 @@ impl Planner<'_> {
                 }
                 Node::Loop { id, body, .. } => {
                     if self.together(body) || waits && returns(body) {
+                        // (Its way out is the group's, so lanes at rest find it too, and the others wait for them inside.)
+                        self.of[*id].guard = false;
                         self.of[*id].round = self.accesses(body);
                         self.loops(body, waits)?;
                     } else {
@@ -382,7 +384,7 @@ impl T<'_> {
 
     /// By differences between neighbours: beside, then above or below.
     fn any_of_quad(&mut self, bit: Word) -> Word {
-        self.b.capability(Capability::DerivativeControl);
+        self.need(Capability::DerivativeControl);
         let (one, zero) = (self.f(1.0), self.f(0.0));
         let mut any = bit;
         for difference in [Op::DPdxFine, Op::DPdyFine] {
@@ -538,8 +540,8 @@ fn swizzle(tr: &mut T, i: &Inst) -> R<()> {
         return Err(format!("{:#x}: lanes exchange values by {how:#x}", i.pc));
     }
     let from: [u32; 4] = std::array::from_fn(|lane| how >> (2 * lane) & 3);
-    tr.b.capability(Capability::GroupNonUniform);
-    tr.b.capability(Capability::GroupNonUniformQuad);
+    tr.need(Capability::GroupNonUniform);
+    tr.need(Capability::GroupNonUniformQuad);
     let v = tr.v_u(i.ds_addr() as u32);
     let (u, scope) = (tr.t.u, tr.u(Scope::Subgroup as u32));
     let value = |tr: &mut T, lane: u32| {

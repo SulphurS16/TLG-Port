@@ -334,6 +334,10 @@ impl T<'_> {
             (Op::Not, Some(x), _) => self.u(!x),
             (Op::ShiftLeftLogical, Some(x), Some(y)) if y < 32 => self.u(x << y),
             (Op::ShiftRightLogical, Some(x), Some(y)) if y < 32 => self.u(x >> y),
+            (Op::BitFieldUExtract, Some(x), Some(at)) => {
+                let w = self.known(args[2])?;
+                self.u(if w >= 32 { x } else { x.checked_shr(at).unwrap_or(0) & ((1 << w) - 1) })
+            }
             (Op::IEqual, Some(x), Some(y)) => self.bool(x == y),
             (Op::INotEqual, Some(x), Some(y)) => self.bool(x != y),
             (Op::ULessThan, Some(x), Some(y)) => self.bool(x < y),
@@ -376,8 +380,8 @@ impl T<'_> {
         let most = match op {
             Op::BitwiseAnd => m(0).min(m(1)),
             Op::BitwiseOr | Op::BitwiseXor => u32::MAX.checked_shr((m(0) | m(1)).leading_zeros()).unwrap_or(0),
-            Op::IAdd => m(0).checked_add(m(1)).unwrap_or(u32::MAX),
-            Op::IMul => m(0).checked_mul(m(1)).unwrap_or(u32::MAX),
+            Op::IAdd => m(0).saturating_add(m(1)),
+            Op::IMul => m(0).saturating_mul(m(1)),
             Op::ShiftRightLogical => k(1).map_or(m(0), |s| m(0) >> (s & 31)),
             Op::ShiftLeftLogical => k(1).filter(|&s| s < 32 && m(0).leading_zeros() >= s).map_or(u32::MAX, |s| m(0) << s),
             Op::BitFieldUExtract => k(2).filter(|&w| w < 32).map_or(u32::MAX, |w| (1 << w) - 1),
@@ -723,10 +727,9 @@ impl T<'_> {
         if let Some(k) = self.constant_as(v, ty) {
             return k;
         }
-        if let Some(&(Op::Bitcast, w, _)) = self.source.get(&v) {
-            if self.type_of(w) == ty {
-                return w;
-            }
+        match self.source.get(&v) {
+            Some(&(Op::Bitcast, w, _)) if self.type_of(w) == ty => return w,
+            _ => {}
         }
         if ty == self.t.b {
             // (Only a loop asks for this: of a number its lowest bit, as `seen_as` does.)
@@ -833,6 +836,13 @@ impl T<'_> {
 // Declarations
 
 impl T<'_> {
+    /// Names something the device must be able to do.
+    pub fn need(&mut self, c: Capability) {
+        let have = |i: &Instruction| i.operands.first() == Some(&Operand::Capability(c));
+        if !self.b.module_ref().capabilities.iter().any(have) {
+            self.b.capability(c);
+        }
+    }
     pub fn global(&mut self, ty: Word, class: StorageClass, first: Option<Word>) -> Word {
         let pointer = self.b.type_pointer(None, class, ty);
         let id = self.b.id();
@@ -962,9 +972,10 @@ pub fn translate(p: &Program, o: &Options) -> Result<Shader, String> {
         Stage::Pixel => ExecutionModel::Fragment,
         Stage::Compute => ExecutionModel::GLCompute,
     };
-    let (flat, depth) = (p.register(register::DB_CONTROL), tr.stage.depth.is_some());
+    let depth = tr.stage.depth.is_some();
     let tests = match p.stage {
-        Stage::Pixel if flat >> 10 & 1 != 0 => Tests::Must,
+        // (DEPTH_BEFORE_SHADER)
+        Stage::Pixel if p.register(register::DB_CONTROL) >> 10 & 1 != 0 => Tests::Must,
         Stage::Pixel if depth => Tests::After,
         _ => Tests::May,
     };

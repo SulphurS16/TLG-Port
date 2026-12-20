@@ -62,6 +62,17 @@ pub enum ResourceKind {
     Constants,
 }
 
+impl ResourceKind {
+    /// Whether it lies in a slot for reading (`t`).
+    pub fn read(self) -> bool {
+        matches!(self, ResourceKind::Texture(_) | ResourceKind::Typed | ResourceKind::Structured | ResourceKind::Bytes)
+    }
+    /// Whether it lies in a slot for writing (`u`).
+    pub fn written(self) -> bool {
+        !self.read() && self != ResourceKind::Constants
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resource {
     pub kind: ResourceKind,

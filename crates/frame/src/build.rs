@@ -227,7 +227,7 @@ impl Device {
         for (i, x) in p.colors.iter().enumerate() {
             q.colors[i] = x.map(|(v, s)| (v, load(s)));
         }
-        q.depth = p.depth.map(|(v, d, s, ro)| (v, load(d), load(s), ro));
+        q.depth = p.depth.map(|(v, d, s, how)| (v, load(d), load(s), how));
         c.begin(&q);
     }
 

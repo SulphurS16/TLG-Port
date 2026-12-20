@@ -131,11 +131,16 @@ pub fn base() -> u64 {
 /// lies there. (For notes: what the game left on the stack can pass for one.)
 #[inline(never)]
 pub fn caller() -> u64 {
+    callers(1).first().copied().unwrap_or(0)
+}
+/// The first `n` such addresses.
+#[inline(never)]
+pub fn callers(n: usize) -> Vec<u64> {
     let (from, to) = (base(), base() + CODE);
     let mut here = 0u64;
     let at = &raw mut here as u64;
     // SAFETY: this thread's own stack, upwards from here.
-    (1..512).map(|i| unsafe { rd::<u64>(at + i * 8) }).find(|a| (from..to).contains(a)).map_or(0, |a| a - from)
+    (1..512).map(|i| unsafe { rd::<u64>(at + i * 8) }).filter(|a| (from..to).contains(a)).take(n).map(|a| a - from).collect()
 }
 /// The game's code lies before this offset.
 const CODE: u64 = 0x1500000;

@@ -295,6 +295,7 @@ impl Gpu {
                 ("independent blending", f.independent_blend),
                 ("block-compressed textures", f.texture_compression_bc),
                 ("writes to images of any format", f.shader_storage_image_write_without_format),
+                ("tables indexed while drawing", f.shader_sampled_image_array_dynamic_indexing & f.shader_storage_image_array_dynamic_indexing & f.shader_storage_buffer_array_dynamic_indexing),
                 ("64-bit integers in shaders", f.shader_int64),
                 ("clip distances", f.shader_clip_distance),
             ]
@@ -365,6 +366,9 @@ impl Gpu {
                 shader_image_gather_extended: f.shader_image_gather_extended,
                 shader_storage_image_read_without_format: f.shader_storage_image_read_without_format,
                 shader_storage_image_write_without_format: 1,
+                shader_sampled_image_array_dynamic_indexing: 1,
+                shader_storage_image_array_dynamic_indexing: 1,
+                shader_storage_buffer_array_dynamic_indexing: 1,
                 shader_clip_distance: 1,
                 shader_int64: 1,
                 shader_int16: f.shader_int16,
@@ -382,6 +386,8 @@ impl Gpu {
                 .descriptor_binding_storage_texel_buffer_update_after_bind(true)
                 .sampler_mirror_clamp_to_edge(caps.mirror_once)
                 .runtime_descriptor_array(true)
+                .shader_uniform_texel_buffer_array_dynamic_indexing(f12.shader_uniform_texel_buffer_array_dynamic_indexing != 0)
+                .shader_storage_texel_buffer_array_dynamic_indexing(f12.shader_storage_texel_buffer_array_dynamic_indexing != 0)
                 .shader_sampled_image_array_non_uniform_indexing(f12.shader_sampled_image_array_non_uniform_indexing != 0)
                 .timeline_semaphore(true)
                 .host_query_reset(true)

@@ -59,13 +59,14 @@ fn table(tr: &mut T, kind: EntryKind) -> (Word, Word) {
                 Dim::D2Ms => (spirv::Dim::Dim2D, 0, 1),
             };
             if d == Dim::CubeArray {
-                tr.b.capability(if storage { Capability::ImageCubeArray } else { Capability::SampledCubeArray });
+                tr.need(if storage { Capability::ImageCubeArray } else { Capability::SampledCubeArray });
             }
             let one = texel(tr, n).1;
             (if storage { STORAGE_IMAGES } else { IMAGES }, tr.b.type_image(one, shape, 0, layers, samples, if storage { 2 } else { 1 }, spirv::ImageFormat::Unknown, None))
         }
         _ => (SAMPLERS, tr.b.type_sampler()),
     };
+    tr.need(if binding == STORAGE_IMAGES { Capability::StorageImageArrayDynamicIndexing } else { Capability::SampledImageArrayDynamicIndexing });
     let v = tr.table(binding, ty, StorageClass::UniformConstant);
     tr.images.tables.insert(kind, (v, ty));
     (v, ty)
@@ -169,11 +170,11 @@ fn within(tr: &mut T, image: Image, at: Word, level: Option<Word>) -> Word {
 }
 
 fn levels(tr: &mut T, image: Image) -> Word {
-    tr.b.capability(Capability::ImageQuery);
+    tr.need(Capability::ImageQuery);
     tr.make(tr.t.i, Op::ImageQueryLevels, &[image.v])
 }
 fn extent(tr: &mut T, image: Image, ty: Word, level: Option<Word>) -> Word {
-    tr.b.capability(Capability::ImageQuery);
+    tr.need(Capability::ImageQuery);
     match level {
         Some(l) => tr.make(ty, Op::ImageQuerySizeLod, &[image.v, l]),
         None => tr.make(ty, Op::ImageQuerySize, &[image.v]),
@@ -194,7 +195,7 @@ fn load(tr: &mut T, i: &Inst, image: Image) -> Word {
         _ => (Some(if i.op == 1 { last(tr) } else { tr.i(0) }), None),
     };
     if image.storage {
-        tr.b.capability(Capability::StorageImageReadWithoutFormat);
+        tr.need(Capability::StorageImageReadWithoutFormat);
     }
     let inside = within(tr, image, at, level);
     let none = tr.b.constant_null(ty);
@@ -212,7 +213,7 @@ fn load(tr: &mut T, i: &Inst, image: Image) -> Word {
 }
 
 fn store(tr: &mut T, i: &Inst, image: Image) {
-    tr.b.capability(Capability::StorageImageWriteWithoutFormat);
+    tr.need(Capability::StorageImageWriteWithoutFormat);
     let (ty, one) = texel(tr, image.num);
     let (at, _) = whole(tr, i, image.dim);
     let mask = i.mimg_dmask();
@@ -265,7 +266,7 @@ fn level(tr: &mut T, i: &Inst, image: Image, both: Word) -> R<()> {
     if !tr.pixel() || image.dim != Dim::D2 {
         return Err(format!("{:#x}: {} of {:?}", i.pc, i.name(), image.dim));
     }
-    tr.b.capability(Capability::ImageQuery);
+    tr.need(Capability::ImageQuery);
     let a = i.mem_vaddr() as u32;
     let c = [tr.v_f(a), tr.v_f(a + 1)];
     let at = tr.vector(tr.t.v2f, &c);
@@ -356,7 +357,7 @@ fn sample(tr: &mut T, i: &Inst, image: Image, both: Word) -> R<Word> {
             which |= ImageOperands::CONST_OFFSET;
             operands.push(Operand::IdRef(v));
         } else if gather {
-            tr.b.capability(Capability::ImageGatherExtended);
+            tr.need(Capability::ImageGatherExtended);
             let xy = [part(tr, 0), part(tr, 8)];
             let v = tr.vector(tr.t.v2i, &xy);
             which |= ImageOperands::OFFSET;

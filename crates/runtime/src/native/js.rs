@@ -164,7 +164,8 @@ pub fn unordered_view(o: Obj) -> Option<Shows> {
         1 => Some(Shows::Buffer { format: w(0), first: w(2), count: w(3), flags: w(4) }),
         2 | 4 => t(ViewKind::D2, 0, 1),
         3 | 5 => t(ViewKind::D2Array, w(3), w(4)),
-        8 => t(ViewKind::D3, 0, 1),
+        // (6: this layer's own number for volumes here.)
+        6 | 8 => t(ViewKind::D3, 0, 1),
         _ => None,
     }
 }

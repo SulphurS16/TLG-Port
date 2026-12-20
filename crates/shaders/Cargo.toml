@@ -11,4 +11,5 @@ gcn = { path = "../gcn" }
 rspirv = "0.13"
 
 [dev-dependencies]
+ash = { version = "0.38", default-features = false, features = ["std", "loaded"] }
 gpu = { path = "../gpu" }
