@@ -105,6 +105,19 @@ pub static WATCH: AtomicU32 = AtomicU32::new(0);
 /// Words to be printed after each of these frames: a buffer, the first byte, how many.
 pub static PEEK: Mutex<Vec<(u64, u32, u32)>> = Mutex::new(Vec::new());
 static APART: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+/// Every watched frame begins with the old renderer's buffers: what departs then does so within one frame, by its own fault and not
+/// by what came before. Counted for each program.
+pub static ALIKE: AtomicBool = AtomicBool::new(false);
+static FAULTS: Mutex<Option<HashMap<String, Fault>>> = Mutex::new(None);
+#[derive(Default)]
+struct Fault {
+    frames: u32,
+    last: u64,
+    buffers: HashSet<u64>,
+    words: usize,
+    worst: f32,
+    example: String,
+}
 /// The programs that wrote buffers last, while that runs.
 pub static WRITERS: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
 
@@ -135,9 +148,16 @@ pub fn compare_buffers() {
         // SAFETY: plain words, as many as they are; ours is memory the processor sees.
         let (raw, ours) = unsafe { (std::slice::from_raw_parts_mut(theirs.as_mut_ptr() as *mut u8, size as usize), std::slice::from_raw_parts(s.buffer.raw_buffer().expect("a buffer").ptr() as *const u32, size as usize / 4)) };
         crate::gpu::resources::copy_from_guest(raw, memory);
+        // (Bytes and half floats say so by the distance of their elements.)
+        let one = things::at(memory).map_or(0, |(h, _)| h.desc.stride);
         let far = |a: u32, b: u32| {
-            let (x, y) = (f32::from_bits(a), f32::from_bits(b));
-            a != b && !((x - y).abs() <= 1e-3 * x.abs().max(y.abs()).max(1e-3))
+            let near = |x: f32, y: f32, e: f32| (x - y).abs() <= e * x.abs().max(y.abs()).max(1e-3);
+            a != b
+                && match one {
+                    1 => a.to_le_bytes().iter().zip(b.to_le_bytes()).any(|(x, y)| x.abs_diff(y) > 1),
+                    2 => [0, 16].iter().any(|s| !near(half(a >> s), half(b >> s), 2e-3)),
+                    _ => !near(f32::from_bits(a), f32::from_bits(b), 1e-3),
+                }
         };
         for (_, at, n) in PEEK.lock().iter().filter(|p| p.0 == memory) {
             let say = |l: &[u32]| l.iter().skip(*at as usize / 4).take(*n as usize).map(|w| format!("{:.5}", f32::from_bits(*w))).collect::<Vec<_>>().join(" ");
@@ -148,6 +168,33 @@ pub fn compare_buffers() {
         let first = ours.iter().zip(&theirs).position(|(a, b)| far(*a, *b)).map_or(-1, |i| i as i64 * 4);
         let _ = writeln!(text, "{memory:x} {size} {apart} {much} {first} {}", s.name);
         let Some(dir) = &dir else {
+            if ALIKE.load(Relaxed) {
+                if much != 0 && FAULTS.lock().is_some() {
+                    let who = WRITERS.lock().as_ref().and_then(|w| w.get(&memory).cloned()).unwrap_or_default();
+                    let mut g = FAULTS.lock();
+                    let f = g.get_or_insert_with(HashMap::new).entry(who).or_default();
+                    f.frames += (f.last != flip) as u32;
+                    f.last = flip;
+                    f.buffers.insert(memory);
+                    f.words += much;
+                    for (i, (a, b)) in ours.iter().zip(&theirs).enumerate().filter(|(_, (a, b))| far(**a, **b)) {
+                        let (x, y) = (f32::from_bits(*a), f32::from_bits(*b));
+                        let d = (x - y).abs();
+                        let d = if d.is_finite() { d } else { f32::MAX };
+                        if d > f.worst || f.example.is_empty() {
+                            f.worst = d;
+                            f.example = format!("frame {flip}, {} byte {}: theirs {y} ({b:#x}), ours {x} ({a:#x})", s.name, i * 4);
+                        }
+                    }
+                }
+                if apart != 0 {
+                    if let Some(r) = things::at(memory).and_then(|(h, _)| h.resource.as_ref()) {
+                        let _ = device().upload_buffer(r, 0, raw);
+                    }
+                }
+                device().bury(s.buffer);
+                continue;
+            }
             if much != 0 && known.insert(memory) {
                 let who = WRITERS.lock().as_ref().and_then(|w| w.get(&memory).cloned()).unwrap_or_default();
                 let i = first as usize / 4;
@@ -166,6 +213,16 @@ pub fn compare_buffers() {
         device().bury(s.buffer);
     }
     let Some(dir) = dir else {
+        // (The first began as it was.)
+        FAULTS.lock().get_or_insert_with(HashMap::new);
+        if WATCH.load(Relaxed) == 0 {
+            if let Some(m) = FAULTS.lock().take() {
+                let mut l: Vec<_> = m.into_iter().collect();
+                l.sort_by_key(|x| std::cmp::Reverse(x.1.words));
+                new = l.iter().map(|(who, f)| format!("{who}: {} frames, {} buffers, {} words; {}", f.frames, f.buffers.len(), f.words, f.example)).collect();
+            }
+            log(0, "watch: over");
+        }
         if !new.is_empty() {
             log(0, &format!("watch: frame {flip}, {} buffers apart, {} of them new", known.len(), new.len()));
             if let Some(mut f) = crate::run_dir().and_then(|d| std::fs::OpenOptions::new().create(true).append(true).open(d.join("native_watch.txt")).ok()) {
@@ -179,6 +236,17 @@ pub fn compare_buffers() {
     };
     let _ = std::fs::write(dir.join("buffers.txt"), text);
     log(0, &format!("buffers compared in {}", dir.display()));
+}
+
+/// The half float in the lower 16 bits.
+fn half(v: u32) -> f32 {
+    let (e, m) = (v >> 10 & 31, v & 1023);
+    let x = match e {
+        0 => m as f32 / 16777216.0,
+        31 => return if m == 0 { f32::INFINITY } else { f32::NAN },
+        _ => f32::from_bits((e + 112) << 23 | m << 13),
+    };
+    if v & 0x8000 != 0 { -x } else { x }
 }
 
 /// Writes them, once the device has been there.

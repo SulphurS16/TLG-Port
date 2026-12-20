@@ -498,13 +498,16 @@ impl Recorder {
         if !self.clears.is_empty() && self.clears.iter().any(|c| l.iter().any(|t| std::ptr::eq(t.resource, c.target.resource))) {
             self.flush_clears(None);
         }
+        for t in l.iter().filter(|t| t.to.writes() && !t.resource.followed()) {
+            self.tape.order.follow(t.resource);
+        }
         let n = self.tape.work.len() as u32;
         self.tape.work.push(Some(w));
         if self.tape.order.work(n, l) {
             self.end_pass();
         }
         // What nobody follows is left as programs read it: draws don't ask.
-        for t in l.iter().filter(|t| !t.resource.followed) {
+        for t in l.iter().filter(|t| !t.resource.followed()) {
             let back = Touch { to: t.resource.read_access().into(), ..*t };
             if t.to != back.to {
                 let n = self.tape.work.len() as u32;

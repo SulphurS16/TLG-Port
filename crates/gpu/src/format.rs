@@ -112,6 +112,15 @@ impl Format {
         })
     }
 
+    /// What an image that is never a depth target has in place of a depth format: the same bits as a colour.
+    pub fn color(self) -> Format {
+        Format(match self.0 {
+            40 => 41,
+            55 => 56,
+            x => x,
+        })
+    }
+
     /// The linear and the sRGB member of a family that has both.
     pub fn srgb_pair(self) -> Option<(Format, Format)> {
         Some(match self.family().0 {

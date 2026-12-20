@@ -62,9 +62,12 @@ pub struct Held {
     /// From a file: whether its contents, loaded after it was made, have arrived here.
     pub filled: AtomicBool,
     /// The processor keeps a buffer's address and writes there whenever it likes (the pools of bone matrices); the frame its
-    /// contents were last asked for.
+    /// contents were last asked for, or `TOLD`.
     pub live: Option<AtomicU64>,
 }
+
+/// It may be written unseen by its kind, but whoever writes it asks for memory each time, and gets other than the buffer's own.
+pub const TOLD: u64 = u64::MAX;
 
 #[derive(Clone, Copy)]
 pub struct Copied {

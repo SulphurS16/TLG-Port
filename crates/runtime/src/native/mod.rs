@@ -202,11 +202,12 @@ pub fn command(a: &[&str]) -> Result<(), String> {
             let x = |v: &str| u64::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| "a number in hex");
             look::PEEK.lock().push((x(a)?, x(at)? as u32, x(n)? as u32));
         }
-        ["watch", n] => {
+        ["watch", n, rest @ ..] => {
+            look::ALIKE.store(rest == ["alike"], Relaxed);
             *look::WRITERS.lock() = Some(Default::default());
             look::WATCH.store(n.parse().map_err(|_| "a number of frames")?, Relaxed);
         }
-        _ => return Err("native dump <name> [frames] | trace [frames] | report | verify | census | watch <frames> | peek <address> <byte> <words>".into()),
+        _ => return Err("native dump <name> [frames] | trace [frames] | report | verify | census | watch <frames> [alike] | peek <address> <byte> <words>".into()),
     }
     Ok(())
 }

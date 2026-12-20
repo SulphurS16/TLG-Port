@@ -216,7 +216,7 @@ impl Layer {
                     let writes = matches!(e.kind, EntryKind::RwTexture(..) | EntryKind::RwBuffer | EntryKind::RwTexels(_) | EntryKind::Counter);
                     let v = shown(if writes { s.writable } else { s.resources }, e.slot).map_err(wrong)?;
                     let r = v.resource();
-                    if r.followed {
+                    if r.followed() {
                         self.live(r)?;
                         self.uses.push(v.uses(writes));
                     }
@@ -250,6 +250,9 @@ impl Layer {
     fn live(&mut self, r: &'static Resource) -> Result<(), String> {
         let Some((h, 0)) = things::at(r.name.load(Relaxed)) else { return Ok(()) };
         let Some(seen) = &h.live else { return Ok(()) };
+        if seen.load(Relaxed) == things::TOLD {
+            return Ok(());
+        }
         if seen.swap(self.frame, Relaxed) != self.frame {
             let p = self.rec.memory(h.desc.width, 16).ok_or("no memory for contents")?;
             // SAFETY: the buffer's own memory, which the engine keeps beyond the frame.
@@ -318,7 +321,7 @@ impl Layer {
                 let b = r.raw_buffer().ok_or("an image as vertices")?;
                 strides[i] = stride;
                 buffers[i] = Bound::new(b, offset, (b.size as u32).saturating_sub(offset));
-                if r.followed {
+                if r.followed() {
                     self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false });
                 }
             }
@@ -336,7 +339,7 @@ impl Layer {
                 self.say(format!("indices from byte {offset}"));
             }
             indices = Some((Bound::new(b, offset, (b.size as u32).saturating_sub(offset)), wide));
-            if r.followed {
+            if r.followed() {
                 self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false });
             }
         }
@@ -437,6 +440,9 @@ impl Layer {
                 (row * t.format.rows(s[0], s[1]).0 * s[2], Some((Region { mip, layer, layers: 1, offset: [0; 3], size: s }, t.format)))
             }
         };
+        if let Some(l) = h.live.as_ref().filter(|_| from != h.memory) {
+            l.store(things::TOLD, Relaxed);
+        }
         self.counts.maps += 1;
         self.counts.map_bytes += size as u64;
         let p = self.rec.memory(size.next_multiple_of(4), 16).ok_or("no memory for contents")?;
@@ -522,7 +528,10 @@ impl Layer {
                     let ((m, l, n), (o, k, _)) = (p.at(at + done).ok_or("bytes into the middle of a level")?, q.at(f + done).ok_or("bytes out of the middle of a level")?);
                     let s = y.texture.as_ref().expect("a texture").size(o);
                     let g = |mip, layer| Region { mip, layer, layers: 1, offset: [0; 3], size: s };
-                    self.rec.copy_image(x, g(m, l), y, g(o, k));
+                    // (Cube maps have two layers more in memory than faces.)
+                    if l < a.desc.layers && k < b.desc.layers {
+                        self.rec.copy_image(x, g(m, l), y, g(o, k));
+                    }
                     done += n;
                 }
             }

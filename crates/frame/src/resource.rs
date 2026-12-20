@@ -5,7 +5,7 @@ use gpu::{Access, Buffer, Format, FormatClass, Gpu, Image, ImageDesc, ImageKind,
 use parking_lot::Mutex;
 use std::cell::UnsafeCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// What a resource may be bound as (Direct3D 11's bits).
 pub mod bind {
@@ -91,8 +91,8 @@ pub struct Resource {
     pub texture: Option<TextureDesc>,
     /// How many elements programs have appended to it: a word of its own, for buffers programs write.
     pub counter: Option<Buffer>,
-    /// The device writes it after it was made: its uses are put in order.
-    pub followed: bool,
+    /// Something writes it after it was made: its uses are put in order. (From the first write on, whatever it was made for.)
+    followed: AtomicBool,
     views: Mutex<Vec<(ViewKey, Arc<View>)>>,
     texels: Mutex<Vec<((Format, u64, u64), Arc<Texels>)>>,
     /// Parts of a buffer, by first byte and size, with their numbers in the table.
@@ -124,13 +124,22 @@ impl Resource {
             buffer,
             texture,
             counter: None,
-            followed,
+            followed: AtomicBool::new(followed),
             views: Mutex::new(Vec::new()),
             texels: Mutex::new(Vec::new()),
             parts: Mutex::new(Vec::new()),
             // (It was made with contents, or cleared: its first use is to find them.)
             stand: UnsafeCell::new([Stand { now: read.into(), since: 0, last: 0 }; MIPS]),
         }
+    }
+
+    /// Whether every use of it has to be told (`recorder::Uses`).
+    #[inline]
+    pub fn followed(&self) -> bool {
+        self.followed.load(Relaxed)
+    }
+    pub(crate) fn follow(&self) {
+        self.followed.store(true, Relaxed);
     }
 
     pub fn image(&self) -> Option<&Image> {

@@ -116,6 +116,17 @@ impl Order {
         if matches!(self.steps[n], Step::Run(_)) { n } else { n - 1 }
     }
 
+    /// From here on a resource's uses are followed. Who has read it so far in this frame nobody knows: what comes now comes after all
+    /// of that.
+    pub fn follow(&mut self, r: &'static Resource) {
+        r.follow();
+        let id = self.base + self.steps.len() as u64 - 1;
+        let level = if let Some(Step::Run(l)) = self.steps.last() { l.len().saturating_sub(1) } else { 0 };
+        for s in stand(&Touch { resource: r, mip: 0, mips: MIPS as u16, to: Use::NOTHING }) {
+            s.last = s.last.max(place(id, level));
+        }
+    }
+
     /// Puts a piece of work as far forward as what it touches allows. True: it had to go after the pass under way, which is over
     /// with that.
     pub fn work(&mut self, number: u32, touches: &[Touch]) -> bool {

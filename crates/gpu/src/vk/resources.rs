@@ -244,7 +244,7 @@ impl Gpu {
 
     pub fn image(&'static self, d: &ImageDesc) -> Result<Image, String> {
         let depth = d.usage & usage::DEPTH != 0;
-        let f = if depth { d.format.depth() } else { d.format };
+        let f = if depth { d.format.depth() } else { d.format.color() };
         let format = vk_format(f);
         if format == vk::Format::UNDEFINED {
             return Err(format!("no format for {:?}", d.format));
@@ -259,10 +259,10 @@ impl Gpu {
         if d.cube {
             flags |= vk::ImageCreateFlags::CUBE_COMPATIBLE;
         }
-        // Other members of the family its views may name: the sRGB twin alone where that is all there is to expect.
+        // Other members of the family its views may name: the sRGB twin alone, unless it was made without a type.
         let list: Vec<vk::Format> = if depth {
             vec![]
-        } else if let (Some((a, b)), false) = (d.format.srgb_pair(), d.format.is_typeless() && d.usage & usage::STORAGE != 0) {
+        } else if let (Some((a, b)), false) = (d.format.srgb_pair(), d.format.is_typeless()) {
             vec![vk_format(a), vk_format(b)]
         } else {
             vec![]
@@ -312,7 +312,7 @@ impl Gpu {
 
     pub fn view(&'static self, i: &Image, d: &ViewDesc) -> Result<View, String> {
         let depth = i.desc.usage & usage::DEPTH != 0;
-        let format = if depth { i.format } else { vk_format(d.format) };
+        let format = if depth { i.format } else { vk_format(d.format.color()) };
         if format == vk::Format::UNDEFINED {
             return Err(format!("no format for a view of {:?}", d.format));
         }
