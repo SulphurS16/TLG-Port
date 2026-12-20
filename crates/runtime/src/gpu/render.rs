@@ -6044,6 +6044,25 @@ impl Renderer {
         im.by_base.get(&base)?.iter().copied().filter(|k| !k.depth && !k.ty3d && Self::image_guest_layout(k, &im.images[k]).is_some_and(|g| g.3 == bytes)).max_by_key(|k| im.images[k].last_write)
     }
 
+    /// An image at `base` that only shaders have stored to: how it lies in
+    /// guest memory nobody has said. A fill from its first byte that covers
+    /// all its texels, and no more than a surface's padding besides, clears
+    /// it. (The title clears the light volumes this way, once, when the last
+    /// of them is gone: their last picture stayed.)
+    fn stored_image(&mut self, base: u64, bytes: u64) -> Option<ImageKey> {
+        let im = img!(self);
+        im.by_base
+            .get(&base)?
+            .iter()
+            .copied()
+            .filter(|k| {
+                let i = &im.images[k];
+                let texels = k.width as u64 * k.height as u64 * k.layers.max(1) as u64 * format_class(k.format) as u64;
+                i.gpu_written && i.tile_index.is_none() && !k.depth && !k.ty3d && k.levels <= 1 && texels != 0 && (texels..texels * 2).contains(&bytes)
+            })
+            .max_by_key(|k| im.images[k].last_write)
+    }
+
     /// An array image (not depth, not 3D) one of whose layers' guest slices
     /// is exactly [base, base+bytes): (image, layer), most recently written
     /// first.
@@ -6570,7 +6589,7 @@ impl Renderer {
         // Zero/float fills of a render target (or one array layer): clear.
         let target = match self.surface_image(dv.base, bytes) {
             Some(k) => Some((k, (0, k.layers.max(1)))),
-            None => self.surface_layer(dv.base, bytes).map(|(k, l)| (k, (l, 1))),
+            None => self.surface_layer(dv.base, bytes).map(|(k, l)| (k, (l, 1))).or_else(|| self.stored_image(dv.base, bytes).map(|k| (k, (0, k.layers.max(1))))),
         };
         // (Integer formats clear to any pattern exactly.)
         let clear = target.filter(|(k, _)| float || int_clear_for(k.format, &elem).is_some()).filter(|(k, _)| format_class(k.format) == dv.stride).and_then(|(k, layers)| {
