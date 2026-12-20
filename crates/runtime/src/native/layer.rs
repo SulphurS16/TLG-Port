@@ -742,16 +742,45 @@ fn interface(v: gpu::Viewport, s: gpu::Rect, w: f32, h: f32) -> (gpu::Viewport, 
 // --- Textures of the port's own -----------------------------------------------------------------------------------------------
 // The port draws its texts and button pictures into textures the game has loaded from its archive. It knows them by their shape.
 
-/// A texture has its pixels now, at `h.memory`.
-fn loaded(h: &Held) {
+#[derive(Clone, Copy, PartialEq)]
+enum Ours {
+    Texts,
+    Buttons,
+}
+fn ours(h: &Held) -> Option<Ours> {
     let d = &h.desc;
     if d.dimension != Dimension::D2 || d.mips > 1 || d.layers > 1 {
-        return;
+        return None;
     }
     match js::format(d.format).0 {
-        27..=29 => crate::pc_files::note_image(h.memory, d.width, d.height),
-        97..=99 if (d.width, d.height) == (256, 128) => crate::pc_prompts::note_texture(h.memory),
-        _ => {}
+        27..=29 => Some(Ours::Texts),
+        97..=99 if (d.width, d.height) == (256, 128) => Some(Ours::Buttons),
+        _ => None,
+    }
+}
+
+/// A texture has its pixels now, at `h.memory`.
+fn loaded(h: &Held) {
+    match ours(h) {
+        Some(Ours::Texts) => crate::pc_files::note_image(h.memory, h.desc.width, h.desc.height),
+        Some(Ours::Buttons) => crate::pc_prompts::note_texture(h.memory),
+        None => {}
+    }
+}
+
+/// Those the engine loads in other ways are met when they are made with their pixels, when their bytes are moved to them, or when something
+/// first draws with them. That can be in the middle of recording, so they are looked at after the frame.
+static MET: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+pub fn met(h: &Held) {
+    if single() && ours(h).is_some() {
+        MET.lock().push(h.memory);
+    }
+}
+pub fn look_at_met() {
+    for a in std::mem::take(&mut *MET.lock()) {
+        if let Some((h, 0)) = things::at(a) {
+            loaded(h);
+        }
     }
 }
 
@@ -1174,6 +1203,9 @@ extern "sysv64" fn async_copy_bytes(w: u64, to: u64, from: u64, size: u32) {
         if !buffer {
             crate::pc_files::moved(from, to);
             crate::pc_prompts::moved(from, to);
+            if let Some((h, 0)) = things::at(to) {
+                met(h);
+            }
         }
     }
     theirs(|| own::async_copy_bytes()(w, to, from, size));

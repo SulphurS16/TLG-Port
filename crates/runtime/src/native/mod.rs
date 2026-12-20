@@ -85,13 +85,40 @@ fn cache_file() -> Option<std::path::PathBuf> {
     crate::config::try_paths().map(|p| p.pipeline_cache().with_file_name("native-pipelines.bin"))
 }
 
-/// Keeps the pipeline cache; whole at any time, should the program end meanwhile.
+/// What its file begins with: this, how many bytes follow, and their sum. (A PC that goes down can leave files of the right size with
+/// nothing in them, and the driver must never be given such a cache.)
+const CACHE_MARK: u64 = u64::from_le_bytes(*b"nativepc");
+
+/// Keeps the pipeline cache; whole at any time, should the program or the PC end meanwhile.
 fn keep_cache(data: Vec<u8>) {
+    use std::io::Write;
     let Some(f) = cache_file() else { return };
     let t = f.with_extension("tmp");
-    if let Err(e) = std::fs::write(&t, &data).and_then(|_| std::fs::rename(&t, &f)) {
+    let write = || {
+        let mut o = std::fs::File::create(&t)?;
+        for x in [CACHE_MARK, data.len() as u64, things::sum(&data)] {
+            o.write_all(&x.to_le_bytes())?;
+        }
+        o.write_all(&data)?;
+        o.sync_all()?;
+        drop(o);
+        std::fs::rename(&t, &f)
+    };
+    if let Err(e) = write() {
         log(1, &format!("the pipeline cache isn't kept: {e}"));
     }
+}
+
+/// The kept one; empty if there is none or it isn't whole.
+fn kept_cache() -> Vec<u8> {
+    let Some(mut d) = cache_file().and_then(|f| std::fs::read(f).ok()) else { return Vec::new() };
+    let word = |i: usize| d.get(i * 8..i * 8 + 8).map_or(0, |b| u64::from_le_bytes(b.try_into().expect("eight bytes")));
+    if d.len() < 24 || word(0) != CACHE_MARK || word(1) != d.len() as u64 - 24 || word(2) != things::sum(&d[24..]) {
+        log(1, "the pipeline cache isn't whole: made anew");
+        return Vec::new();
+    }
+    d.drain(..24);
+    d
 }
 
 /// The helpers run behind the game's own threads.
@@ -115,7 +142,7 @@ fn broken(number: u64, e: &str) {
 /// Opens the device, before the game's code runs.
 pub fn start() -> Result<(), String> {
     gpu::set_log(log);
-    let cache = cache_file().and_then(|f| std::fs::read(f).ok()).unwrap_or_default();
+    let cache = kept_cache();
     let validate = std::env::var("TLG_NATIVE_VALIDATE").is_ok_and(|v| v == "1");
     ALONE.store(mode() == Mode::Alone, Relaxed);
     crate::gpu::vk::layers::prepare(crate::config::settings().overlays);

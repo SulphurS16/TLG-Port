@@ -180,6 +180,7 @@ pub fn present(renderer: u64, scene: u64) {
     if layer::with(|l| l.trace.is_some()).unwrap_or(false) {
         layer::with_beside(|l| l.trace = Some(Vec::new()));
     }
+    layer::look_at_met();
     FLIPS_QUEUED.fetch_add(1, Relaxed);
     device().end_frame();
     let Some((n, steps, counts)) = handed else { return };

@@ -184,7 +184,8 @@ impl Held {
     pub fn first_used(&self) -> Result<(), String> {
         if !self.filled.load(Acquire) {
             FILLED_LATE[(self.desc.dimension != Dimension::Buffer) as usize].fetch_add(1, Relaxed);
-            return self.ready();
+            self.ready()?;
+            super::layer::met(self);
         }
         Ok(())
     }
@@ -441,7 +442,14 @@ pub fn adopt(o: Obj) -> &'static Thing {
         PLACES.write().insert(at, (size, n));
     }
     // SAFETY: just made, and in the table.
-    unsafe { &*t }
+    let t = unsafe { &*t };
+    if let What::Resource(h) = &t.what {
+        // (With its pixels from the beginning.)
+        if h.desc.dimension != Dimension::Buffer && h.filled.load(Relaxed) {
+            super::layer::met(h);
+        }
+    }
+    t
 }
 
 /// An object goes: so does ours, once no tape can name it.
