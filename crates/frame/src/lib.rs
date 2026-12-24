@@ -20,7 +20,7 @@ mod tape;
 
 pub use crew::Crew;
 pub use device::{Device, Stats};
-pub use programs::{Helpers, Program};
+pub use programs::{Helpers, Plain, Program};
 pub use recorder::{Draw, Piece, Recorder, Uses};
 pub use resource::{BufferDesc, Cpu, Resource, TextureDesc, ViewKey, bind};
 pub use tape::{Bound, CONSTANTS, Tape, Target, Targets, VERTICES};

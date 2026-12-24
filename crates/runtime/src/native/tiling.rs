@@ -285,7 +285,6 @@ pub fn detile_slice(src: &[u8], dst: &mut [u8], width: u32, height: u32, pitch: 
     }
 }
 
-#[cfg(test)]
 /// Tiles a tightly packed linear slice of `width` x `height` elements into
 /// `dst` (surface pitch/height in elements); inverse of `detile_slice`.
 #[allow(clippy::too_many_arguments)]

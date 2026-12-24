@@ -1,13 +1,11 @@
-//! Looking at what is drawn: pictures of everything drawn to, a frame's steps line by line, numbers, and contents that changed
-//! without anyone telling us. For development and tests.
+//! Looking at what is drawn: pictures of everything drawn to, a frame's steps line by line, numbers. For development and tests.
 
 use super::layer::{Counts, Layer};
 use super::things::{self, Held};
-use super::{device, js, log};
+use super::{device, log};
 use frame::{BufferDesc, Cpu, Resource, bind};
 use gpu::{ImageKind, Region};
 use parking_lot::Mutex;
-use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,8 +17,6 @@ pub static DUMP: Mutex<Option<(String, u32, u32)>> = Mutex::new(None);
 /// Frames still to be written down, line by line.
 pub static TRACE: AtomicU32 = AtomicU32::new(0);
 pub static REPORT: AtomicBool = AtomicBool::new(false);
-/// Asked for: look whether memory of resources has changed without our knowing.
-pub static VERIFY: AtomicBool = AtomicBool::new(false);
 
 /// A buffer for what can only be copied by way of one. What is in it lasts until it is asked for again.
 pub fn between(size: u32) -> Result<&'static Resource, String> {
@@ -36,11 +32,10 @@ pub fn between(size: u32) -> Result<&'static Resource, String> {
     Ok(unsafe { &*Arc::as_ptr(g.as_ref().expect("a buffer")) })
 }
 
-/// A picture on its way out, or (with where it lies in the game's memory and its size) a buffer.
+/// A picture or a buffer on its way out.
 pub struct Shot {
     buffer: Arc<Resource>,
     name: String,
-    memory: Option<(u64, u32)>,
 }
 
 fn folder(name: &str) -> Option<PathBuf> {
@@ -50,7 +45,7 @@ fn folder(name: &str) -> Option<PathBuf> {
 }
 
 /// Has every image that is drawn to or ever written copied out as it is at this place of the list: its largest level, the first
-/// layers, slices of volumes. Named by where it lies in the game's memory, as the old renderer names its own.
+/// layers, slices of volumes, and every buffer programs write. Named by where it lies in the game's memory.
 pub fn take(l: &mut Layer) -> Vec<Shot> {
     let mut out = Vec::new();
     let mut all: Vec<&'static Held> = things::resources();
@@ -76,19 +71,12 @@ pub fn take(l: &mut Layer) -> Vec<Shot> {
             // SAFETY: it is kept until the picture is written, after this frame has run.
             let to: &'static Resource = unsafe { &*Arc::as_ptr(&b) };
             l.rec.image_to_buffer(to, 0, r, Region { mip: 0, layer, layers: 1, offset: [0, 0, z], size: [t.width, t.height, 1] }, false);
-            out.push(Shot { buffer: b, name: format!("img_{:x}_{}x{}_l{p}_{}", h.memory, t.width, t.height, f.name()), memory: None });
+            out.push(Shot { buffer: b, name: format!("img_{:x}_{}x{}_l{p}_{}", h.memory, t.width, t.height, f.name()) });
         }
     }
-    take_buffers(l, &mut out);
-    out
-}
-
-/// The same for every buffer programs write.
-pub fn take_buffers(l: &mut Layer, out: &mut Vec<Shot>) {
     for h in things::resources() {
         let Some(r) = h.get() else { continue };
-        let peeked = || PEEK.lock().iter().any(|p| p.0 == h.memory);
-        if r.buffer.is_none_or(|b| b.bind & bind::UNORDERED == 0) && !(r.buffer.is_some() && peeked()) || h.size > 16 << 20 {
+        if r.buffer.is_none_or(|b| b.bind & bind::UNORDERED == 0) || h.size > 16 << 20 {
             continue;
         }
         let size = h.size as u32 & !3;
@@ -96,165 +84,14 @@ pub fn take_buffers(l: &mut Layer, out: &mut Vec<Shot>) {
         // SAFETY: as above.
         let to: &'static Resource = unsafe { &*Arc::as_ptr(&b) };
         l.rec.copy_buffer(to, 0, r, 0, size);
-        out.push(Shot { buffer: b, name: format!("buf_{:x}_{size}_{}", h.memory, h.desc.stride), memory: Some((h.memory, size)) });
+        out.push(Shot { buffer: b, name: format!("buf_{:x}_{size}_{}", h.memory, h.desc.stride) });
     }
-}
-
-/// Frames still to be watched: after each, the buffers programs write are compared with the old renderer's, and those that depart
-/// from them for the first time are named.
-pub static WATCH: AtomicU32 = AtomicU32::new(0);
-/// Words to be printed after each of these frames: a buffer, the first byte, how many.
-pub static PEEK: Mutex<Vec<(u64, u32, u32)>> = Mutex::new(Vec::new());
-static APART: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
-/// Every watched frame begins with the old renderer's buffers: what departs then does so within one frame, by its own fault and not
-/// by what came before. Counted for each program.
-pub static ALIKE: AtomicBool = AtomicBool::new(false);
-static FAULTS: Mutex<Option<HashMap<String, Fault>>> = Mutex::new(None);
-#[derive(Default)]
-struct Fault {
-    frames: u32,
-    last: u64,
-    buffers: HashSet<u64>,
-    words: usize,
-    worst: f32,
-    example: String,
-}
-/// The programs that wrote buffers last, while that runs.
-pub static WRITERS: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
-
-/// Buffers still to be compared with the old renderer's, once it has drawn the frame too: its number, where they go (nowhere: only
-/// watched).
-static BUFFERS: Mutex<Option<(u64, Option<PathBuf>, Vec<Shot>)>> = Mutex::new(None);
-
-/// Has this frame's buffers compared.
-pub fn watch(shots: Vec<Shot>) {
-    *BUFFERS.lock() = Some((crate::gpu::FLIPS_QUEUED.load(Relaxed) + 1, None, shots));
-}
-
-/// The game's frame has been handed over to the old renderer. Waits until that has done it, and compares what both have in
-/// every buffer programs write (it hands its own over when the game's memory is read).
-pub fn compare_buffers() {
-    let Some((flip, dir, shots)) = BUFFERS.lock().take() else { return };
-    let t = std::time::Instant::now();
-    while crate::gpu::FRAMES.load(Relaxed) < flip && t.elapsed().as_secs() < 60 {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    let mut text = String::new();
-    let mut known = APART.lock();
-    let known = known.get_or_insert_with(HashSet::new);
-    let mut new = Vec::new();
-    for s in shots {
-        let (memory, size) = s.memory.expect("a buffer");
-        let mut theirs = vec![0u32; size as usize / 4];
-        // SAFETY: plain words, as many as they are; ours is memory the processor sees.
-        let (raw, ours) = unsafe { (std::slice::from_raw_parts_mut(theirs.as_mut_ptr() as *mut u8, size as usize), std::slice::from_raw_parts(s.buffer.raw_buffer().expect("a buffer").ptr() as *const u32, size as usize / 4)) };
-        crate::gpu::resources::copy_from_guest(raw, memory);
-        // (Bytes and half floats say so by the distance of their elements.)
-        let one = things::at(memory).map_or(0, |(h, _)| h.desc.stride);
-        let far = |a: u32, b: u32| {
-            let near = |x: f32, y: f32, e: f32| (x - y).abs() <= e * x.abs().max(y.abs()).max(1e-3);
-            a != b
-                && match one {
-                    1 => a.to_le_bytes().iter().zip(b.to_le_bytes()).any(|(x, y)| x.abs_diff(y) > 1),
-                    2 => [0, 16].iter().any(|s| !near(half(a >> s), half(b >> s), 2e-3)),
-                    _ => !near(f32::from_bits(a), f32::from_bits(b), 1e-3),
-                }
-        };
-        for (_, at, n) in PEEK.lock().iter().filter(|p| p.0 == memory) {
-            let say = |l: &[u32]| l.iter().skip(*at as usize / 4).take(*n as usize).map(|w| format!("{:.5}", f32::from_bits(*w))).collect::<Vec<_>>().join(" ");
-            log(0, &format!("peek: frame {flip}, {memory:x}+{at:#x}: theirs {} | ours {}", say(&theirs), say(ours)));
-        }
-        let apart = ours.iter().zip(&theirs).filter(|(a, b)| a != b).count();
-        let much = ours.iter().zip(&theirs).filter(|(a, b)| far(**a, **b)).count();
-        let first = ours.iter().zip(&theirs).position(|(a, b)| far(*a, *b)).map_or(-1, |i| i as i64 * 4);
-        let _ = writeln!(text, "{memory:x} {size} {apart} {much} {first} {}", s.name);
-        let Some(dir) = &dir else {
-            if ALIKE.load(Relaxed) {
-                if much != 0 && FAULTS.lock().is_some() {
-                    let who = WRITERS.lock().as_ref().and_then(|w| w.get(&memory).cloned()).unwrap_or_default();
-                    let mut g = FAULTS.lock();
-                    let f = g.get_or_insert_with(HashMap::new).entry(who).or_default();
-                    f.frames += (f.last != flip) as u32;
-                    f.last = flip;
-                    f.buffers.insert(memory);
-                    f.words += much;
-                    for (i, (a, b)) in ours.iter().zip(&theirs).enumerate().filter(|(_, (a, b))| far(**a, **b)) {
-                        let (x, y) = (f32::from_bits(*a), f32::from_bits(*b));
-                        let d = (x - y).abs();
-                        let d = if d.is_finite() { d } else { f32::MAX };
-                        if d > f.worst || f.example.is_empty() {
-                            f.worst = d;
-                            f.example = format!("frame {flip}, {} byte {}: theirs {y} ({b:#x}), ours {x} ({a:#x})", s.name, i * 4);
-                        }
-                    }
-                }
-                if apart != 0 {
-                    if let Some(r) = things::at(memory).and_then(|(h, _)| h.resource.as_ref()) {
-                        let _ = device().upload_buffer(r, 0, raw);
-                    }
-                }
-                device().bury(s.buffer);
-                continue;
-            }
-            if much != 0 && known.insert(memory) {
-                let who = WRITERS.lock().as_ref().and_then(|w| w.get(&memory).cloned()).unwrap_or_default();
-                let i = first as usize / 4;
-                new.push(format!("{} {much} words, first at {first} (theirs {:#x}, ours {:#x}), written by {who}", s.name, theirs[i], ours[i]));
-            } else if much == 0 {
-                known.remove(&memory);
-            }
-            device().bury(s.buffer);
-            continue;
-        };
-        if apart != 0 {
-            let _ = std::fs::write(dir.join(format!("{}.old.bin", s.name)), &*raw);
-            // SAFETY: as above.
-            let _ = std::fs::write(dir.join(format!("{}.new.bin", s.name)), unsafe { std::slice::from_raw_parts(ours.as_ptr() as *const u8, size as usize) });
-        }
-        device().bury(s.buffer);
-    }
-    let Some(dir) = dir else {
-        // (The first began as it was.)
-        FAULTS.lock().get_or_insert_with(HashMap::new);
-        if WATCH.load(Relaxed) == 0 {
-            if let Some(m) = FAULTS.lock().take() {
-                let mut l: Vec<_> = m.into_iter().collect();
-                l.sort_by_key(|x| std::cmp::Reverse(x.1.words));
-                new = l.iter().map(|(who, f)| format!("{who}: {} frames, {} buffers, {} words; {}", f.frames, f.buffers.len(), f.words, f.example)).collect();
-            }
-            log(0, "watch: over");
-        }
-        if !new.is_empty() {
-            log(0, &format!("watch: frame {flip}, {} buffers apart, {} of them new", known.len(), new.len()));
-            if let Some(mut f) = crate::run_dir().and_then(|d| std::fs::OpenOptions::new().create(true).append(true).open(d.join("native_watch.txt")).ok()) {
-                use std::io::Write;
-                for l in &new {
-                    let _ = writeln!(f, "{flip} {l}");
-                }
-            }
-        }
-        return;
-    };
-    let _ = std::fs::write(dir.join("buffers.txt"), text);
-    log(0, &format!("buffers compared in {}", dir.display()));
-}
-
-/// The half float in the lower 16 bits.
-fn half(v: u32) -> f32 {
-    let (e, m) = (v >> 10 & 31, v & 1023);
-    let x = match e {
-        0 => m as f32 / 16777216.0,
-        31 => return if m == 0 { f32::INFINITY } else { f32::NAN },
-        _ => f32::from_bits((e + 112) << 23 | m << 13),
-    };
-    if v & 0x8000 != 0 { -x } else { x }
+    out
 }
 
 /// Writes them, once the device has been there.
-pub fn write(shots: Vec<Shot>, name: &str, back: u64) {
+pub fn write(shots: Vec<Shot>, name: &str) {
     let Some(d) = folder(name) else { return };
-    let (shots, buffers): (Vec<Shot>, Vec<Shot>) = shots.into_iter().partition(|s| s.memory.is_none() || super::on_its_own());
-    *BUFFERS.lock() = Some((crate::gpu::FLIPS_QUEUED.load(Relaxed) + 1, Some(d.clone()), buffers));
     let n = shots.len();
     for s in shots {
         let b = s.buffer.raw_buffer().expect("a buffer");
@@ -264,8 +101,7 @@ pub fn write(shots: Vec<Shot>, name: &str, back: u64) {
         let _ = std::fs::write(d.join(format!("{}.bin", s.name)), bytes);
         device().bury(s.buffer);
     }
-    let _ = std::fs::write(d.join("back.txt"), format!("{back:x}\n"));
-    log(0, &format!("{n} pictures in {} (the back buffer is {back:x})", d.display()));
+    log(0, &format!("{n} pictures and buffers in {}", d.display()));
 }
 
 /// Writes a frame's lines, beside its pictures if it has any.
@@ -303,62 +139,6 @@ pub fn follow(lines: &[String], frame: u64) {
     *last = now;
 }
 
-/// Resources nobody has told us were written, whose memory isn't what it was when they were made.
-pub fn verify() {
-    let (mut n, mut bytes, mut changed) = (0, 0u64, 0);
-    for h in things::resources() {
-        let Some(r) = h.get() else { continue };
-        if h.written.load(Relaxed) || h.sum.load(Relaxed) == 0 {
-            continue;
-        }
-        n += 1;
-        bytes += h.size;
-        if things::sum_now(h) != h.sum.load(Relaxed) {
-            changed += 1;
-            if changed <= 200 {
-                log(1, &format!("changed unseen: {} (usage {}, processor {:#x}, misc {:#x})", r.say(), h.desc.usage, h.desc.cpu, h.desc.misc));
-            }
-        }
-    }
-    log(0, &format!("{changed} of {n} resources changed unseen ({} MiB looked at)", bytes >> 20));
-    let l: Vec<&Held> = things::resources().into_iter().filter(|h| h.desc.misc & js::usage::MISC_LATER != 0).collect();
-    let late = things::FILLED_LATE.each_ref().map(|n| n.load(Relaxed));
-    log(0, &format!("{} resources from files, {} not used yet and without contents; fetched only at their first use: {} buffers, {} textures", l.len(), l.iter().filter(|h| !h.filled.load(Relaxed)).count(), late[0], late[1]));
-}
-
-/// Who in the game's code waits for the device and who reads what it has written: counted from `native census` on, written down by
-/// the next.
-static CENSUS: Mutex<Option<HashMap<(&'static str, u64, u64), (u64, std::time::Duration)>>> = Mutex::new(None);
-static COUNTING: AtomicBool = AtomicBool::new(false);
-
-pub fn census(what: &'static str, object: u64, took: std::time::Duration) {
-    if !COUNTING.load(Relaxed) {
-        return;
-    }
-    let who = super::patch::caller();
-    let memory = if object == 0 { 0 } else { js::memory(js::Obj(object)) };
-    if let Some(m) = CENSUS.lock().as_mut() {
-        let e = m.entry((what, who, memory)).or_default();
-        (e.0, e.1) = (e.0 + 1, e.1 + took);
-    }
-}
-
-/// Begins to count, or writes down what was counted and ends.
-pub fn toggle_census() {
-    if !COUNTING.swap(true, Relaxed) {
-        *CENSUS.lock() = Some(HashMap::new());
-        return;
-    }
-    COUNTING.store(false, Relaxed);
-    let Some(m) = CENSUS.lock().take() else { return };
-    let mut l: Vec<_> = m.into_iter().collect();
-    l.sort_by_key(|x| x.0);
-    for ((what, who, memory), (n, took)) in l {
-        let name = things::at(memory).and_then(|(h, _)| h.get()).map_or(String::new(), |r| r.say());
-        log(0, &format!("census: {what} from +{who:#x}, {n} times, {:.2} ms each: {name}", took.as_secs_f64() * 1e3 / n as f64));
-    }
-}
-
 /// Says when something that is drawn to or written is made and when it goes, while `native made` is on.
 pub static MADE: AtomicBool = AtomicBool::new(false);
 pub fn made(what: &str, h: &Held) {
@@ -393,7 +173,7 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
             0,
             &format!(
                 "{:.1} frames a second; per frame {:.0} draws, {:.0} dispatches, {:.0} copies, {:.0} maps ({:.0} KiB); the last: {} draws in {} passes, {} pieces of work, {} steps; made in {:.2} ms, handed over in {:.2}, the device {:.2}; \
-                 draws only the engine made {}, only we {}; {} of {} programs compiled, {} pipelines (slowest {:.1} ms), {} draws refused; objects met late {}; memory {} of {} MiB, frames' {} MiB",
+                 {} of {} programs compiled, {} pipelines (slowest {:.1} ms), {} draws refused; objects met late {}; memory {} of {} MiB, frames' {} MiB",
                 n / l.at.elapsed().as_secs_f64(),
                 (c.draws - l.counts.draws) as f64 / n,
                 (c.dispatches - l.counts.dispatches) as f64 / n,
@@ -407,8 +187,6 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
                 (ns[0] - l.ns[0]) as f64 / 1e6 / n,
                 (ns[1] - l.ns[1]) as f64 / 1e6 / n,
                 (ns[2] - l.ns[2]) as f64 / 1e6 / (ns[3] - l.ns[3]).max(1) as f64,
-                c.only_theirs,
-                c.only_ours,
                 done,
                 all,
                 made.0,
@@ -421,8 +199,8 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
             ),
         );
     }
-    if super::on_its_own() {
-        let l: Vec<String> = super::alone::TIMES.iter().zip(super::alone::TIME_NAMES).map(|(t, name)| format!("{name} {:.2}", t.0.swap(0, Relaxed) as f64 / 1e6 / t.1.swap(0, Relaxed).max(1) as f64)).collect();
+    {
+        let l: Vec<String> = super::flow::TIMES.iter().zip(super::flow::TIME_NAMES).map(|(t, name)| format!("{name} {:.2}", t.0.swap(0, Relaxed) as f64 / 1e6 / t.1.swap(0, Relaxed).max(1) as f64)).collect();
         log(0, &format!("milliseconds each: {}", l.join(", ")));
     }
     *g = Some(Last { at: std::time::Instant::now(), frames, counts: c, ns });
@@ -470,7 +248,7 @@ pub fn check_results(renderer: u64, scene: u64) {
         if word == 0 {
             return;
         }
-        super::alone::wait(word);
+        super::flow::wait(word);
         let slot = |at: u64| match &things::of(Obj(rd(renderer + at))).what {
             things::What::Resource(h) => h.reads.as_ref(),
             _ => None,

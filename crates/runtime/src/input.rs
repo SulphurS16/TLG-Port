@@ -203,7 +203,7 @@ pub fn press_ms(names: &str, ms: u64) -> Result<(), String> {
 /// Schedules a press of `names` (joined with '+') for `hold` flips starting
 /// at the next flip.
 pub fn press_now(names: &str, hold: u64) -> Result<(), String> {
-    let flip = crate::gpu::FRAMES.load(std::sync::atomic::Ordering::Relaxed) + 1;
+    let flip = crate::pacing::FRAMES.load(std::sync::atomic::Ordering::Relaxed) + 1;
     let mut steps = parse_script(&format!("{flip}:{names}:{}", hold.max(1)))?;
     let mut live = LIVE.lock();
     live.retain(|s| s.flip + s.hold > flip);
@@ -220,7 +220,7 @@ pub fn mash(names: &str, count: u64, every: u64, hold: u64) -> Result<(), String
     if list.is_empty() || count == 0 {
         return Err("mash: expected <buttons,...> <count> [every flips] [hold flips]".into());
     }
-    let flip = crate::gpu::FRAMES.load(std::sync::atomic::Ordering::Relaxed) + 1;
+    let flip = crate::pacing::FRAMES.load(std::sync::atomic::Ordering::Relaxed) + 1;
     let (every, hold) = (every.max(1), hold.max(1).min(every.max(1)));
     let mut steps = Vec::new();
     for k in 0..count.min(10_000) {
@@ -294,7 +294,7 @@ fn settings() -> &'static Bindings {
 
 /// New bindings from now on (written to input.txt by the caller).
 pub fn set_bindings(b: Bindings) {
-    crate::gpu::vk::window::RELEASE_KEY.store(b.release_key as u32, std::sync::atomic::Ordering::Relaxed);
+    crate::window::RELEASE_KEY.store(b.release_key as u32, std::sync::atomic::Ordering::Relaxed);
     LIVE_BINDINGS.store(Box::leak(Box::new(b)), std::sync::atomic::Ordering::Release);
 }
 
@@ -325,7 +325,7 @@ fn initial_settings() -> &'static Bindings {
             let list: Vec<String> = conflicts.iter().map(|(i, cs)| format!("{} -> {} controls", tlg_config::bindings::input_name(*i), cs.len())).collect();
             crate::info!("input: inputs bound to several controls (all of them act): {}", list.join(", "));
         }
-        crate::gpu::vk::window::RELEASE_KEY.store(s.release_key as u32, std::sync::atomic::Ordering::Relaxed);
+        crate::window::RELEASE_KEY.store(s.release_key as u32, std::sync::atomic::Ordering::Relaxed);
         s
     })
 }
@@ -415,7 +415,7 @@ const DEG_PER_COUNT: f32 = 0.04;
 /// Samples the mouse for one pad read: the right-stick deflection the motion
 /// since the previous read amounts to, and the wheel presses active now.
 fn mouse_sample(s: &Bindings, m: &mut MouseState, in_menu: bool) -> ((f32, f32), bool, bool) {
-    use crate::gpu::vk::window;
+    use crate::window;
     let now = crate::log::elapsed_ms();
     let captured = window::mouse_live();
     let dt = now - m.last;
@@ -496,12 +496,12 @@ fn note_dropped_motion(counts: u64) {
     if now - *last >= 10_000.0 {
         *last = now;
         let n = COUNTS.swap(0, Ordering::Relaxed);
-        crate::info!("mouse: {n} counts of motion dropped (flip {}): the game camera is not updating", crate::gpu::FRAMES.load(Ordering::Relaxed));
+        crate::info!("mouse: {n} counts of motion dropped (flip {}): the game camera is not updating", crate::pacing::FRAMES.load(Ordering::Relaxed));
     }
 }
 
 fn keyboard_mouse(st: &mut PadState) {
-    use crate::gpu::vk::window;
+    use crate::window;
     let s = settings();
     // Menus: the title screen and main menu, the pause menu, loading
     // screens, most cutscenes. (Without the camera hook: always "playing".)
@@ -608,7 +608,7 @@ pub fn pad_state() -> PadState {
     if st.buttons != a.buttons || st.lx != a.lx || st.ly != a.ly || st.rx != a.rx || st.ry != a.ry {
         used(Style::Keyboard);
     }
-    scripted(&mut st, crate::gpu::FRAMES.load(std::sync::atomic::Ordering::Relaxed));
+    scripted(&mut st, crate::pacing::FRAMES.load(std::sync::atomic::Ordering::Relaxed));
     if st.l2 > 30 {
         st.buttons |= BTN_L2;
     }

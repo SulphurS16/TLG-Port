@@ -147,7 +147,7 @@ pub fn call(args: &[String]) -> Vec<String> {
         // game's own step is 0 while it is paused)
         "now" => vec![format!("{:.4}", crate::log::elapsed_ms() / 1000.0)],
         // cap -> "game" while the frame-rate limit is the game's 30 fps
-        "cap" => vec![if crate::hle::libs::videoout::frame_cap() == crate::config::FrameCap::Game { "game".into() } else { "above".into() }],
+        "cap" => vec![if crate::pacing::frame_cap() == crate::config::FrameCap::Game { "game".into() } else { "above".into() }],
         // (The atlas texture's name, for the script's Load.)
         "atlas" => vec![crate::pc_files::ATLAS_NAME.into(), crate::pc_files::ATLAS_W.to_string(), crate::pc_files::ATLAS_H.to_string()],
         // text <string> <px> [weight] -> x y w h generation (atlas texels)

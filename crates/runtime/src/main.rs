@@ -18,10 +18,10 @@ mod tune;
 mod ehframe;
 mod envmon;
 mod exception;
-mod gpu;
 mod guides;
 mod hle;
 mod input;
+mod layers;
 mod loader;
 mod mem;
 mod pacing;
@@ -37,12 +37,15 @@ mod pc_auto;
 mod pc_menu;
 mod pc_prompts;
 mod pc_settings;
-mod readback_guard;
+mod png;
 mod script_fixes;
+mod sizes;
 mod sse4a;
 mod thread;
 mod title_patches;
 mod tls;
+mod upscale;
+mod window;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -156,7 +159,7 @@ fn parse_args() -> Config {
             "--debug" => debug = true,
             "--headless" => headless = true,
             // Test runs: a window behind all others, without the focus and without any device.
-            "--behind" => gpu::vk::window::BEHIND.store(true, std::sync::atomic::Ordering::Relaxed),
+            "--behind" => window::BEHIND.store(true, std::sync::atomic::Ordering::Relaxed),
             // A development checkout's root (its `local\` holds everything).
             "--root" => {
                 let local = PathBuf::from(args.next().expect("--root needs a path")).join("local");
@@ -276,7 +279,9 @@ fn app_dirs(cfg: &Config, s: &config::Settings) -> Vec<PathBuf> {
 fn single_instance() -> bool {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name: Vec<u16> = "Local\\tlg-the-last-guardian-runtime".encode_utf16().chain([0]).collect();
+    // (Tests run several at once, each in a home of its own.)
+    let home = std::env::var("TLG_HOME").map_or(String::new(), |h| h.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect());
+    let name: Vec<u16> = format!("Local\\tlg-the-last-guardian-runtime{home}").encode_utf16().chain([0]).collect();
     let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     // (The handle stays open for the process lifetime.)
     !h.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
@@ -342,8 +347,7 @@ fn prune_runs(runs: &Path, keep: usize) {
 /// appended to the file since the last poll.
 ///   press <buttons> [hold]   e.g. `press down`, `press cross 10`, `press ls_up+r1 30`
 ///   shot <name>              screenshot of the next presented flip -> shot_<name>.png
-///   dump                     dump all GPU images at the next flip
-///   trace                    log every draw/dispatch of an upcoming flip (FRAME lines)
+///   native ...               looks at what is drawn (`native::command`)
 ///   loglevel trace|debug|info  change logging at run time (trace = every HLE call)
 ///   tune <name> <value>      change a run-time tunable (see `tune.rs`)
 ///   mark <text>              log a marker (scripts/session/ab.sh)
@@ -367,7 +371,7 @@ fn poll_control(path: &Path, offset: &mut u64) {
     for line in buf[..end].lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let mut parts = line.split_whitespace();
         let cmd = parts.next().unwrap_or("");
-        let flip = gpu::FRAMES.load(std::sync::atomic::Ordering::Relaxed);
+        let flip = pacing::FRAMES.load(std::sync::atomic::Ordering::Relaxed);
         let result = match cmd {
             "press" => {
                 let names = parts.next().unwrap_or("");
@@ -383,7 +387,7 @@ fn poll_control(path: &Path, offset: &mut u64) {
             }
             "shot" => {
                 let name: String = parts.next().unwrap_or("x").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
-                *hle::libs::videoout::SHOT_REQUEST.lock() = Some(name);
+                *native::screen::SHOT_REQUEST.lock() = Some(name);
                 Ok(())
             }
             "shots" => {
@@ -391,15 +395,7 @@ fn poll_control(path: &Path, offset: &mut u64) {
                 // (shot_<name>_0.png...): frame-to-frame comparisons.
                 let name: String = parts.next().unwrap_or("x").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
                 let n = parts.next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(2).clamp(1, 16);
-                *hle::libs::videoout::SHOT_SERIES.lock() = Some((name, n, 0));
-                Ok(())
-            }
-            "dump" => {
-                gpu::DUMP_REQUEST.store(true, std::sync::atomic::Ordering::Relaxed);
-                Ok(())
-            }
-            "report" => {
-                gpu::REPORT_REQUEST.store(true, std::sync::atomic::Ordering::Relaxed);
+                *native::screen::SHOT_SERIES.lock() = Some((name, n, 0));
                 Ok(())
             }
             "restart" => {
@@ -441,19 +437,6 @@ fn poll_control(path: &Path, offset: &mut u64) {
                 pc_menu::queue_lua(line[3..].trim());
                 Ok(())
             }
-            "trace" => {
-                gpu::render::TRACE_REQUEST.store(flip + 2, std::sync::atomic::Ordering::Relaxed);
-                Ok(())
-            }
-            "traceshot" => {
-                // Traces the frame built after flip+2 and screenshots the image
-                // that frame displays (its flip is tagged flip+3).
-                let name: String = parts.next().unwrap_or("ts").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
-                gpu::render::TRACE_REQUEST.store(flip + 2, std::sync::atomic::Ordering::Relaxed);
-                *hle::libs::videoout::SHOT_FRAME.lock() = Some((flip + 3, name.clone()));
-                info!("traceshot {name}: tracing frame {} (displayed at flip tag {})", flip + 2, flip + 3);
-                Ok(())
-            }
             "break" => {
                 // break <hex main-module offset>: a logging breakpoint there.
                 match (u64::from_str_radix(parts.next().unwrap_or("").trim_start_matches("0x"), 16), loader::main_module()) {
@@ -475,8 +458,8 @@ fn poll_control(path: &Path, offset: &mut u64) {
                 match (n(), n()) {
                     (Some(x), Some(y)) => {
                         let bits = if x == 0.0 && y == 0.0 { 0 } else { (x.to_bits() as u64) << 32 | y.to_bits() as u64 };
-                        gpu::JITTER.store(bits, std::sync::atomic::Ordering::Relaxed);
-                        gpu::JITTER_DEBUG.store(bits != 0, std::sync::atomic::Ordering::Relaxed);
+                        sizes::JITTER.store(bits, std::sync::atomic::Ordering::Relaxed);
+                        sizes::JITTER_DEBUG.store(bits != 0, std::sync::atomic::Ordering::Relaxed);
                         Ok(())
                     }
                     _ => Err("jitter: expected <x> <y>".into()),
@@ -498,7 +481,7 @@ fn poll_control(path: &Path, offset: &mut u64) {
                 let mut n = || parts.next().and_then(|v| v.parse::<i64>().ok());
                 match (n(), n(), n()) {
                     (Some(dx), Some(dy), ms) => {
-                        gpu::vk::window::inject_mouse(dx, dy, ms.unwrap_or(0).max(0) as u64);
+                        window::inject_mouse(dx, dy, ms.unwrap_or(0).max(0) as u64);
                         Ok(())
                     }
                     _ => Err("mouse: expected <dx> <dy> [ms]".into()),
@@ -571,7 +554,7 @@ fn poll_control(path: &Path, offset: &mut u64) {
                 // key <vk hex> [ms]: a keyboard key held (default 100 ms).
                 match parts.next().and_then(|v| u8::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
                     Some(vk) => {
-                        gpu::vk::window::inject_key(vk, parts.next().and_then(|v| v.parse().ok()).unwrap_or(100));
+                        window::inject_key(vk, parts.next().and_then(|v| v.parse().ok()).unwrap_or(100));
                         Ok(())
                     }
                     None => Err("key: expected a virtual-key code in hex".into()),
@@ -586,7 +569,7 @@ fn poll_control(path: &Path, offset: &mut u64) {
                 // mousebtn <mask> [wheel]: a PC page's mouse buttons (1 left, 2 right).
                 let mask = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
                 let wheel = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-                gpu::vk::window::inject_mouse_buttons(mask, wheel);
+                window::inject_mouse_buttons(mask, wheel);
                 Ok(())
             }
             "memsearch" => debug_mem::memsearch(parts.next().unwrap_or("")),
@@ -664,7 +647,7 @@ fn poll_control(path: &Path, offset: &mut u64) {
                     _ => None,
                 };
                 match m {
-                    Some(m) => gpu::vk::window::request_mode(m),
+                    Some(m) => window::request_mode(m),
                     None => Err("display: windowed, borderless, fullscreen or toggle".into()),
                 }
             }
@@ -680,61 +663,6 @@ fn poll_control(path: &Path, offset: &mut u64) {
                     thread::reapply_guest_priorities();
                 }
                 r
-            }
-            "dumpafter" => {
-                // dumpafter <ps,...> [max]: in traced frames, dump the targets
-                // of draws with these pixel shaders right after them.
-                let ps = gpu::render::parse_hex_list(parts.next().unwrap_or(""));
-                let max = parts.next().and_then(|v| v.parse().ok()).unwrap_or(12);
-                *gpu::render::DUMP_AFTER.lock() = Some((ps, max, 0));
-                Ok(())
-            }
-            "skipps" => {
-                // skipps <ps,...>: skip draws with these pixel (or vertex) shaders ("skipps -" clears).
-                *gpu::render::SKIP_PS.lock() = gpu::render::parse_hex_list(parts.next().unwrap_or(""));
-                gpu::render::SKIP_ANY.store(true, std::sync::atomic::Ordering::Relaxed);
-                Ok(())
-            }
-            "cscount" => {
-                // cscount <cs,...>: count these compute shaders' dispatches
-                // from now; cscount alone: log the counts since then.
-                static SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let now = log::elapsed_ms() as u64;
-                let list = gpu::render::parse_hex_list(parts.next().unwrap_or(""));
-                let mut g = gpu::render::COUNT_CS.lock();
-                if list.is_empty() {
-                    let ms = now.saturating_sub(SINCE.load(std::sync::atomic::Ordering::Relaxed)).max(1);
-                    let c: Vec<String> = g.iter().map(|(a, n)| format!("{a:#x} {n} ({:.1}/s)", *n as f64 * 1000.0 / ms as f64)).collect();
-                    info!("cscount over {ms} ms (flip {flip}): {}", c.join(", "));
-                } else {
-                    *g = list.into_iter().map(|a| (a, 0)).collect();
-                    SINCE.store(now, std::sync::atomic::Ordering::Relaxed);
-                    gpu::render::SKIP_ANY.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-                Ok(())
-            }
-            "skipcs" => {
-                // skipcs <cs,...>: skip dispatches of these compute shaders ("skipcs -" clears;
-                // values below 2^32 match an address's low 32 bits: `render::cs_matches`).
-                *gpu::render::SKIP_CS.lock() = gpu::render::parse_hex_list(parts.next().unwrap_or(""));
-                gpu::render::SKIP_ANY.store(true, std::sync::atomic::Ordering::Relaxed);
-                Ok(())
-            }
-            "tracefull" => {
-                // tracefull <shader,...>: traces show these shaders' buffers whole.
-                *gpu::render::TRACE_FULL_ADDRS.lock() = Some(gpu::render::parse_hex_list(parts.next().unwrap_or("")));
-                Ok(())
-            }
-            "dumpraw" => {
-                // dumpraw 1|0: image dumps also write the raw texels (.bin).
-                gpu::render::DUMP_RAW.store(parts.next() == Some("1"), std::sync::atomic::Ordering::Relaxed);
-                Ok(())
-            }
-            "psdebug" => {
-                // psdebug <ps>:<pc>:v<N>[:<pc>:v<M>][;...]: that pixel shader exports
-                // v[N..N+2] as captured after pc instead of its colors ("psdebug -" clears).
-                *gpu::shaders::DEBUG_CAPTURES.lock() = Some(gpu::shaders::parse_debug_capture(parts.next().unwrap_or("")));
-                Ok(())
             }
             "native" => native::command(&parts.collect::<Vec<_>>()),
             "quit" => {
@@ -780,7 +708,8 @@ pub fn fatal_exit(code: u32, reason: &str) -> ! {
     // (A save-data write in progress on another thread finishes first.)
     hle::libs::savedata::wait_writes(Duration::from_millis(1500));
     // (A display mode switched for exclusive fullscreen goes back.)
-    gpu::vk::window::restore_display();
+    window::restore_display();
+    native::last(Duration::from_millis(700));
     unsafe {
         windows_sys::Win32::System::Threading::TerminateProcess(windows_sys::Win32::System::Threading::GetCurrentProcess(), code);
     }
@@ -801,7 +730,7 @@ fn startup_failure(title: &str, text: &str, code: u32) -> ! {
 /// counters are written here. Looked up at run time rather than behind a cfg:
 /// the training build has to compile the same code as the player build (the
 /// cfg moved items between codegen units, and 0.7.1's first package lost the
-/// profiles of 73 functions, `gpu::shaders::prepare_tess` among them).
+/// profiles of 73 functions).
 fn write_pgo_profile() {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     let write = unsafe { GetProcAddress(GetModuleHandleW(std::ptr::null()), c"__llvm_profile_write_file".as_ptr().cast()) };
@@ -816,14 +745,8 @@ pub fn shutdown(code: i32) -> ! {
     controllers::quiet();
     // A save being written finishes first.
     hle::libs::savedata::wait_writes(Duration::from_secs(3));
-    gpu::vk::window::restore_display();
+    window::restore_display();
     if code == 0 || code == RESTARTED {
-        if native::mode() != native::Mode::Alone {
-            // (Pipelines compiling on workers go into the cache too.)
-            gpu::pcompile::idle(Duration::from_secs(3));
-            gpu::render::save_pipeline_cache(Duration::ZERO);
-            gpu::manifest::flush();
-        }
         if let Some(p) = config::try_paths() {
             let _ = std::fs::remove_file(p.running_marker());
         }
@@ -833,7 +756,9 @@ pub fn shutdown(code: i32) -> ! {
         info!("foot pins: {n} lookups of Trico's skeleton found none yet (the game's crash at +0xe19214 avoided)");
     }
     write_pgo_profile();
+    hle::write_calls();
     info!("shutdown with status {code}\n{}", thread_summary());
+    native::last(Duration::from_secs(2));
     crate::log::flush();
     unsafe {
         windows_sys::Win32::System::Threading::TerminateProcess(windows_sys::Win32::System::Threading::GetCurrentProcess(), code as u32);
@@ -946,13 +871,12 @@ fn main() {
     {
         let s = config::settings();
         info!(
-            "settings: {:?} on {} (window {}x{}, fullscreen {:?} @ {} Hz), vsync {:?}, scaling {:?} {:?}, frame cap {:?}, new shaders {:?}, gpu {}, volume {}",
-            s.display_mode, s.monitor, s.window_width, s.window_height, s.resolution, s.refresh_rate, s.vsync, s.scaling, s.filter, s.frame_cap, s.new_shaders, s.gpu, s.volume
+            "settings: {:?} on {} (window {}x{}, fullscreen {:?} @ {} Hz), vsync {:?}, scaling {:?} {:?}, frame cap {:?}, gpu {}, volume {}",
+            s.display_mode, s.monitor, s.window_width, s.window_height, s.resolution, s.refresh_rate, s.vsync, s.scaling, s.filter, s.frame_cap, s.gpu, s.volume
         );
     }
     cpu_check();
     exception::install();
-    gpu::shader_dump::DIR.set(run_dir.join("shaders")).ok();
     if std::env::var_os("TLG_TEST_FAULT").is_some() {
         info!("TLG_TEST_FAULT: writing to an invalid address from host code");
         unsafe { std::ptr::write_volatile(0x32c3be8 as *mut u64, 1) };
@@ -970,17 +894,9 @@ fn main() {
     }
     {
         let n = thread::apply_cpu_budget();
-        use tune::{COPY_SPIN_US, HRT_SPIN, MUTEX_SPINS, REC_SPIN_US, get};
-        info!(
-            "CPU budget: {n} logical processors: copy/record threads poll {}/{} us, guest mutexes spin {} pauses, timer spin {}",
-            get(COPY_SPIN_US),
-            get(REC_SPIN_US),
-            get(MUTEX_SPINS),
-            get(HRT_SPIN)
-        );
+        use tune::{HRT_SPIN, MUTEX_SPINS, get};
+        info!("CPU budget: {n} logical processors: guest mutexes spin {} pauses, timer spin {}", get(MUTEX_SPINS), get(HRT_SPIN));
     }
-    // The renderer runs whether or not frames reach a window: headless runs (and a
-    // window that could not be shown) render offscreen; screenshots still work.
     // The game files first: nothing else is worth starting without them.
     info!("game folders (highest priority first): {:?}", app_dirs);
     let Some(eboot_path) = app_dirs.iter().map(|d| d.join("eboot.bin")).find(|p| p.exists()) else {
@@ -991,47 +907,15 @@ fn main() {
             1,
         );
     };
-    // The renderer runs whether or not frames reach a window: headless runs (and a
-    // window that could not be shown) render offscreen; screenshots still work.
-    controllers::NONE_READ.store(cfg.headless || gpu::vk::window::BEHIND.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
+    controllers::NONE_READ.store(cfg.headless || window::BEHIND.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
     let title = format!("The Last Guardian - tlg {}{}", env!("CARGO_PKG_VERSION"), if cfg.safe_mode { " (safe mode)" } else { "" });
-    // (The native renderer by itself, docs/native/PLAN.md: nothing of the old one is started.)
-    let single = native::mode() == native::Mode::Alone;
-    if single {
-        if let Err(e) = native::start() {
-            startup_failure("Graphics unavailable", &format!("The graphics could not start:\n{e}\n\nThe game needs a graphics card and driver with Vulkan 1.3 (NVIDIA, AMD or Intel). Update the graphics driver."), 1);
-        }
-        if !cfg.headless {
-            if let Err(e) = native::screen::open(&title) {
-                startup_failure("Graphics unavailable", &format!("The game's window could not be opened: {e}"), 1);
-            }
-        }
-    } else if !cfg.headless {
-        if let Err(e) = gpu::vk::present::init(&title) {
-            warn!("no presentation window ({e}): rendering offscreen");
-        }
+    // The renderer runs whether or not its pictures reach a window: unseen runs draw all the same.
+    if let Err(e) = native::start() {
+        startup_failure("Graphics unavailable", &format!("The graphics could not start:\n{e}\n\nThe game needs a graphics card and driver with Vulkan 1.3 (NVIDIA, AMD or Intel). Update the graphics driver."), 1);
     }
-    if let Err(e) = if single { Ok(()) } else { gpu::vk::init().and_then(|_| {
-        // (TLG_PIPELINE_CACHE=0: none - pipelines compile afresh, e.g. to
-        // measure compile times.)
-        if std::env::var("TLG_PIPELINE_CACHE").map_or(true, |v| v != "0") {
-            gpu::render::set_pipeline_cache_path(paths.pipeline_cache());
-            // (Earlier sessions' pipelines compiled again into it.)
-            gpu::manifest::init(paths.pipeline_cache().with_file_name("pipeline-manifest.bin"));
-        }
-        gpu::render::init()
-    }) } {
-        startup_failure(
-            "Graphics unavailable",
-            &format!("The Vulkan renderer could not start:\n{e}\n\ntlg needs a graphics card and driver with Vulkan 1.3 (NVIDIA, AMD or Intel; update the graphics driver)."),
-            1,
-        );
-    }
-
-    // (Development: the native renderer beside this one, docs/native/PLAN.md.)
-    if native::mode() == native::Mode::Beside {
-        if let Err(e) = native::start() {
-            warn!("native: {e}");
+    if !cfg.headless {
+        if let Err(e) = native::screen::open(&title) {
+            startup_failure("Graphics unavailable", &format!("The game's window could not be opened: {e}"), 1);
         }
     }
 
@@ -1167,7 +1051,7 @@ fn main() {
         if ticks % 40 == 1 {
             envmon::report();
         }
-        let flip = gpu::FRAMES.load(std::sync::atomic::Ordering::Relaxed);
+        let flip = pacing::FRAMES.load(std::sync::atomic::Ordering::Relaxed);
         if flip != last_flip {
             (last_flip, last_flip_at, hang_reported) = (flip, Instant::now(), false);
         } else if flip > 0 && !hang_reported && last_flip_at.elapsed() > Duration::from_secs(10) {
@@ -1182,7 +1066,7 @@ fn main() {
         if let Some((path, offset)) = control.as_mut() {
             poll_control(path, offset);
         }
-        if gpu::vk::window::CLOSED.load(std::sync::atomic::Ordering::SeqCst) {
+        if window::CLOSED.load(std::sync::atomic::Ordering::SeqCst) {
             info!("window closed by user");
             shutdown(0);
         }

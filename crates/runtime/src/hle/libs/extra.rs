@@ -152,7 +152,7 @@ sysv! {
         if fmt == 1 {
             for c in px.chunks_mut(4) { c.swap(0, 2); } // BGRA -> RGBA
         }
-        let png = crate::gpu::texdump::png(w, h, &px);
+        let png = crate::png::png(w, h, &px);
         if png.len() > dst_size { return 0x8069_0006u32 as i32; } // output buffer too small
         std::ptr::copy_nonoverlapping(png.as_ptr(), dst, png.len());
         if !out.is_null() { *out = png.len() as u32; *out.add(1) = h; }

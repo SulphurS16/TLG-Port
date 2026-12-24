@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering::*};
 pub const BESIDE: u64 = 1 << 63;
 
 pub(crate) struct Side {
-    queue: Mutex<vk::Queue>,
+    pub queue: Mutex<vk::Queue>,
     pub family: u32,
     /// As for the first queue: its value is the last submission that is over.
     pub timeline: vk::Semaphore,
@@ -29,6 +29,9 @@ impl Side {
         // SAFETY: a queue and a semaphore of this device.
         let (queue, timeline) = unsafe { (dev.get_device_queue(family, 0), err("timeline", dev.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut ty), None))?) };
         Ok(Side { queue: Mutex::new(queue), family, timeline, submitted: AtomicU64::new(0), finished: AtomicU64::new(0), pending: AtomicU64::new(0), free: Mutex::new(Vec::new()), ready: Mutex::new(Vec::new()) })
+    }
+    pub fn sent(&self) -> u64 {
+        self.submitted.load(Acquire)
     }
     pub fn over(&self, dev: &ash::Device) -> u64 {
         // SAFETY: plain query.

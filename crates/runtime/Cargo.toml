@@ -12,15 +12,14 @@ path = "src/main.rs"
 
 [dependencies]
 sce-elf = { path = "../sce-elf" }
-gcn = { path = "../gcn" }
 tlg-config = { path = "../config" }
+files = { path = "../files" }
 gpu = { path = "../gpu" }
 frame = { path = "../frame" }
 shaders = { path = "../shaders" }
 parking_lot = "0.12"
 smallvec = "1.16"
 ash = { version = "0.38", default-features = false, features = ["loaded", "std", "debug"] }
-rspirv = "0.13"
 miniz_oxide = "0.8"
 windows = { version = "0.61", features = [
     "Win32_Foundation",

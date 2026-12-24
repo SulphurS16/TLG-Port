@@ -1,7 +1,9 @@
 //! The layer on Vulkan 1.3.
 
+mod anti_lag;
 mod commands;
 mod fault;
+mod latency;
 mod memory;
 mod pipeline;
 mod query;
@@ -10,6 +12,8 @@ mod resources;
 mod side;
 mod swapchain;
 
+pub use anti_lag::Step as LagStep;
+pub use latency::{Latency, Mark, Sleep, Timing};
 pub use commands::{Barriers, Commands, Pass, Submission, set_again};
 pub use memory::{MappedRange, Memory};
 pub use pipeline::{Module, Part, Pipeline};
@@ -19,12 +23,11 @@ pub use rays::{Build, Tree, TreeBuild, TreeSize, Triangles};
 pub type Semaphore = vk::Semaphore;
 pub use resources::{Buffer, Image, Texels, View};
 pub use side::BESIDE;
-pub use swapchain::{Present, Presented, Surface, Swapchain};
+pub use swapchain::{Next, Present, Presented, Surface, Swapchain};
 
-use crate::{Caps, gpu_log};
+use crate::{Caps, Due, Rest, gpu_log};
 use ash::{khr, vk};
 use parking_lot::{Condvar, Mutex};
-use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};
 use std::sync::atomic::{AtomicU64, Ordering::*};
 
@@ -41,6 +44,21 @@ pub struct Gpu {
     pub(crate) dynamic: ash::ext::extended_dynamic_state3::Device,
     /// Only to be called with `Caps::conditional`.
     pub(crate) conditional: ash::ext::conditional_rendering::Device,
+    /// Only with `Caps::present_wait`.
+    pub(crate) waits: Option<khr::present_wait::Device>,
+    /// Only with `Caps::reflex`.
+    pub(crate) latency: Option<ash::nv::low_latency2::Device>,
+    pub(crate) anti_lag: Option<anti_lag::Update>,
+    /// Only with `Caps::clocks`.
+    pub(crate) clocks: Option<latency::Clocks>,
+    pub(crate) calibration: Mutex<Option<latency::Calibration>>,
+    /// One driver call on a window's swapchain at a time (`latency`).
+    pub(crate) swap_calls: Mutex<()>,
+    /// The present number of the frame that submissions belong to from now on (Reflex), 0 for none.
+    frame: AtomicU64,
+    /// The window is to have its display for itself: else no driver may take it by itself.
+    pub alone_on_screen: std::sync::atomic::AtomicBool,
+    exclusive: bool,
     pub(crate) surface: khr::surface::Instance,
     debug: Option<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     pub(crate) debug_dev: Option<ash::ext::debug_utils::Device>,
@@ -58,8 +76,8 @@ pub struct Gpu {
     timeline: vk::Semaphore,
     submitted: AtomicU64,
     finished: AtomicU64,
-    /// What to free once the device has passed a submission.
-    garbage: Mutex<VecDeque<(u64, Garbage)>>,
+    /// What to free once no recording names it any more and the device is done with it.
+    garbage: Rest<Garbage>,
     free_commands: Mutex<Vec<(u64, commands::Recorder)>>,
     /// Recordings begun ahead by the cleaner.
     ready_commands: Mutex<Vec<commands::Recorder>>,
@@ -144,6 +162,11 @@ fn without(what: &str) -> bool {
     std::env::var("GPU_WITHOUT").is_ok_and(|v| v.split(',').any(|x| x.trim() == what))
 }
 
+/// Extras tried without a device that has them (`GPU_WITH=anti_lag`): a stand-in in the driver's place.
+fn with(what: &str) -> bool {
+    std::env::var("GPU_WITH").is_ok_and(|v| v.split(',').any(|x| x.trim() == what))
+}
+
 /// What of the base path a device lacks, in words.
 ///
 /// # Safety
@@ -195,7 +218,7 @@ impl Gpu {
             let have: Vec<vk::ExtensionProperties> = entry.enumerate_instance_extension_properties(None).unwrap_or_default();
             let has = |n: &CStr| have.iter().any(|e| e.extension_name_as_c_str() == Ok(n));
             let mut exts: Vec<*const c_char> = Vec::new();
-            for n in [khr::surface::NAME, khr::win32_surface::NAME, khr::xlib_surface::NAME, khr::wayland_surface::NAME, ash::ext::metal_surface::NAME, ash::ext::swapchain_colorspace::NAME] {
+            for n in [khr::surface::NAME, khr::win32_surface::NAME, khr::xlib_surface::NAME, khr::wayland_surface::NAME, ash::ext::metal_surface::NAME, ash::ext::swapchain_colorspace::NAME, khr::get_surface_capabilities2::NAME] {
                 if has(n) {
                     exts.push(n.as_ptr());
                 }
@@ -317,8 +340,37 @@ impl Gpu {
                 f_meet.next = f2.p_next;
                 f2.p_next = &raw mut f_meet as *mut _;
             }
+            // (Presents with numbers, waiting for one until it is shown, Reflex: `latency`.)
+            let mut f_ids = vk::PhysicalDevicePresentIdFeaturesKHR::default();
+            let mut f_waits = vk::PhysicalDevicePresentWaitFeaturesKHR::default();
+            let ids = dhas(khr::present_id::NAME) && !without("present_id");
+            if ids {
+                f2 = f2.push_next(&mut f_ids);
+            }
+            let waits = ids && dhas(khr::present_wait::NAME) && !without("present_wait");
+            if waits {
+                f2 = f2.push_next(&mut f_waits);
+            }
+            let mut f_lag = anti_lag::Features::new(false);
+            let lag = dhas(anti_lag::NAME) && !without("anti_lag");
+            if lag {
+                f2 = f2.push_next(&mut f_lag);
+            }
             instance.get_physical_device_features2(pdev, &mut f2);
             let f = f2.features;
+            let ids = ids && f_ids.present_id != 0;
+            let waits = waits && ids && f_waits.present_wait != 0;
+            let exclusive = has(khr::get_surface_capabilities2::NAME) && dhas(ash::ext::full_screen_exclusive::NAME) && !without("exclusive");
+            // (The device's clock read with the processor's, under its new name or its old one.)
+            let clock_name = [khr::calibrated_timestamps::NAME, ash::ext::calibrated_timestamps::NAME].into_iter().find(|n| dhas(n)).filter(|_| !without("clocks"));
+            let clock_name = clock_name.filter(|n| {
+                let domains = if *n == khr::calibrated_timestamps::NAME {
+                    khr::calibrated_timestamps::Instance::new(&entry, &instance).get_physical_device_calibrateable_time_domains(pdev)
+                } else {
+                    ash::ext::calibrated_timestamps::Instance::new(&entry, &instance).get_physical_device_calibrateable_time_domains(pdev)
+                };
+                domains.unwrap_or_default().contains(&vk::TimeDomainKHR::DEVICE)
+            });
             let mut p_float = vk::PhysicalDeviceFloatControlsProperties::default();
             let mut p_driver = vk::PhysicalDeviceDriverProperties::default();
             let mut p_parts = vk::PhysicalDeviceGraphicsPipelineLibraryPropertiesEXT::default();
@@ -378,6 +430,11 @@ impl Gpu {
                 conditional: f_if.conditional_rendering != 0,
                 budget: dhas(ash::ext::memory_budget::NAME),
                 beside: side.is_some(),
+                ids,
+                present_wait: waits,
+                reflex: ids && dhas(ash::nv::low_latency2::NAME) && !without("reflex"),
+                anti_lag: lag && f_lag.anti_lag != 0 || with("anti_lag"),
+                clocks: clock_name.is_some(),
             };
             let mut want = vk::PhysicalDeviceFeatures {
                 robust_buffer_access: f.robust_buffer_access,
@@ -505,6 +562,30 @@ impl Gpu {
                 names.push(ash::ext::custom_border_color::NAME.as_ptr());
                 info = info.push_next(&mut w_border);
             }
+            let mut w_ids = vk::PhysicalDevicePresentIdFeaturesKHR::default().present_id(true);
+            let mut w_waits = vk::PhysicalDevicePresentWaitFeaturesKHR::default().present_wait(true);
+            if caps.ids {
+                names.push(khr::present_id::NAME.as_ptr());
+                info = info.push_next(&mut w_ids);
+            }
+            if caps.present_wait {
+                names.push(khr::present_wait::NAME.as_ptr());
+                info = info.push_next(&mut w_waits);
+            }
+            if caps.reflex {
+                names.push(ash::nv::low_latency2::NAME.as_ptr());
+            }
+            let mut w_lag = anti_lag::Features::new(true);
+            if caps.anti_lag && !with("anti_lag") {
+                names.push(anti_lag::NAME.as_ptr());
+                info = info.push_next(&mut w_lag);
+            }
+            if let Some(n) = clock_name {
+                names.push(n.as_ptr());
+            }
+            if exclusive {
+                names.push(ash::ext::full_screen_exclusive::NAME.as_ptr());
+            }
             // (Why it was lost, should it be.)
             let faults = dhas(ash::ext::device_fault::NAME);
             let mut w_fault = vk::PhysicalDeviceFaultFeaturesEXT::default().device_fault(true);
@@ -540,7 +621,20 @@ impl Gpu {
                 Err(_) => err("pipeline cache", dev.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None))?,
             };
             gpu_log!(0, "{} ({}), {} MiB, {} MiB written directly", caps.name, caps.driver, caps.video_memory >> 20, caps.direct_memory >> 20);
+            let yes = |b: bool| if b { "yes" } else { "no" };
+            gpu_log!(0, "numbered presents {}, waiting until shown {}, Reflex {}, Anti-Lag 2 {}, the device's clock {}", yes(caps.ids), yes(caps.present_wait), yes(caps.reflex), yes(caps.anti_lag), yes(caps.clocks));
+            let update = if with("anti_lag") { Some(anti_lag::stand_in as anti_lag::Update) } else { instance.get_device_proc_addr(dev.handle(), c"vkAntiLagUpdateAMD".as_ptr()).map(|f| std::mem::transmute::<unsafe extern "system" fn(), anti_lag::Update>(f)) };
+            let clocks = clock_name.map(|n| if n == khr::calibrated_timestamps::NAME { latency::Clocks::Khr(khr::calibrated_timestamps::Device::new(&instance, &dev)) } else { latency::Clocks::Ext(ash::ext::calibrated_timestamps::Device::new(&instance, &dev)) });
             let g: &'static Gpu = Box::leak(Box::new(Gpu {
+                waits: caps.present_wait.then(|| khr::present_wait::Device::new(&instance, &dev)),
+                latency: caps.reflex.then(|| ash::nv::low_latency2::Device::new(&instance, &dev)),
+                anti_lag: update.filter(|_| caps.anti_lag),
+                clocks,
+                calibration: Mutex::new(None),
+                swap_calls: Mutex::new(()),
+                frame: AtomicU64::new(0),
+                alone_on_screen: Default::default(),
+                exclusive,
                 push: khr::push_descriptor::Device::new(&instance, &dev),
                 swap: khr::swapchain::Device::new(&instance, &dev),
                 trees: khr::acceleration_structure::Device::new(&instance, &dev),
@@ -565,7 +659,7 @@ impl Gpu {
                 timeline,
                 submitted: AtomicU64::new(0),
                 finished: AtomicU64::new(0),
-                garbage: Mutex::new(VecDeque::new()),
+                garbage: Rest::default(),
                 free_commands: Mutex::new(Vec::new()),
                 ready_commands: Mutex::new(Vec::new()),
                 clean: (Mutex::new(false), Condvar::new()),
@@ -602,7 +696,8 @@ impl Gpu {
         self.finished.fetch_max(v, AcqRel).max(v)
     }
 
-    /// Waits until the device has finished submission `n` (of either queue). False: it stopped answering.
+    /// Waits until the device has finished submission `n` (of either queue), however long that takes: other programs may keep it busy, and who
+    /// waits here is about to use or free what the device still reads. False: it is lost, or hasn't got any further for a minute.
     pub fn wait(&self, n: u64) -> bool {
         let (timeline, finished, n) = match &self.side {
             Some(s) if n & BESIDE != 0 => (s.timeline, &s.finished, n & !BESIDE),
@@ -612,23 +707,71 @@ impl Gpu {
             return true;
         }
         let (s, v) = ([timeline], [n]);
-        // SAFETY: the device's own semaphore.
-        let r = unsafe { self.dev.wait_semaphores(&vk::SemaphoreWaitInfo::default().semaphores(&s).values(&v), 10_000_000_000) };
-        if let Err(e) = r {
-            gpu_log!(2, "waiting for submission {n} (finished {}): {e}", finished.load(Acquire));
-            if e == vk::Result::ERROR_DEVICE_LOST {
-                self.lost();
+        let done = || [self.finished(), self.side.as_ref().map_or(0, |s| s.over(&self.dev))];
+        let (mut at, mut since) = (done(), std::time::Instant::now());
+        loop {
+            // SAFETY: the device's own semaphore.
+            match unsafe { self.dev.wait_semaphores(&vk::SemaphoreWaitInfo::default().semaphores(&s).values(&v), 2_000_000_000) } {
+                Ok(()) => break,
+                Err(vk::Result::TIMEOUT) => {
+                    let now = done();
+                    if now != at {
+                        (at, since) = (now, std::time::Instant::now());
+                    } else if since.elapsed().as_secs() < 5 {
+                        gpu_log!(1, "the device has been busy for two seconds (submission {n}, finished {now:?})");
+                    } else if since.elapsed().as_secs() >= 60 {
+                        gpu_log!(2, "waiting for submission {n}: the device hasn't finished anything for a minute (finished {now:?})");
+                        return false;
+                    }
+                }
+                Err(e) => {
+                    gpu_log!(2, "waiting for submission {n} (finished {}): {e}", finished.load(Acquire));
+                    if e == vk::Result::ERROR_DEVICE_LOST {
+                        self.lost();
+                    }
+                    return false;
+                }
             }
-            return false;
         }
         finished.fetch_max(n, AcqRel);
         true
     }
 
+    /// Submissions from now on belong to the frame presented with this number (Reflex; 0 for none).
+    pub fn set_frame(&self, id: u64) {
+        self.frame.store(id, Relaxed);
+    }
+
+    /// Before the program ends: the card gets nothing more, and finishes what it is at. (One that ends in the middle leaves it to the driver to
+    /// clean up everything at once. This PC's blue screens came with several ports on the card, one of them starting or just ended.) False: not
+    /// in that time.
+    pub fn last(&'static self, most: std::time::Duration) -> bool {
+        let Some(q) = self.queue.try_lock_for(most) else { return false };
+        // (For good: nobody submits any more.)
+        std::mem::forget(q);
+        if let Some(s) = &self.side {
+            let Some(q) = s.queue.try_lock_for(most) else { return false };
+            std::mem::forget(q);
+        }
+        let (to, done) = std::sync::mpsc::channel();
+        // SAFETY: the queues are held for good.
+        std::thread::spawn(move || to.send(unsafe { self.dev.device_wait_idle() }.is_ok()));
+        done.recv_timeout(most).unwrap_or(false)
+    }
+
+    /// For a library that uses the device's first queue by itself: `f` runs while nobody else does.
+    pub fn alone<T>(&self, f: impl FnOnce() -> T) -> T {
+        let _held = self.queue.lock();
+        f()
+    }
+
+    /// Something is let go: it stays until no recording names it any more (`rest`).
     pub(crate) fn retire(&self, g: Garbage) {
-        // (Recordings not submitted yet may name it: kept for a few submissions more.)
-        let at = self.submitted.load(Acquire) + 8;
-        self.garbage.lock().push_back((at, g));
+        self.garbage.put(g);
+    }
+    /// Submissions so far, of the queue that draws and the one beside it.
+    fn sent(&self) -> crate::Counts {
+        [self.submitted.load(Acquire), self.side.as_ref().map_or(0, |s| s.sent())]
     }
 
     /// Has what the device no longer uses freed. Called once a frame.
@@ -653,15 +796,12 @@ impl Gpu {
     }
 
     fn free_garbage(&self) {
-        let done = self.finished();
-        loop {
-            let g = {
-                let mut q = self.garbage.lock();
-                match q.front() {
-                    Some(x) if x.0 <= done => q.pop_front().unwrap().1,
-                    _ => break,
-                }
-            };
+        let done = [self.finished(), self.side.as_ref().map_or(0, |s| s.over(&self.dev))];
+        let Due { over, lost } = self.garbage.due(|| self.sent(), done, std::time::Instant::now());
+        if let Some(n) = lost {
+            gpu_log!(1, "recording {n} wasn't submitted for half a minute: what was let go since doesn't wait for it any longer");
+        }
+        for g in over {
             // SAFETY: no submission names these any more.
             unsafe {
                 match g {
@@ -689,6 +829,7 @@ impl Gpu {
                     }
                     Garbage::Tree(t) => self.trees.destroy_acceleration_structure(t, None),
                     Garbage::Swapchain(s, sems) => {
+                        let _l = self.swap_calls.lock();
                         self.swap.destroy_swapchain(s, None);
                         for s in sems {
                             self.dev.destroy_semaphore(s, None);

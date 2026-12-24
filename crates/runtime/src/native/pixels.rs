@@ -1,8 +1,50 @@
 //! The pixels of the game's textures as they lie in its memory: where each level and layer is, and how they come into rows.
 
 use super::tiling;
-use crate::gpu::desc::{self, Tsharp};
-use crate::gpu::resources::copy_from_guest;
+use crate::mem::copy_from_guest;
+
+/// What of the console's descriptor of a picture says how it lies in memory.
+#[derive(Clone, Copy, Debug)]
+pub struct Tsharp {
+    pub base: u64,
+    pub dfmt: u8,
+    pub nfmt: u8,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+    pub tiling_index: u8,
+    pub pow2_pad: bool,
+}
+impl Tsharp {
+    pub fn decode(w: &[u32; 8]) -> Tsharp {
+        Tsharp {
+            // (Bits above the 40 of an address are used by the engine for something else.)
+            base: ((w[0] as u64 | ((w[1] & 0xFF) as u64) << 32) << 8) & ((1u64 << 40) - 1),
+            dfmt: (w[1] >> 20 & 0x3F) as u8,
+            nfmt: (w[1] >> 26 & 0xF) as u8,
+            width: (w[2] & 0x3FFF) + 1,
+            height: (w[2] >> 14 & 0x3FFF) + 1,
+            tiling_index: (w[3] >> 20 & 0x1F) as u8,
+            pow2_pad: w[3] >> 25 & 1 != 0,
+            pitch: (w[4] >> 13 & 0x3FFF) + 1,
+        }
+    }
+}
+
+/// Bytes of an element (a pixel, or a block of 4x4 of the compressed formats), and its side.
+fn format_bytes(dfmt: u8) -> (u32, u32) {
+    match dfmt {
+        1 => (1, 1),
+        2 | 3 | 16..=19 => (2, 1),
+        4..=10 | 20 | 21 | 34 => (4, 1),
+        11 | 12 | 22 => (8, 1),
+        13 => (12, 1),
+        14 => (16, 1),
+        35 | 38 => (8, 4),
+        36 | 37 | 39..=41 => (16, 4),
+        _ => (4, 1),
+    }
+}
 
 pub struct Pixels {
     pub t: Tsharp,
@@ -19,7 +61,7 @@ impl Pixels {
     /// By the descriptor the engine keeps of it. `slices`: of a volume, else 0.
     pub fn of(words: &[u32; 8], mips: u32, layers: u32, slices: u32, cube: bool) -> Pixels {
         let t = Tsharp::decode(words);
-        let (bytes, block) = desc::format_bytes(t.dfmt);
+        let (bytes, block) = format_bytes(t.dfmt);
         let thick = if slices != 0 { tiling::thickness(t.tiling_index) } else { 1 };
         let levels = tiling::mip_levels(t.width, t.height, t.pitch, block, bytes * 8, t.tiling_index, t.pow2_pad && mips > 1, mips, if slices != 0 { slices.next_multiple_of(thick) } else { layers }, cube);
         Pixels { t, levels, bytes, slices, thick, layers }
@@ -65,6 +107,6 @@ impl Pixels {
     /// For notes.
     pub fn say(&self) -> String {
         let t = &self.t;
-        format!("{:#x} {}x{}x{} pitch {} format {}/{} tiles {} type {} levels {} layers {}-{}", t.base, t.width, t.height, t.depth, t.pitch, t.dfmt, t.nfmt, t.tiling_index, t.ty, self.levels.len(), t.base_array, t.last_array)
+        format!("{:#x} {}x{} pitch {} format {}/{} tiles {} levels {} layers {}", t.base, t.width, t.height, t.pitch, t.dfmt, t.nfmt, t.tiling_index, self.levels.len(), self.layers)
     }
 }

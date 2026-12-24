@@ -40,13 +40,9 @@ pub enum Filter {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hdr {
-    /// HDR10 output where Windows HDR is on for the game's monitor (the
-    /// game's SDR picture, converted).
+    /// The game's own HDR where Windows HDR is on for its monitor.
     Auto,
-    /// As Auto, with the game's own HDR rendering (the PS4 game's HDR mode,
-    /// update 1.01; experimental).
-    Game,
-    /// SDR output always.
+    /// SDR always.
     Off,
 }
 
@@ -230,18 +226,6 @@ pub fn variant_label(code: &str) -> &'static str {
 /// Frame caps the launcher offers, in its order.
 pub const OFFERED_FRAME_CAPS: &[FrameCap] = &[FrameCap::Game, FrameCap::Fps60, FrameCap::Fps(90), FrameCap::Fps(120), FrameCap::Fps(144), FrameCap::Off];
 
-/// What a frame does with an effect whose shader is still being compiled
-/// (the first time the game shows it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NewShaders {
-    /// Waits for the compile: the game pauses for a moment.
-    Wait,
-    /// Draws the frame without that effect until its shader is ready: no
-    /// pause, the effect may be missing for a moment. (Only effects that
-    /// change nothing the game reads back: the rest are waited for.)
-    Skip,
-}
-
 /// Render resolutions accepted (the tested range): sizes up to these sides
 /// and at most 3840x2160's pixels (so 32:9 reaches 5120x1440).
 pub const RENDER_MIN: (u32, u32) = (640, 360);
@@ -415,11 +399,7 @@ pub struct Settings {
     pub scaling: Scaling,
     pub filter: Filter,
     pub hdr: Hdr,
-    /// The brightness of the game's white in HDR output (nits); 0 = Windows'
-    /// SDR content brightness for that monitor.
-    pub hdr_white: u32,
     pub frame_cap: FrameCap,
-    pub new_shaders: NewShaders,
     /// "auto" or part of a GPU's name (or its index in the device list).
     pub gpu: String,
     /// Master volume 0-100.
@@ -450,9 +430,7 @@ impl Default for Settings {
             scaling: Scaling::Fit,
             filter: Filter::Smooth,
             hdr: Hdr::Auto,
-            hdr_white: 200,
             frame_cap: FrameCap::Game,
-            new_shaders: NewShaders::Wait,
             gpu: "auto".into(),
             volume: 100,
             language: Language::English,
@@ -465,9 +443,6 @@ impl Default for Settings {
     }
 }
 
-/// The range of `hdr_white` (nits) besides 0.
-pub const HDR_WHITE_MIN: u32 = 80;
-pub const HDR_WHITE_MAX: u32 = 1000;
 
 /// The commented file written on first use.
 pub const TEMPLATE: &str = "\
@@ -494,19 +469,12 @@ vsync = on
 scaling = fit
 # smooth (bilinear) or sharp (nearest pixel) scaling.
 filter = smooth
-# auto = HDR10 when Windows HDR is on, game = also the game's own HDR
-# rendering (experimental), off = always SDR.
+# auto = the game's own HDR when Windows HDR is on, off = always SDR.
 hdr = auto
-# HDR white in nits, 80-1000 (200 is a bright SDR screen). 0 = Windows' SDR
-# content brightness.
-hdr_white = 200
 # game = the game's own 30 fps, 60, 90, 120 or 144 = up to that many fps
 # (needs a fast PC, game speed stays the same), off = no limit (up to 360
 # fps, played far less that way).
 frame_cap = game
-# Effects compile their shaders on first use. wait = a short pause, skip =
-# no pause (the effect may be missing for a moment).
-new_shaders = wait
 # auto (a discrete GPU first) or part of the graphics card's name.
 gpu = auto
 # Master volume, 0-100.
@@ -672,14 +640,9 @@ impl Settings {
                     _ => errs.push(bad("smooth or sharp")),
                 },
                 "hdr" => match lv.as_str() {
-                    "auto" | "on" => s.hdr = Hdr::Auto,
-                    "game" => s.hdr = Hdr::Game,
+                    "auto" | "on" | "game" => s.hdr = Hdr::Auto,
                     "off" => s.hdr = Hdr::Off,
                     _ => errs.push(bad("auto, game or off")),
-                },
-                "hdr_white" => match num(lv.trim_end_matches("nits").trim()).filter(|&n| n == 0 || (HDR_WHITE_MIN..=HDR_WHITE_MAX).contains(&n)) {
-                    Some(n) => s.hdr_white = n,
-                    None => errs.push(bad(&format!("a brightness in nits, {HDR_WHITE_MIN}-{HDR_WHITE_MAX}, or 0 (Windows' SDR content brightness)"))),
                 },
                 "frame_cap" => match lv.as_str() {
                     "game" | "30" => s.frame_cap = FrameCap::Game,
@@ -690,11 +653,8 @@ impl Settings {
                         None => errs.push(bad("game, 60, 90, 120, 144 or off")),
                     },
                 },
-                "new_shaders" => match lv.as_str() {
-                    "wait" => s.new_shaders = NewShaders::Wait,
-                    "skip" => s.new_shaders = NewShaders::Skip,
-                    _ => errs.push(bad("wait or skip")),
-                },
+                // (Of older versions: nothing depends on them any more.)
+                "new_shaders" | "hdr_white" => {}
                 "gpu" => s.gpu = if v.is_empty() { "auto".into() } else { v.to_string() },
                 "volume" => match num(v).filter(|&n| n <= 100) {
                     Some(n) => s.volume = n,
@@ -772,19 +732,13 @@ impl Settings {
         });
         f.set("hdr", match self.hdr {
             Hdr::Auto => "auto",
-            Hdr::Game => "game",
             Hdr::Off => "off",
         });
-        f.set("hdr_white", &self.hdr_white.to_string());
         f.set("frame_cap", &match self.frame_cap {
             FrameCap::Game => "game".to_string(),
             FrameCap::Fps60 => "60".to_string(),
             FrameCap::Fps(n) => n.to_string(),
             FrameCap::Off => "off".to_string(),
-        });
-        f.set("new_shaders", match self.new_shaders {
-            NewShaders::Wait => "wait",
-            NewShaders::Skip => "skip",
         });
         f.set("gpu", &self.gpu);
         f.set("volume", &self.volume.to_string());
@@ -848,19 +802,17 @@ mod tests {
 
     #[test]
     fn hdr_settings() {
-        let (s, errs) = Settings::parse("hdr = off\nhdr_white = 300 nits\n");
-        assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!((s.hdr, s.hdr_white), (Hdr::Off, 300));
-        let (s, errs) = Settings::parse("hdr = on\nhdr_white = 0\n");
-        assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!((s.hdr, s.hdr_white), (Hdr::Auto, 0));
-        assert_eq!(Settings::parse("hdr = game\n").0.hdr, Hdr::Game);
-        assert_eq!(Settings::parse("hdr_white = 20\nhdr = maybe\n").1.len(), 2);
-        // Written and read back.
+        assert_eq!(Settings::parse("hdr = off\n").0.hdr, Hdr::Off);
+        // (Values and lines of older versions.)
+        for (text, want) in [("hdr = on\nhdr_white = 0\n", Hdr::Auto), ("hdr = game\nnew_shaders = skip\n", Hdr::Auto)] {
+            let (s, errs) = Settings::parse(text);
+            assert!(errs.is_empty(), "{errs:?}");
+            assert_eq!(s.hdr, want);
+        }
+        assert_eq!(Settings::parse("hdr = maybe\n").1.len(), 1);
         let mut f = KvFile::parse(TEMPLATE);
-        Settings { hdr: Hdr::Off, hdr_white: 250, ..Settings::default() }.store(&mut f);
-        let (s, _) = Settings::from_kv(&f);
-        assert_eq!((s.hdr, s.hdr_white), (Hdr::Off, 250));
+        Settings { hdr: Hdr::Off, ..Settings::default() }.store(&mut f);
+        assert_eq!(Settings::parse(&f.to_string()).0.hdr, Hdr::Off);
     }
 
     #[test]
@@ -971,7 +923,6 @@ speakers = 9.1
             vsync: VSync::Off,
             filter: Filter::Sharp,
             frame_cap: FrameCap::Fps60,
-            new_shaders: NewShaders::Skip,
             game_dir: Some(PathBuf::from(r"E:\TLG\CUSA03627")),
             close_launcher: true,
             overlays: false,

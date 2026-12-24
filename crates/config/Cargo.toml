@@ -11,3 +11,4 @@ path = "src/lib.rs"
 
 [dependencies]
 aes = "0.8"
+files = { path = "../files" }

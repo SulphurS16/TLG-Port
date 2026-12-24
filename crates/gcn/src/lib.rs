@@ -7,7 +7,6 @@ pub type DetMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDe
 
 pub mod analysis;
 pub mod ops;
-pub mod translate;
 
 use std::fmt::Write;
 

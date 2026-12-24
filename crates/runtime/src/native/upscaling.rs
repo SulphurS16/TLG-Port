@@ -1,4 +1,4 @@
-//! Where DLSS, FSR and XeSS come into the engine's frame. (What they are and how they are called: `crate::gpu::upscale`.)
+//! Where DLSS, FSR and XeSS come into the engine's frame. (What they are and how they are called: `crate::upscale`.)
 //!
 //! The engine finishes each picture a frame late: exposure, bloom, depth of field and all else that is done to the picture of one
 //! frame stand at the beginning of the next one's list, which shows it at its end. Motion and depth exist twice, so those of the
@@ -8,7 +8,7 @@
 
 use super::layer::Layer;
 use super::{device, log, things};
-use crate::gpu::upscale::{self, Inputs, Tex};
+use crate::upscale::{self, Inputs, Tex};
 use frame::{Bound, Resource, TextureDesc, bind};
 use gpu::{Access, Extras, Format, FormatClass, ImageKind, Raw, Region, ViewKind};
 use parking_lot::Mutex;
@@ -68,8 +68,8 @@ pub fn next_frame(l: &mut Layer) {
 
 /// The scene's size and the picture's.
 fn sizes() -> ((u32, u32), (u32, u32)) {
-    let full = crate::gpu::RENDER_SIZE.load(Relaxed);
-    (crate::gpu::scene_size(), ((full >> 32) as u32, full as u32))
+    let full = crate::sizes::RENDER_SIZE.load(Relaxed);
+    (crate::sizes::scene_size(), ((full >> 32) as u32, full as u32))
 }
 
 /// A draw into the scene's surfaces (five or more, the last one motion): whose motion and depth they are.
@@ -77,7 +77,7 @@ pub fn surfaces(l: &mut Layer, motion: &'static Resource, depth: &'static Resour
     if l.upscaling.scenes[0].is_some_and(|s| s.frame == l.frame) || motion.texture.is_none_or(|t| t.format.0 != 34) {
         return;
     }
-    let b = crate::gpu::JITTER.load(Relaxed);
+    let b = crate::sizes::JITTER.load(Relaxed);
     let jitter = if b == 0 { (0.0, 0.0) } else { (f32::from_bits((b >> 32) as u32), f32::from_bits(b as u32)) };
     l.upscaling.scenes = [Some(Scene { frame: l.frame, motion, depth, jitter }), l.upscaling.scenes[0]];
 }

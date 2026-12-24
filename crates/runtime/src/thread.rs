@@ -114,13 +114,11 @@ pub fn dump_threads(why: &str) {
     crate::info!("{s}");
     crate::hle::kernel::equeue::dump();
     crate::hle::kernel::sync::dump_event_flags();
-    crate::gpu::dump_state();
 }
 
 /// Every thread's CPU time (user + kernel) since the previous call, or since
 /// it started, in ms per second of wall time, busiest first and summed by
-/// name (`cpu` control command): who shares the cores and the power budget
-/// with the command processors.
+/// name (`cpu` control command).
 pub fn cpu_report() {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, THREADENTRY32, TH32CS_SNAPTHREAD, Thread32First, Thread32Next};
@@ -230,192 +228,6 @@ pub fn spin_until(limit: std::time::Duration, mut done: impl FnMut() -> bool) ->
     }
 }
 
-/// The CPU sets our GPU threads get while the CCD split is on (`dedicate_core`
-/// with `ccd`); empty while it is off.
-static GPU_SETS: parking_lot::Mutex<Vec<u32>> = parking_lot::Mutex::new(Vec::new());
-
-/// Our GPU threads (`GPU-*` but the graphics CP, `hrtimer`).
-fn gpu_side(name: &str) -> bool {
-    (name.starts_with("GPU-") && name != "GPU-gfx") || name == "hrtimer"
-}
-
-/// A thread of ours named `name` started (`log::set_thread_name`): with the
-/// CCD split on, a GPU thread joins the graphics CP's cache - threads made
-/// after the split took the process default, the title's side.
-pub fn place_by_name(name: &str) {
-    if !gpu_side(name) {
-        return;
-    }
-    let sets = GPU_SETS.lock().clone();
-    if !sets.is_empty() {
-        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadSelectedCpuSets};
-        unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), sets.as_ptr(), sets.len() as u32) };
-    }
-}
-
-/// Gives the calling thread physical core `core` alone (`tune gfx_core`):
-/// it runs on that core's first logical processor and the process's other
-/// threads on every processor but that core's; -1 undoes it. -2 picks the
-/// third of the fastest cores (highest efficiency class: performance cores
-/// on hybrid CPUs; core 0 takes most interrupts), and only when at least 6
-/// logical processors remain for the rest (Falling Bridge on 4 cores / 8
-/// threads: +4.4% fps, the graphics CP's time per frame -20%). Only the
-/// processors the process may run on count. `ccd` (`tune ccd_split`): our
-/// GPU threads (`GPU-*`, `hrtimer`) on the other cores sharing that core's
-/// last-level cache (a CCD on Ryzen), every other thread - the title's
-/// among them - on the cores of the other caches; 1 whenever there are
-/// two caches, -1 when each side has at least 8 logical processors.
-/// Returns what it did.
-pub fn dedicate_core(core: i64, soft: bool, cs_core: i64, ccd: i64) -> String {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, THREADENTRY32, TH32CS_SNAPTHREAD, Thread32First, Thread32Next};
-    use windows_sys::Win32::System::SystemInformation::GetSystemCpuSetInformation;
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, OpenThread, SetProcessDefaultCpuSets, SetThreadSelectedCpuSets, THREAD_SET_LIMITED_INFORMATION};
-    // The process's other threads, as they are now (later ones take the
-    // process default); threads `special` picks by name get `cs` instead
-    // when it is not empty.
-    let others = |sets: &[u32], cs: &[u32], special: &dyn Fn(&str) -> bool| -> u32 {
-        let mut n = 0;
-        unsafe {
-            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-            if snap == INVALID_HANDLE_VALUE {
-                return 0;
-            }
-            let (pid, me) = (GetCurrentProcessId(), GetCurrentThreadId());
-            let mut e: THREADENTRY32 = std::mem::zeroed();
-            e.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
-            let mut ok = Thread32First(snap, &mut e) != 0;
-            while ok {
-                if e.th32OwnerProcessID == pid && e.th32ThreadID != me {
-                    use windows_sys::Win32::System::Threading::{GetThreadDescription, THREAD_QUERY_LIMITED_INFORMATION};
-                    let h = OpenThread(THREAD_SET_LIMITED_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION, 0, e.th32ThreadID);
-                    if !h.is_null() {
-                        let mut use_set = sets;
-                        if !cs.is_empty() {
-                            let mut w: *mut u16 = std::ptr::null_mut();
-                            if GetThreadDescription(h, &mut w) >= 0 && !w.is_null() {
-                                let len = (0..).take_while(|&i| *w.add(i) != 0).count();
-                                let name = String::from_utf16_lossy(std::slice::from_raw_parts(w, len));
-                                windows_sys::Win32::Foundation::LocalFree(w as _);
-                                if special(&name) {
-                                    use_set = cs;
-                                }
-                            }
-                        }
-                        n += (SetThreadSelectedCpuSets(h, if use_set.is_empty() { std::ptr::null() } else { use_set.as_ptr() }, use_set.len() as u32) != 0) as u32;
-                        CloseHandle(h);
-                    }
-                }
-                ok = Thread32Next(snap, &mut e) != 0;
-            }
-            CloseHandle(snap);
-        }
-        n
-    };
-    unsafe {
-        GPU_SETS.lock().clear();
-        if core < 0 && core != -2 {
-            SetThreadSelectedCpuSets(GetCurrentThread(), std::ptr::null(), 0);
-            SetProcessDefaultCpuSets(GetCurrentProcess(), std::ptr::null(), 0);
-            let n = others(&[], &[], &|_| false);
-            return format!("every core shared again ({n} threads)");
-        }
-        let mut len = 0u32;
-        GetSystemCpuSetInformation(std::ptr::null_mut(), 0, &mut len, GetCurrentProcess(), 0);
-        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        if GetSystemCpuSetInformation(buf.as_mut_ptr() as _, len, &mut len, GetCurrentProcess(), 0) == 0 {
-            return "GetSystemCpuSetInformation failed".into();
-        }
-        // SYSTEM_CPU_SET_INFORMATION: Size u32, Type u32, then the CpuSet
-        // fields: Id u32 (+8), Group u16, LogicalProcessorIndex u8 (+14),
-        // CoreIndex u8 (+15), LastLevelCacheIndex, NumaNodeIndex,
-        // EfficiencyClass u8 (+18).
-        let bytes = std::slice::from_raw_parts(buf.as_ptr() as *const u8, len as usize);
-        let mut sets: Vec<(u32, u8, u8, u8, u8)> = Vec::new();
-        let mut at = 0usize;
-        // (Only the processors the process may run on: TLG_CPU_AFFINITY
-        // measures a smaller CPU, and a core outside the mask is no help.)
-        let mask = process_mask();
-        while at + 19 <= bytes.len() {
-            let size = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-            if size < 19 {
-                break;
-            }
-            let id = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap());
-            let group = u16::from_le_bytes(bytes[at + 12..at + 14].try_into().unwrap());
-            // (id, logical processor, core, efficiency class, last-level cache)
-            if group != 0 || mask >> (bytes[at + 14] & 63) & 1 != 0 {
-                sets.push((id, bytes[at + 14], bytes[at + 15], bytes[at + 18], bytes[at + 16]));
-            }
-            at += size;
-        }
-        let mut cores: Vec<u8> = sets.iter().map(|s| s.2).collect();
-        cores.sort_unstable();
-        cores.dedup();
-        let c = if core == -2 {
-            let best = sets.iter().map(|s| s.3).max().unwrap_or(0);
-            let fast: Vec<u8> = cores.iter().copied().filter(|&c| sets.iter().any(|s| s.2 == c && s.3 == best)).collect();
-            let Some(&c) = fast.get(2.min(fast.len().saturating_sub(1))) else { return "no cores listed".into() };
-            if sets.iter().filter(|s| s.2 != c).count() < 6 {
-                return format!("left to Windows ({} logical processors)", sets.len());
-            }
-            c
-        } else {
-            let Some(&c) = cores.get(core as usize) else { return format!("no core {core} ({} cores)", cores.len()) };
-            c
-        };
-        let mine: Vec<u32> = sets.iter().filter(|s| s.2 == c).map(|s| s.0).collect();
-        // (The compute group's core: given, or the one after the graphics CP's.)
-        let cc = match cs_core {
-            -2 => cores.iter().copied().find(|&x| x > c).or(cores.iter().copied().find(|&x| x != c)),
-            n if n >= 0 => cores.get(n as usize).copied().filter(|&x| x != c),
-            _ => None,
-        };
-        let cs: Vec<u32> = cc.map(|cc| sets.iter().filter(|s| s.2 == cc).map(|s| s.0).collect()).unwrap_or_default();
-        let rest: Vec<u32> = sets.iter().filter(|s| s.2 != c && Some(s.2) != cc).map(|s| s.0).collect();
-        if mine.is_empty() || rest.is_empty() {
-            return format!("core {core}: nothing to split");
-        }
-        // (`ccd`: our GPU threads on the graphics CP's cache's other cores,
-        // everything else on the other caches' cores.)
-        let gpu_threads = |n: &str| gpu_side(n);
-        let cs_threads = |n: &str| n.starts_with("GPU-acb") || n == "GPU-complete";
-        let (rest, cs, split) = match sets.iter().find(|s| s.2 == c).map(|s| s.4) {
-            Some(l) if ccd != 0 => {
-                let near: Vec<u32> = sets.iter().filter(|s| s.4 == l && s.2 != c).map(|s| s.0).collect();
-                let far: Vec<u32> = sets.iter().filter(|s| s.4 != l).map(|s| s.0).collect();
-                let min = if ccd == 1 { 1 } else { 8 };
-                if near.len() < min || far.len() < min { (rest, cs, false) } else { (far, near, true) }
-            }
-            _ => (rest, cs, false),
-        };
-        *GPU_SETS.lock() = if split { cs.clone() } else { Vec::new() };
-        let ok1 = if soft {
-            // Anywhere, preferably there.
-            use windows_sys::Win32::System::Kernel::PROCESSOR_NUMBER;
-            use windows_sys::Win32::System::Threading::SetThreadIdealProcessorEx;
-            // (Its own set of every processor: the process default would
-            // leave that core out for it too.)
-            let lp = sets.iter().find(|s| s.0 == mine[0]).map_or(0, |s| s.1);
-            let all: Vec<u32> = sets.iter().map(|s| s.0).collect();
-            let mut ideal = PROCESSOR_NUMBER { Group: 0, Number: lp, Reserved: 0 };
-            SetThreadSelectedCpuSets(GetCurrentThread(), all.as_ptr(), all.len() as u32) != 0 && SetThreadIdealProcessorEx(GetCurrentThread(), &mut ideal, std::ptr::null_mut()) != 0
-        } else {
-            SetThreadSelectedCpuSets(GetCurrentThread(), mine.as_ptr(), 1) != 0
-        };
-        let ok2 = SetProcessDefaultCpuSets(GetCurrentProcess(), rest.as_ptr(), rest.len() as u32) != 0;
-        let n = others(&rest, &cs, if split { &gpu_threads } else { &cs_threads });
-        let lps: Vec<u8> = sets.iter().filter(|s| s.2 == c).map(|s| s.1).collect();
-        let cs_lps: Vec<u8> = if split {
-            sets.iter().filter(|s| cs.contains(&s.0)).map(|s| s.1).collect()
-        } else {
-            sets.iter().filter(|s| Some(s.2) == cc).map(|s| s.1).collect()
-        };
-        let what = if split { "our GPU threads" } else { "compute CPs and completion" };
-        format!("the core of logical processors {lps:?} dedicated{}{}: thread {ok1}, process default {ok2}, {n} other threads on the other {} sets", if soft { " (preferred only)" } else { "" }, if cs.is_empty() { String::new() } else { format!(", {what} on {cs_lps:?}") }, rest.len())
-    }
-}
-
 /// The logical processors of processor group 0 the process may run on (its
 /// affinity mask; all bits when it cannot be read).
 pub fn process_mask() -> u64 {
@@ -428,32 +240,20 @@ pub fn process_mask() -> u64 {
     }
 }
 
-/// Spin-wait defaults for the logical processors the process has (`tune
-/// copy_spin_us`, `rec_spin_us`, `mutex_spins`, `hrt_spin`; their
-/// environment variables still decide). With 8 or fewer, the copy and
-/// record threads poll 50 us for more work instead of 1 ms, contended guest
-/// mutexes spin 400 pauses instead of 4,000 and the high-resolution timers
-/// only sleep: their spinning took processor time the title's threads and
-/// the graphics CP needed. Falling Bridge uncapped on 4 cores / 8 threads
-/// of this PC (TLG_CPU_AFFINITY=ff), four A/B runs: +3.4%, +2.7%, +4.2% fps
-/// with the graphics CP on a core of its own, +1.8% without; on 6 cores / 12
-/// threads -1.8% and on all 24 equal (99th percentile frame 22.9 vs 25.0
-/// ms), so larger CPUs keep spinning. Returns the count.
+/// How long threads wait awake, by how many logical processors the process has (`tune mutex_spins`, `hrt_spin`; their environment variables
+/// still decide). With 8 or fewer, contended guest mutexes spin 400 pauses instead of 4,000 and the high-resolution timers only sleep: waiting
+/// awake took time the game's threads needed there. Returns the count.
 pub fn apply_cpu_budget() -> u32 {
     let n = process_mask().count_ones();
     if n <= 8 {
-        use crate::tune::{COPY_SPIN_US, HRT_SPIN, MUTEX_SPINS, REC_SPIN_US, set_default};
-        set_default(COPY_SPIN_US, 50);
-        set_default(REC_SPIN_US, 50);
+        use crate::tune::{HRT_SPIN, MUTEX_SPINS, set_default};
         set_default(MUTEX_SPINS, 400);
         set_default(HRT_SPIN, 0);
     }
     n
 }
 
-/// Gives the calling host thread above-normal priority: the command
-/// processors, the renderer and its completion thread are the frame's
-/// critical path, while the title's job workers poll their queue lock on
+/// Gives the calling host thread above-normal priority: those the frame waits for, while the game's job workers poll their queue's lock on
 /// every core they get.
 pub fn raise_priority() {
     use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};

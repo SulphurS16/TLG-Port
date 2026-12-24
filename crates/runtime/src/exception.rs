@@ -579,23 +579,6 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
         if code == 0xC0000005 && rec.NumberParameters >= 2 && rec.ExceptionInformation[0] == 1 && handle_watch_fault(&mut *(*info).ContextRecord, rec.ExceptionInformation[1] as u64) {
             return -1;
         }
-        if code == 0xC0000005 && rec.NumberParameters >= 2 {
-            let rip = (*(*info).ContextRecord).Rip;
-            // (Armed cold blocks first: no system call. Lazy write-back
-            // ranges are never armed - cpuwatch.rs, `lazywb::after_write`.)
-            if rec.ExceptionInformation[0] == 1 && crate::gpu::cpuwatch::fault_armed(rec.ExceptionInformation[1] as u64) {
-                return -1;
-            }
-            if crate::gpu::lazywb::fault(rec.ExceptionInformation[1] as u64, rec.ExceptionInformation[0] == 8) {
-                return -1;
-            }
-            if rec.ExceptionInformation[0] == 1 && crate::gpu::cpuwatch::fault(rec.ExceptionInformation[1] as u64) {
-                return -1;
-            }
-            if crate::gpu::wbprobe::fault(rec.ExceptionInformation[1] as u64, rec.ExceptionInformation[0] == 1, rip, || format!("{} [{}]", describe(rip), crate::log::thread_name())) {
-                return -1;
-            }
-        }
         let ctx = &*(*info).ContextRecord;
         let interesting = matches!(
             code,
@@ -640,7 +623,7 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
                 );
                 // (Another program's Vulkan layer: named for the launcher's
                 // error message, which shows the log's errors.)
-                if let Some(l) = crate::gpu::vk::layers::layer_of(&name) {
+                if let Some(l) = crate::layers::layer_of(&name) {
                     crate::log::write(
                         crate::log::Level::Error,
                         format_args!("{name} is another program's overlay ({}, {}). If the game closed, close that program or set overlays = off in settings.txt.", l.name, l.library),

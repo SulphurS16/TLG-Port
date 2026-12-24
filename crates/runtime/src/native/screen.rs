@@ -4,21 +4,40 @@
 use super::layer::Layer;
 use super::patch::{rd, wr};
 use super::{device, log};
-use crate::config::{Filter, Hdr, VSync};
-use crate::gpu::vk::{present as settings, window};
-use crate::hle::libs::videoout::{SHOT_REQUEST, SHOT_SERIES};
+use crate::config::{DisplayMode, Filter, Hdr, VSync};
+use crate::window;
 use frame::{BufferDesc, Cpu, Resource};
-use gpu::{Access, Present, Region, Swapchain};
+use gpu::{Access, Next, Present, Presented, Region, Swapchain};
 use parking_lot::Mutex;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::*};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::*};
+use std::time::{Duration, Instant};
 
 struct Screen {
     chain: Swapchain,
-    /// The window took no image last time (minimized, hidden): not waited for until it does again.
-    shut: bool,
+    /// The window changed: its images are made anew before the next picture.
+    stale: bool,
+    /// The display takes no pictures now (it sleeps, the PC is locked, the window is minimized): frames go on unseen until it does again.
+    asleep: bool,
+    trouble: Trouble,
+    /// How many pictures it has been given.
+    number: u64,
 }
+/// How long a frame waits for an image of the window's before that is so.
+const PATIENCE: Duration = Duration::from_millis(150);
+
+/// Pictures the window refused, one after another. That isn't the card's end: a driver said for 24 s that the device was lost, to a window
+/// that had the screen for itself, and the card worked on all the while (a player of another port). A device that is really
+/// lost shows when something is handed to it.
+#[derive(Default)]
+struct Trouble {
+    row: u32,
+    since: Option<Instant>,
+    tries: u32,
+    next: Option<Instant>,
+}
+/// How long the window may take nothing before the game ends with a message.
+const FOR_GOOD: Duration = Duration::from_secs(120);
 
 static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
 
@@ -26,16 +45,17 @@ static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
 pub fn open(title: &str) -> Result<(), String> {
     let w = window::create(title)?;
     let g = device().gpu;
-    let chain = g.swapchain(g.surface(w.hinstance, w.hwnd)?, size(), mode(), false)?;
+    g.alone_on_screen.store(window::current_mode() == DisplayMode::Fullscreen, Relaxed);
+    let chain = g.swapchain(g.surface_of(w.hinstance, w.hwnd)?, size(), mode(), false, false)?;
     COULD.store(chain.wide, Relaxed);
-    *SCREEN.lock() = Some(Screen { chain, shut: false });
+    *SCREEN.lock() = Some(Screen { chain, stale: false, asleep: false, trouble: Trouble::default(), number: 0 });
     if could_hdr() {
         // (Whether the display is set to HDR can change at any time, and asking takes a while.)
         let watch = || loop {
             WANTED.store(match std::env::var("TLG_HDR").as_deref() {
                 Ok("force") => true,
                 Ok("off") => false,
-                _ => settings::hdr_setting() != Hdr::Off && window::display_hdr().is_some_and(|d| d.enabled),
+                _ => hdr_setting() != Hdr::Off && window::display_hdr().is_some_and(|d| d.enabled),
             }, Relaxed);
             std::thread::sleep(std::time::Duration::from_secs(1));
         };
@@ -85,7 +105,7 @@ fn mode() -> Present {
         Ok("mailbox") => Present::Newest,
         Ok("immediate") => Present::Immediate,
         Ok("fifo") => Present::Wait,
-        _ => match settings::vsync() {
+        _ => match vsync() {
             VSync::On => Present::Wait,
             VSync::Off => Present::Immediate,
             VSync::Fast => Present::Newest,
@@ -99,34 +119,83 @@ pub fn show(picture: &'static Resource, hdr: bool) -> bool {
     let Some(s) = g.as_mut() else { return false };
     match s.show(picture, hdr) {
         Ok(shown) => shown,
-        Err(e) => {
-            log(2, &format!("the window: {e}"));
-            s.chain.stale = true;
-            false
-        }
+        Err(e) => super::gone(&e),
     }
 }
 
 impl Screen {
-    fn show(&mut self, picture: &'static Resource, hdr: bool) -> Result<bool, String> {
-        if window::RESIZED.swap(false, SeqCst) || self.chain.stale || hdr != self.chain.hdr && (self.chain.wide || !hdr) {
-            if !self.chain.resize(size(), mode(), hdr)? {
-                // (Minimized: looked at again with the next frame.)
-                self.chain.stale = true;
-                return Ok(false);
+    /// The window didn't take a picture: its images are made again after three in a row, after longer and longer pauses. An error only once
+    /// it has taken none for good.
+    fn refused(&mut self, e: &str) -> Result<bool, String> {
+        let (t, now) = (&mut self.trouble, Instant::now());
+        t.row += 1;
+        let since = *t.since.get_or_insert(now);
+        if t.row <= 3 || t.row % 300 == 0 {
+            log(1, &format!("the window refuses a picture: {e} ({} in a row)", t.row));
+        }
+        if now - since >= FOR_GOOD {
+            return Err(format!("the window has taken no picture for {} s: {e}", FOR_GOOD.as_secs()));
+        }
+        if t.row >= 3 && t.next.is_none_or(|n| now >= n) {
+            t.tries += 1;
+            t.next = Some(now + Duration::from_secs(1 << t.tries.min(5)));
+            self.stale = true;
+        }
+        Ok(false)
+    }
+
+    /// The window's images made anew. Ok(false): nothing to show pictures on now (minimized: looked at again with the next frame).
+    fn anew(&mut self, hdr: bool) -> Result<bool, String> {
+        let g = device().gpu;
+        if self.chain.surface_lost {
+            let w = window::get().ok_or("no window")?;
+            self.chain.renew(g.surface_of(w.hinstance, w.hwnd)?);
+        }
+        g.alone_on_screen.store(window::current_mode() == DisplayMode::Fullscreen, Relaxed);
+        let there = self.chain.resize(size(), mode(), hdr)?;
+        self.stale = !there;
+        Ok(there)
+    }
+
+    /// The window's next image. None: it gives none now.
+    fn next_image(&mut self, hdr: bool) -> Result<Option<Presented>, String> {
+        for _ in 0..2 {
+            if window::RESIZED.swap(false, SeqCst) || self.stale || hdr != self.chain.hdr && (self.chain.wide || !hdr) {
+                if !self.anew(hdr)? {
+                    return Ok(None);
+                }
+            }
+            match self.chain.acquire(if self.asleep { Duration::ZERO } else { PATIENCE })? {
+                Next::Free(p) => {
+                    if std::mem::take(&mut self.asleep) {
+                        log(0, "the display takes pictures again");
+                    }
+                    return Ok(Some(p));
+                }
+                Next::Changed => self.stale = true,
+                Next::Busy => {
+                    if !std::mem::replace(&mut self.asleep, true) {
+                        log(0, "the display takes no pictures now: the game goes on unseen");
+                    }
+                    return Ok(None);
+                }
             }
         }
-        let Some(p) = self.chain.acquire_within(if self.shut { 0 } else { 100_000_000 })? else {
-            self.shut = !self.chain.stale;
-            return Ok(false);
+        Ok(None)
+    }
+
+    fn show(&mut self, picture: &'static Resource, hdr: bool) -> Result<bool, String> {
+        let mut p = match self.next_image(hdr) {
+            Ok(Some(p)) => p,
+            Ok(None) => return Ok(false),
+            Err(e) => return self.refused(&e),
         };
-        self.shut = false;
         let (from, t) = (picture.image().ok_or("a buffer as the picture")?, picture.texture.ok_or("a buffer as the picture")?);
         let to = &self.chain.images[p.index];
         let (w, h) = (self.chain.width, self.chain.height);
-        let (x0, y0, x1, y1) = settings::dst_rect(t.width, t.height, w, h);
-        let smooth = settings::filter() == Filter::Smooth;
-        device().run_for(&[p.wait], Some(p.signal), |c| {
+        let (x0, y0, x1, y1) = dst_rect(t.width, t.height, w, h);
+        let smooth = filter() == Filter::Smooth;
+        device().run_for(&[], Some(p.signal), |c| {
             c.image(to, Access::Nothing, Access::CopyTo);
             c.barriers();
             if (x0, y0, x1, y1) != (0, 0, w as i32, h as i32) {
@@ -138,12 +207,90 @@ impl Screen {
             c.blit(from, &part([0; 3], [t.width, t.height, 1]), to, &part([x0, y0, 0], [(x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32, 1]), smooth);
             c.image(to, Access::CopyTo, Access::Present);
         })?;
-        if !self.chain.present(p)? {
-            self.chain.stale = true;
+        self.number += 1;
+        p.id = self.number;
+        match self.chain.present(p) {
+            Ok(whole) => {
+                self.stale |= !whole;
+                if self.trouble.row != 0 {
+                    log(0, &format!("the window takes pictures again after {} refused ({} tries)", self.trouble.row, self.trouble.tries));
+                    self.trouble = Trouble::default();
+                }
+                Ok(true)
+            }
+            Err(e) => self.refused(&e),
         }
-        Ok(true)
     }
 }
+
+// --- The settings about it, as they are now -------------------------------------------------------------------------------------
+
+/// Changed on the settings' pages while the game runs (0: as the file has them, else the value + 1).
+static VSYNC: AtomicU8 = AtomicU8::new(0);
+static HDR_WISH: AtomicU8 = AtomicU8::new(0);
+static FILTER: AtomicU8 = AtomicU8::new(0);
+
+pub fn vsync() -> VSync {
+    match VSYNC.load(Relaxed) {
+        1 => VSync::On,
+        2 => VSync::Off,
+        3 => VSync::Fast,
+        _ => crate::config::settings().vsync,
+    }
+}
+fn hdr_setting() -> Hdr {
+    match HDR_WISH.load(Relaxed) {
+        1 => Hdr::Auto,
+        2 => Hdr::Off,
+        _ => crate::config::settings().hdr,
+    }
+}
+fn filter() -> Filter {
+    match FILTER.load(Relaxed) {
+        1 => Filter::Smooth,
+        2 => Filter::Sharp,
+        _ => crate::config::settings().filter,
+    }
+}
+pub fn set_vsync(v: &str) {
+    VSYNC.store(match v { "off" => 2, "fast" => 3, _ => 1 }, Relaxed);
+    window::RESIZED.store(true, SeqCst);
+}
+pub fn set_hdr(v: &str) {
+    HDR_WISH.store(if v == "off" { 2 } else { 1 }, Relaxed);
+}
+pub fn set_filter(v: &str) {
+    FILTER.store(if v == "sharp" { 2 } else { 1 }, Relaxed);
+}
+
+/// Where a picture of `sw` x `sh` goes in a window of `dw` x `dh`: all of it (`scaling = stretch`), or the largest area of its shape in the
+/// middle, the rest black.
+fn dst_rect(sw: u32, sh: u32, dw: u32, dh: u32) -> (i32, i32, i32, i32) {
+    if crate::config::settings().scaling == crate::config::Scaling::Stretch || sw == 0 || sh == 0 {
+        return (0, 0, dw as i32, dh as i32);
+    }
+    fit_rect(sw, sh, dw, dh)
+}
+
+/// A picture up to 1% smaller than the window in each direction is shown point for point, in the middle (1360x764 on a screen of
+/// 1366x768, say).
+fn fit_rect(sw: u32, sh: u32, dw: u32, dh: u32) -> (i32, i32, i32, i32) {
+    if sw <= dw && sh <= dh && (dw - sw) * 100 <= dw && (dh - sh) * 100 <= dh {
+        let (x, y) = ((dw - sw) / 2, (dh - sh) / 2);
+        return (x as i32, y as i32, (x + sw) as i32, (y + sh) as i32);
+    }
+    let (sw, sh, dw, dh) = (sw as u64, sh as u64, dw as u64, dh as u64);
+    let (w, h) = if dw * sh <= dh * sw { (dw, (dw * sh + sw / 2) / sw) } else { ((dh * sw + sh / 2) / sh, dh) };
+    let (x, y) = ((dw - w) / 2, (dh - h) / 2);
+    (x as i32, y as i32, (x + w) as i32, (y + h) as i32)
+}
+
+// --- Pictures for tests ---------------------------------------------------------------------------------------------------------
+
+/// A picture asked for (`shot <name>`), and a series of one frame after another (`shots <name> <n>`): name, how many are left, the next
+/// one's number.
+pub static SHOT_REQUEST: Mutex<Option<String>> = Mutex::new(None);
+pub static SHOT_SERIES: Mutex<Option<(String, u32, u32)>> = Mutex::new(None);
 
 /// A picture of a frame on its way to a file.
 pub struct Shot {
@@ -206,7 +353,7 @@ pub fn write(shots: Vec<Shot>, submission: u64) {
             }
             let path = dir.join(format!("shot_{}.png", s.name));
             let tmp = path.with_extension("png.tmp");
-            if std::fs::write(&tmp, crate::gpu::texdump::png(s.width, s.height, &px)).and_then(|_| std::fs::rename(&tmp, &path)).is_ok() {
+            if std::fs::write(&tmp, crate::png::png(s.width, s.height, &px)).and_then(|_| std::fs::rename(&tmp, &path)).is_ok() {
                 crate::info!("screenshot written: {}", path.display());
             }
             d.bury(s.buffer);
@@ -243,5 +390,23 @@ pub fn until(t: Instant) {
         } else {
             std::hint::spin_loop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_rect;
+
+    #[test]
+    fn fit() {
+        assert_eq!(fit_rect(1920, 1080, 1920, 1080), (0, 0, 1920, 1080));
+        assert_eq!(fit_rect(1920, 1080, 2560, 1440), (0, 0, 2560, 1440));
+        // 16:10: bars above and below; 21:9: at the sides.
+        assert_eq!(fit_rect(1920, 1080, 1920, 1200), (0, 60, 1920, 1140));
+        assert_eq!(fit_rect(1920, 1080, 3440, 1440), (440, 0, 3000, 1440));
+        assert_eq!(fit_rect(1920, 1080, 1280, 1024), (0, 152, 1280, 872));
+        // Nearly the window's size: point for point.
+        assert_eq!(fit_rect(1360, 764, 1366, 768), (3, 2, 1363, 766));
+        assert_eq!(fit_rect(1280, 720, 1366, 768), (0, 0, 1365, 768));
     }
 }

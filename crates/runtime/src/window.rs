@@ -416,6 +416,40 @@ pub struct DisplayHdr {
     pub device: String,
 }
 
+/// Whether a display can show HDR, and whether Windows shows it in HDR now. An ordinary display whose colours Windows manages by itself
+/// (Windows 11's automatic colours) has "advanced colour" on as well and is none: the older question can't tell them apart but by its bit for
+/// that, the newer one says it outright. (From another port, `crates/dsconfig/src/display.rs`.)
+unsafe fn hdr_of(p: &windows_sys::Win32::Devices::Display::DISPLAYCONFIG_PATH_INFO) -> (bool, bool) {
+    use windows_sys::Win32::Devices::Display::*;
+    /// Windows 11 24H2's answer (`DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2`, kind 15).
+    #[repr(C)]
+    struct Newer {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        bits: u32,
+        encoding: i32,
+        per_channel: u32,
+        /// 0 ordinary, 1 wide colours, 2 HDR.
+        mode: i32,
+    }
+    unsafe {
+        let mut n: Newer = std::mem::zeroed();
+        (n.header.r#type, n.header.size) = (15, std::mem::size_of::<Newer>() as u32);
+        (n.header.adapterId, n.header.id) = (p.targetInfo.adapterId, p.targetInfo.id);
+        if DisplayConfigGetDeviceInfo(&mut n.header) == 0 {
+            return (n.bits & 1 << 4 != 0, n.mode == 2);
+        }
+        let mut o: DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO = std::mem::zeroed();
+        (o.header.r#type, o.header.size) = (DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, std::mem::size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32);
+        (o.header.adapterId, o.header.id) = (p.targetInfo.adapterId, p.targetInfo.id);
+        if DisplayConfigGetDeviceInfo(&mut o.header) == 0 { hdr_by(o.Anonymous.value) } else { (false, false) }
+    }
+}
+
+/// The older answer's bits: 0 the display takes it, 1 on, 2 wide colours only, 3 switched off by force.
+fn hdr_by(v: u32) -> (bool, bool) {
+    (v & 1 != 0, v & 0b1110 == 0b0010)
+}
+
 pub fn display_hdr() -> Option<DisplayHdr> {
     use std::mem::{size_of, zeroed};
     use windows_sys::Win32::Devices::Display::*;
@@ -445,15 +479,7 @@ pub fn display_hdr() -> Option<DisplayHdr> {
             if String::from_utf16_lossy(&src.viewGdiDeviceName[..n]).to_ascii_lowercase() != String::from_utf16_lossy(device).to_ascii_lowercase() {
                 continue;
             }
-            let mut ac: DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO = zeroed();
-            ac.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
-            ac.header.size = size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32;
-            ac.header.adapterId = p.targetInfo.adapterId;
-            ac.header.id = p.targetInfo.id;
-            if DisplayConfigGetDeviceInfo(&mut ac.header) != 0 {
-                return None;
-            }
-            let v = ac.Anonymous.value;
+            let (supported, enabled) = hdr_of(p);
             // (SDRWhiteLevel: 1000 = 80 nits.)
             let mut wl: DISPLAYCONFIG_SDR_WHITE_LEVEL = zeroed();
             wl.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
@@ -461,7 +487,7 @@ pub fn display_hdr() -> Option<DisplayHdr> {
             wl.header.adapterId = p.targetInfo.adapterId;
             wl.header.id = p.targetInfo.id;
             let sdr_white = if DisplayConfigGetDeviceInfo(&mut wl.header) == 0 && wl.SDRWhiteLevel > 0 { wl.SDRWhiteLevel as f32 * 80.0 / 1000.0 } else { 80.0 };
-            return Some(DisplayHdr { supported: v & 1 != 0, enabled: v & 2 != 0, sdr_white, device: String::from_utf16_lossy(device) });
+            return Some(DisplayHdr { supported, enabled, sdr_white, device: String::from_utf16_lossy(device) });
         }
     }
     None

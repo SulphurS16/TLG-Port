@@ -137,11 +137,14 @@ pub fn through(number: u64) {
     }
 }
 
-/// Waits until the device has finished a recording. False: it won't.
+/// Waits until the device has finished a recording. False: it was never handed over.
 pub fn finished(number: u64) -> bool {
     match ran(number) {
         Some(0) => true,
-        Some(n) => device().gpu.wait(n),
+        Some(n) => {
+            super::done(n);
+            true
+        }
         None => false,
     }
 }

@@ -1,14 +1,13 @@
 //! The engine's graphics layer, its Direct3D 11 in all but name, function by function into our recorder. Its contexts hold what is
 //! bound; a draw or dispatch reads that as it is at that moment, so nothing has to be followed call by call.
 //!
-//! While both renderers run beside each other (`super::Mode::Beside`), the game's own function runs as well, and feeds the old one.
-//! Alone, only the functions that make and forget objects and copy constants are still the game's: nothing writes the PS4's commands.
+//! Only the functions that make and forget objects and copy constants are still the game's: nothing writes the PS4's commands.
 
 use super::js::{Compute, Dimension, Graphics, Obj, Slots};
 use super::patch::{inside, own, rd, within, wr};
 use super::things::{self, Coded, Held, Shown, What};
 use crate::hle::libs::videoout;
-use super::{alone, frames, js, look, upscaling, on_its_own as single, usable};
+use super::{flow, frames, js, look, upscaling, usable};
 use frame::{Bound, Draw, Program, Recorder, Resource, Targets, Uses, VERTICES, bind};
 use gpu::{Format, Region, View};
 use parking_lot::Mutex;
@@ -30,51 +29,51 @@ own! {
     load_texture(also): 0xc982e0 0x0, fn(u64, u64, u64) -> u64, load_texture;
     destroyed(also): 0x14785d0 0x0, fn(u64), destroyed;
 
-    draw(also): 0x1488220 0x0, fn(u64, u32, u32), draw;
-    draw_indexed(also): 0x148e080 0x0, fn(u64, u32, u32, u32, u32), draw_indexed;
-    draw_instanced(also): 0x148e1d0 0x0, fn(u64, u32, u32, u32, u32), draw_instanced;
-    draw_indirect(also): 0x148e340 0x0, fn(u64, u64, u32), draw_indirect;
+    draw: 0x1488220 0x0, fn(u64, u32, u32), draw;
+    draw_indexed: 0x148e080 0x0, fn(u64, u32, u32, u32, u32), draw_indexed;
+    draw_instanced: 0x148e1d0 0x0, fn(u64, u32, u32, u32, u32), draw_instanced;
+    draw_indirect: 0x148e340 0x0, fn(u64, u64, u32), draw_indirect;
     draw_batch(also): 0xc71680 0x0, fn(u64, u64, u64, u64, u64, u64, u64, u64, u64), draw_batch;
-    clear_target(also): 0x1483380 0x0, fn(u64, u64, u64), clear_target;
-    clear_depth(also): 0x14860c0 0x0, fn(u64, u64, u32, u32, f32), clear_depth;
+    clear_target: 0x1483380 0x0, fn(u64, u64, u64), clear_target;
+    clear_depth: 0x14860c0 0x0, fn(u64, u64, u32, u32, f32), clear_depth;
 
-    dispatch_wait(also): 0x1479810 0x0, fn(u64, u32, u32, u32), dispatch_wait;
-    dispatch(also): 0x147e340 0x0, fn(u64, u32, u32, u32), dispatch;
-    dispatch_indirect(also): 0x148dec0 0x0, fn(u64, u64, u32), dispatch_indirect;
-    async_dispatch_wait(also): 0x146f5f0 0x0, fn(u64, u32, u32, u32), async_dispatch_wait;
-    async_dispatch(also): 0x14711c0 0x0, fn(u64, u32, u32, u32), async_dispatch;
-    copy_count(also): 0x147e770 0x0, fn(u64, u64, u64, u64), copy_count;
-    async_copy_count(also): 0x1471530 0x0, fn(u64, u64, u64), async_copy_count;
+    dispatch_wait: 0x1479810 0x0, fn(u64, u32, u32, u32), dispatch_wait;
+    dispatch: 0x147e340 0x0, fn(u64, u32, u32, u32), dispatch;
+    dispatch_indirect: 0x148dec0 0x0, fn(u64, u64, u32), dispatch_indirect;
+    async_dispatch_wait: 0x146f5f0 0x0, fn(u64, u32, u32, u32), async_dispatch_wait;
+    async_dispatch: 0x14711c0 0x0, fn(u64, u32, u32, u32), async_dispatch;
+    copy_count: 0x147e770 0x0, fn(u64, u64, u64, u64), copy_count;
+    async_copy_count: 0x1471530 0x0, fn(u64, u64, u64), async_copy_count;
 
-    copy_part(also): 0x147eb00 0x0, fn(u64, u64, u32, u64, u32), copy_part;
-    async_copy(also): 0x14717c0 0x0, fn(u64, u64, u64), async_copy;
-    copy_depth(also): 0x148e800 0x0, fn(u64, u64, u64), copy_depth;
-    copy_bytes(also): 0x1480b70 0x0, fn(u64, u64, u64, u32), copy_bytes;
-    async_copy_bytes(also): 0x1473340 0x0, fn(u64, u64, u64, u32), async_copy_bytes;
-    map(also): 0x147f990 0x0, fn(u64, u64, u32, u32, u32, u32, u64) -> u64, map;
+    copy_part: 0x147eb00 0x0, fn(u64, u64, u32, u64, u32), copy_part;
+    async_copy: 0x14717c0 0x0, fn(u64, u64, u64), async_copy;
+    copy_depth: 0x148e800 0x0, fn(u64, u64, u64), copy_depth;
+    copy_bytes: 0x1480b70 0x0, fn(u64, u64, u64, u32), copy_bytes;
+    async_copy_bytes: 0x1473340 0x0, fn(u64, u64, u64, u32), async_copy_bytes;
+    map: 0x147f990 0x0, fn(u64, u64, u32, u32, u32, u32, u64) -> u64, map;
     async_map(also): 0x1473600 0x0, fn(u64, u64), async_map;
     compute_map(also): 0x1471ce0 0x0, fn(u64, u64, u32, u32, u32, u64) -> u64, compute_map;
     compute_map_sized(also): 0x1471e00 0x0, fn(u64, u64, u32, u32, u32, u32, u64) -> u64, compute_map_sized;
-    wait_for_compute(also): 0x1473180 0x0, fn(u64), wait_for_compute;
+    wait_for_compute: 0x1473180 0x0, fn(u64), wait_for_compute;
     update(also): 0x1480f90 0x0, fn(u64, u64, u32, u64, u64), update;
 
-    present(also): 0xc4dfa0 0x0, fn(u64, u64), present;
+    present: 0xc4dfa0 0x0, fn(u64, u64), present;
 
     before_frame(also): 0xc49540 0x0, fn(u64, u64, u32), before_frame;
     take_back(also): 0xc4c570 0x0, fn(u64, u64), take_back;
     copy_whole(also): 0x147e860 0x0, fn(u64, u64, u64), copy_whole;
     create_unordered_view(also): 0x14999e0 0x0, fn(u64, u64, u64) -> u64, create_unordered_view;
     create_shader_view(also): 0x1493620 0x0, fn(u64, u64, u64) -> u64, create_shader_view;
-    prepare_draw(also): 0x1488580 0x0, fn(u64, u32, u32) -> u64, prepare_draw;
-    commit_draw(also): 0x14a4ab0 0x0, fn(u64), commit_draw;
-    decompress(also): 0x147c680 0x0, fn(u64, u64), decompress;
-    flush(also): 0x147b920 0x0, fn(u64, u32), flush;
-    wait_work(also): 0x147e510 0x0, fn(u64), wait_work;
-    async_wait_work(also): 0x14712d0 0x0, fn(u64), async_wait_work;
-    wait_resource(also): 0x1479db0 0x0, fn(u64, u64), wait_resource;
-    wait_fence(also): 0x1480e20 0x0, fn(u64, u64), wait_fence;
-    async_wait_fence(also): 0x1472050 0x0, fn(u64, u64), async_wait_fence;
-    submit_compute(also): 0x1472ed0 0x0, fn(u64, u64), submit_compute;
+    prepare_draw: 0x1488580 0x0, fn(u64, u32, u32) -> u64, prepare_draw;
+    commit_draw: 0x14a4ab0 0x0, fn(u64), commit_draw;
+    decompress: 0x147c680 0x0, fn(u64, u64), decompress;
+    flush: 0x147b920 0x0, fn(u64, u32), flush;
+    wait_work: 0x147e510 0x0, fn(u64), wait_work;
+    async_wait_work: 0x14712d0 0x0, fn(u64), async_wait_work;
+    wait_resource: 0x1479db0 0x0, fn(u64, u64), wait_resource;
+    wait_fence: 0x1480e20 0x0, fn(u64, u64), wait_fence;
+    async_wait_fence: 0x1472050 0x0, fn(u64, u64), async_wait_fence;
+    submit_compute: 0x1472ed0 0x0, fn(u64, u64), submit_compute;
 }
 
 /// Where the engine keeps its device.
@@ -107,13 +106,11 @@ pub struct Layer {
     waits: bool,
 }
 
-/// Since the start: draws and dispatches recorded, draws only the engine or only we made, buffers written by the processor.
+/// Since the start: draws and dispatches recorded, buffers written by the processor.
 #[derive(Default, Clone, Copy)]
 pub struct Counts {
     pub draws: u64,
     pub dispatches: u64,
-    pub only_theirs: u64,
-    pub only_ours: u64,
     pub maps: u64,
     pub map_bytes: u64,
     pub copies: u64,
@@ -122,16 +119,16 @@ pub struct Counts {
 impl Counts {
     /// Those of both recordings.
     pub fn and(&self, o: &Counts) -> Counts {
-        Counts { draws: self.draws + o.draws, dispatches: self.dispatches + o.dispatches, only_theirs: self.only_theirs, only_ours: self.only_ours, maps: self.maps + o.maps, map_bytes: self.map_bytes + o.map_bytes, copies: self.copies + o.copies }
+        Counts { draws: self.draws + o.draws, dispatches: self.dispatches + o.dispatches, maps: self.maps + o.maps, map_bytes: self.map_bytes + o.map_bytes, copies: self.copies + o.copies }
     }
 }
 
 static LAYERS: [Mutex<Option<Layer>>; 2] = [const { Mutex::new(None) }; 2];
 
-/// Which recording a context of the engine's goes to. Beside the old renderer all is one, in the order of the calls.
+/// Which recording a context of the engine's goes to.
 fn lane(context: u64) -> usize {
     // SAFETY: the engine's device, and the context it keeps for work outside of frames.
-    (single() && context == unsafe { rd::<u64>(rd::<u64>(super::patch::base() + DEVICE) + OUTSIDE) }) as usize
+    (context == unsafe { rd::<u64>(rd::<u64>(super::patch::base() + DEVICE) + OUTSIDE) }) as usize
 }
 const OUTSIDE: u64 = 0x30258;
 
@@ -443,26 +440,24 @@ impl Layer {
         }
         let (mut viewport, mut scissor) = c.viewport();
         let topology = c.topology().ok_or("a topology nobody knows")?;
-        if crate::gpu::ui_area_active() && topology == gpu::Topology::Triangles && targets.depth.is_none() && targets.colors[0].is_some_and(|t| videoout::is_display_buffer(t.resource.name.load(Relaxed))) {
+        if crate::sizes::ui_area_active() && topology == gpu::Topology::Triangles && targets.depth.is_none() && targets.colors[0].is_some_and(|t| videoout::is_display_buffer(t.resource.name.load(Relaxed))) {
             let size = targets.colors[0].map_or([1; 3], |t| t.resource.texture.map_or([1; 3], |x| x.size(0)));
             (viewport, scissor) = interface(viewport, scissor, size[0] as f32, size[1] as f32);
         }
-        if single() {
-            if let (Some(m), Some(z), true) = (targets.colors[4..].iter().flatten().last(), targets.depth, targets.colors[4].is_some()) {
-                upscaling::surfaces(self, m.resource, z.resource);
-            }
-            if role == upscaling::Role::Sprite && targets.depth.is_none() {
-                if let (Some(t), Some(p)) = (targets.colors[0], upscaling::first_texture(c.slots(1).resources, 0)) {
-                    if videoout::is_display_buffer(t.resource.name.load(Relaxed)) && upscaling::scales(self, p, t.resource) {
-                        return Ok(());
-                    }
+        if let (Some(m), Some(z), true) = (targets.colors[4..].iter().flatten().last(), targets.depth, targets.colors[4].is_some()) {
+            upscaling::surfaces(self, m.resource, z.resource);
+        }
+        if role == upscaling::Role::Sprite && targets.depth.is_none() {
+            if let (Some(t), Some(p)) = (targets.colors[0], upscaling::first_texture(c.slots(1).resources, 0)) {
+                if videoout::is_display_buffer(t.resource.name.load(Relaxed)) && upscaling::scales(self, p, t.resource) {
+                    return Ok(());
                 }
             }
-            // (The scene's own draws shift by a part of a texel from frame to frame while an upscaler is at work.)
-            if targets.depth.is_some() {
-                if let Some((x, y)) = crate::gpu::scene_jitter(viewport.width, viewport.height, raster.depth_test) {
-                    (viewport.x, viewport.y) = (viewport.x + x, viewport.y + y);
-                }
+        }
+        // (The scene's own draws shift by a part of a texel from frame to frame while an upscaler is at work.)
+        if targets.depth.is_some() {
+            if let Some((x, y)) = crate::sizes::scene_jitter(viewport.width, viewport.height, raster.depth_test) {
+                (viewport.x, viewport.y) = (viewport.x + x, viewport.y + y);
             }
         }
         self.note(|l| {
@@ -502,7 +497,7 @@ impl Layer {
 
     fn dispatch(&mut self, s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>) -> Result<(), String> {
         let coded = coded(program.ok_or("no program")?)?;
-        if coded.role == upscaling::Role::Brightness && single() {
+        if coded.role == upscaling::Role::Brightness {
             if let Some(light) = upscaling::first_texture(s.resources, 0) {
                 upscaling::scene_done(self, light);
             }
@@ -520,11 +515,6 @@ impl Layer {
         for u in self.uses.iter().filter(|u| u.writes) {
             if let Some((h, _)) = things::at(u.resource.name.load(Relaxed)) {
                 h.written.store(true, Relaxed);
-                if look::WATCH.load(Relaxed) != 0 {
-                    if let Some(w) = look::WRITERS.lock().as_mut() {
-                        w.insert(h.memory, p.name.clone());
-                    }
-                }
             }
         }
         let indirect = match indirect {
@@ -688,11 +678,10 @@ impl Layer {
         let source = things::at(from).and_then(|(b, f)| Some((b, b.get()?, f)));
         // (The engine moves what it has loaded from files to other memory, to keep that in one piece.)
         a.filled.store(true, Release);
-        a.sum.store(0, Relaxed);
         if let Some((b, ..)) = source {
             b.ready()?;
         }
-        if single() && a.desc.dimension == Dimension::Buffer {
+        if a.desc.dimension == Dimension::Buffer {
             // SAFETY: both are the engine's memory, as many bytes as it says, whole by now.
             unsafe { std::ptr::copy(from as *const u8, to as *mut u8, size as usize) };
         }
@@ -728,7 +717,7 @@ impl Layer {
 /// The game's interface (menus, prompts, subtitles) is lists of triangles drawn over the finished picture. It goes into an area of its
 /// own there: the size chosen for it, and 16:9 on wider pictures.
 fn interface(v: gpu::Viewport, s: gpu::Rect, w: f32, h: f32) -> (gpu::Viewport, gpu::Rect) {
-    let (ax, ay, aw, ah) = crate::gpu::ui_area(w, h);
+    let (ax, ay, aw, ah) = crate::sizes::ui_area(w, h);
     let (kx, ky) = (aw / w, ah / h);
     let at = |x: i32, a: f32, k: f32| (a + x as f32 * k).round() as i32;
     let (x0, y0) = (at(s.x, ax, kx).max(0), at(s.y, ay, ky).max(0));
@@ -772,7 +761,7 @@ fn loaded(h: &Held) {
 /// first draws with them. That can be in the middle of recording, so they are looked at after the frame.
 static MET: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 pub fn met(h: &Held) {
-    if single() && ours(h).is_some() {
+    if ours(h).is_some() {
         MET.lock().push(h.memory);
     }
 }
@@ -915,91 +904,48 @@ extern "sysv64" fn destroyed(o: u64) {
 }
 
 thread_local! {
-    /// The engine's function has written its draw.
-    static EMITTED: Cell<bool> = const { Cell::new(false) };
     /// The context a batch is being drawn through, whose draws the engine writes past its own layer.
     static BATCH: Cell<u64> = const { Cell::new(0) };
 }
 
-/// The game's library calls wrote a draw: those of a batch come only this way.
+/// The game's library is asked for a draw: those of a batch come only this way.
 pub fn emitted(count: u32) {
-    EMITTED.set(true);
     let c = BATCH.get();
-    if c != 0 && !inside() {
+    if c != 0 {
         let g = Graphics(c);
         record("a batch", |l| l.draw(g, Amount::Plain { count, instances: g.instances(), first: 0 }));
     }
 }
 
-/// The game's library calls wrote a dispatch: if none of the functions above did it, it goes past us.
+/// It is asked for a dispatch: that goes past us.
 pub fn emitted_dispatch() {
-    if usable() && !inside() {
+    if usable() {
         let who = super::patch::callers(8);
         with(|l| l.say(format!("a dispatch past the layer, from {who:x?}")));
     }
 }
 
-/// The game's own function for the old renderer's sake, where that still draws.
-#[inline]
-fn theirs(f: impl FnOnce()) {
-    if !single() {
-        let _w = within();
-        f();
-    }
+/// The engine gets a draw of a batch ready, which it then writes itself: the words of that go nowhere.
+extern "sysv64" fn prepare_draw(_c: u64, _a: u32, _b: u32) -> u64 {
+    1
 }
+extern "sysv64" fn commit_draw(_c: u64) {}
 
-/// The engine gets a draw of a batch ready, which it then writes itself.
-extern "sysv64" fn prepare_draw(c: u64, a: u32, b: u32) -> u64 {
-    if single() { 1 } else { own::prepare_draw()(c, a, b) }
+/// (A draw whose program names an empty slot is none: the engine leaves it out too.)
+fn drawn(c: u64, amount: Amount) {
+    record("left out", |l| l.draw(Graphics(c), amount));
 }
-extern "sysv64" fn commit_draw(c: u64) {
-    if !single() {
-        own::commit_draw()(c);
-    }
-}
-
-/// Runs the engine's own draw, then ours if it drew.
-fn drawn(theirs: impl FnOnce(), c: u64, amount: Amount) {
-    if single() {
-        // (A draw whose program names an empty slot is none: the engine leaves it out too.)
-        return record("left out", |l| l.draw(Graphics(c), amount));
-    }
-    if inside() {
-        return theirs();
-    }
-    EMITTED.set(false);
-    {
-        let _w = within();
-        theirs();
-    }
-    let they = EMITTED.get();
-    if !usable() {
-        return;
-    }
-    with(|l| match (they, l.draw(Graphics(c), amount)) {
-        (true, Err(e)) => {
-            l.counts.only_theirs += 1;
-            l.say(format!("a draw left out: {e}"));
-        }
-        (false, Ok(())) => {
-            l.counts.only_ours += 1;
-            l.say("a draw the engine left out".into());
-        }
-        _ => {}
-    });
-}
-
 extern "sysv64" fn draw(c: u64, count: u32, first: u32) {
-    drawn(|| own::draw()(c, count, first), c, Amount::Plain { count, instances: 1, first });
+    drawn(c, Amount::Plain { count, instances: 1, first });
 }
-extern "sysv64" fn draw_indexed(c: u64, count: u32, first: u32, base: u32, x: u32) {
-    drawn(|| own::draw_indexed()(c, count, first, base, x), c, Amount::Indexed { count, instances: 1, first, base });
+extern "sysv64" fn draw_indexed(c: u64, count: u32, first: u32, base: u32, _x: u32) {
+    drawn(c, Amount::Indexed { count, instances: 1, first, base });
 }
 extern "sysv64" fn draw_instanced(c: u64, count: u32, instances: u32, first: u32, base: u32) {
-    drawn(|| own::draw_instanced()(c, count, instances, first, base), c, Amount::Indexed { count, instances, first, base });
+    drawn(c, Amount::Indexed { count, instances, first, base });
 }
 extern "sysv64" fn draw_indirect(c: u64, buffer: u64, offset: u32) {
-    drawn(|| own::draw_indirect()(c, buffer, offset), c, Amount::Indirect { buffer: Obj(buffer), offset });
+    drawn(c, Amount::Indirect { buffer: Obj(buffer), offset });
 }
 #[allow(clippy::too_many_arguments)]
 extern "sysv64" fn draw_batch(renderer: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64) {
@@ -1009,41 +955,32 @@ extern "sysv64" fn draw_batch(renderer: u64, b: u64, c: u64, d: u64, e: u64, f: 
     BATCH.set(old);
 }
 
-extern "sysv64" fn clear_target(c: u64, view: u64, color: u64) {
-    if !inside() {
-        // SAFETY: four floats.
-        let k: [f32; 4] = unsafe { rd(color) };
-        record("a clear", |l| {
-            let What::Target(t, ..) = &things::of(Obj(view)).what else { return Err("a target that can't be had".into()) };
-            l.note(|_| format!("clear {:x}.{} {k:?}", t.resource.name.load(Relaxed), t.mip));
-            l.rec.clear(*t, Some(k), None, None);
-            Ok(())
-        });
-    }
-    theirs(|| own::clear_target()(c, view, color));
+extern "sysv64" fn clear_target(_c: u64, view: u64, color: u64) {
+    // SAFETY: four floats.
+    let k: [f32; 4] = unsafe { rd(color) };
+    record("a clear", |l| {
+        let What::Target(t, ..) = &things::of(Obj(view)).what else { return Err("a target that can't be had".into()) };
+        l.note(|_| format!("clear {:x}.{} {k:?}", t.resource.name.load(Relaxed), t.mip));
+        l.rec.clear(*t, Some(k), None, None);
+        Ok(())
+    });
 }
-extern "sysv64" fn clear_depth(c: u64, view: u64, flags: u32, stencil: u32, depth: f32) {
-    if !inside() {
-        record("a clear", |l| {
-            let What::Target(t, ..) = &things::of(Obj(view)).what else { return Err("a target that can't be had".into()) };
-            l.note(|_| format!("clear {:x}.{} depth {depth} stencil {} of {flags}", t.resource.name.load(Relaxed), t.mip, stencil & 255));
-            l.rec.clear(*t, None, (flags & 1 != 0).then_some(depth), (flags & 2 != 0).then_some(stencil as u8));
-            Ok(())
-        });
-    }
-    theirs(|| own::clear_depth()(c, view, flags, stencil, depth));
+extern "sysv64" fn clear_depth(_c: u64, view: u64, flags: u32, stencil: u32, depth: f32) {
+    record("a clear", |l| {
+        let What::Target(t, ..) = &things::of(Obj(view)).what else { return Err("a target that can't be had".into()) };
+        l.note(|_| format!("clear {:x}.{} depth {depth} stencil {} of {flags}", t.resource.name.load(Relaxed), t.mip, stencil & 255));
+        l.rec.clear(*t, None, (flags & 1 != 0).then_some(depth), (flags & 2 != 0).then_some(stencil as u8));
+        Ok(())
+    });
 }
 
-/// Ours first: the engine forgets the counts a dispatch began with.
 fn dispatched(lane: usize, s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>, waits: bool) {
-    if !inside() && (indirect.is_some() || groups[0] != 0) {
+    if indirect.is_some() || groups[0] != 0 {
         record_in(lane, "a dispatch", |l| {
             l.waits = waits;
             l.dispatch(s, program, groups, indirect)
         });
-        if single() {
-            noted(s, program);
-        }
+        noted(s, program);
     }
 }
 
@@ -1066,31 +1003,23 @@ fn noted(s: Slots, program: Option<Obj>) {
 }
 extern "sysv64" fn dispatch_wait(c: u64, x: u32, y: u32, z: u32) {
     dispatched(0, Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None, true);
-    theirs(|| own::dispatch_wait()(c, x, y, z));
 }
 extern "sysv64" fn dispatch(c: u64, x: u32, y: u32, z: u32) {
     dispatched(0, Graphics(c).slots(5), Graphics(c).compute(), [x, y, z], None, false);
-    theirs(|| own::dispatch()(c, x, y, z));
 }
 extern "sysv64" fn dispatch_indirect(c: u64, buffer: u64, offset: u32) {
     dispatched(0, Graphics(c).slots(5), Graphics(c).compute(), [0; 3], Some((Obj(buffer), offset)), false);
-    theirs(|| own::dispatch_indirect()(c, buffer, offset));
 }
 extern "sysv64" fn async_dispatch_wait(c: u64, x: u32, y: u32, z: u32) {
     dispatched(lane(c), Compute(c).slots(), Compute(c).program(), [x, y, z], None, true);
-    theirs(|| own::async_dispatch_wait()(c, x, y, z));
 }
 extern "sysv64" fn async_dispatch(c: u64, x: u32, y: u32, z: u32) {
     dispatched(lane(c), Compute(c).slots(), Compute(c).program(), [x, y, z], None, false);
-    theirs(|| own::async_dispatch()(c, x, y, z));
 }
 
 /// The number of elements appended through a view, into the first word of a buffer. A view not yet used, and one whose count is
 /// to begin anew, have the count they begin with.
 fn counted(lane: usize, counters: u64, to: u64, view: u64) {
-    if inside() {
-        return;
-    }
     record_in(lane, "a count", |l| {
         let x = held(Obj(to))?;
         let r = l.target(x).ok_or("a count into constants")?;
@@ -1111,13 +1040,11 @@ fn counted(lane: usize, counters: u64, to: u64, view: u64) {
         Ok(())
     });
 }
-extern "sysv64" fn copy_count(c: u64, to: u64, x: u64, view: u64) {
+extern "sysv64" fn copy_count(c: u64, to: u64, _x: u64, view: u64) {
     counted(0, c + 0x20D8, to, view);
-    theirs(|| own::copy_count()(c, to, x, view));
 }
 extern "sysv64" fn async_copy_count(c: u64, to: u64, view: u64) {
     counted(lane(c), c + 0x2158, to, view);
-    theirs(|| own::async_copy_count()(c, to, view));
 }
 
 /// The whole of a resource. The engine's own function refuses a buffer of another size and goes on as if it had copied: a mesh that has
@@ -1126,7 +1053,7 @@ extern "sysv64" fn async_copy_count(c: u64, to: u64, view: u64) {
 extern "sysv64" fn copy_whole(c: u64, to: u64, from: u64) {
     let (a, b) = (js::Resource::of(Obj(to)), js::Resource::of(Obj(from)));
     match (a, b) {
-        (Some(x), Some(y)) if single() && to != from && x.dimension == Dimension::Buffer && y.dimension == Dimension::Buffer => {
+        (Some(x), Some(y)) if to != from && x.dimension == Dimension::Buffer && y.dimension == Dimension::Buffer => {
             if x.width != y.width {
                 record("a copy between sizes", |l| {
                     l.say(format!("a copy between buffers of {} and {} bytes", y.width, x.width));
@@ -1171,44 +1098,29 @@ extern "sysv64" fn create_shader_view(resource: u64, view: u64, out: u64) -> u64
     own::create_shader_view()(resource, view, out)
 }
 
-extern "sysv64" fn copy_part(c: u64, to: u64, to_part: u32, from: u64, from_part: u32) {
-    if !inside() {
-        record("a copy", |l| l.copy(Obj(to), to_part, Obj(from), from_part));
-    }
-    theirs(|| own::copy_part()(c, to, to_part, from, from_part));
+extern "sysv64" fn copy_part(_c: u64, to: u64, to_part: u32, from: u64, from_part: u32) {
+    record("a copy", |l| l.copy(Obj(to), to_part, Obj(from), from_part));
 }
 extern "sysv64" fn async_copy(c: u64, to: u64, from: u64) {
-    if !inside() {
-        record_in(lane(c), "a copy", |l| l.copy(Obj(to), 0, Obj(from), 0));
-    }
-    theirs(|| own::async_copy()(c, to, from));
+    record_in(lane(c), "a copy", |l| l.copy(Obj(to), 0, Obj(from), 0));
 }
-extern "sysv64" fn copy_depth(c: u64, to: u64, from: u64) {
-    if !inside() {
-        record("a copy of depth", |l| l.copy(Obj(to), 0, Obj(from), 0));
-    }
-    theirs(|| own::copy_depth()(c, to, from));
+extern "sysv64" fn copy_depth(_c: u64, to: u64, from: u64) {
+    record("a copy of depth", |l| l.copy(Obj(to), 0, Obj(from), 0));
 }
-extern "sysv64" fn copy_bytes(w: u64, to: u64, from: u64, size: u32) {
-    if !inside() {
-        record("a copy of bytes", |l| l.bytes(to, from, size));
-    }
-    theirs(|| own::copy_bytes()(w, to, from, size));
+extern "sysv64" fn copy_bytes(_w: u64, to: u64, from: u64, size: u32) {
+    record("a copy of bytes", |l| l.bytes(to, from, size));
 }
 extern "sysv64" fn async_copy_bytes(w: u64, to: u64, from: u64, size: u32) {
-    if !inside() {
-        // (Images go with the drawing: the other queue has nothing to do with them.)
-        let buffer = things::at(to).is_some_and(|(h, _)| h.desc.dimension == Dimension::Buffer);
-        record_in(if buffer { lane(w) } else { 0 }, "a copy of bytes", |l| l.bytes(to, from, size));
-        if !buffer {
-            crate::pc_files::moved(from, to);
-            crate::pc_prompts::moved(from, to);
-            if let Some((h, 0)) = things::at(to) {
-                met(h);
-            }
+    // (Images go with the drawing: the other queue has nothing to do with them.)
+    let buffer = things::at(to).is_some_and(|(h, _)| h.desc.dimension == Dimension::Buffer);
+    record_in(if buffer { lane(w) } else { 0 }, "a copy of bytes", |l| l.bytes(to, from, size));
+    if !buffer {
+        crate::pc_files::moved(from, to);
+        crate::pc_prompts::moved(from, to);
+        if let Some((h, 0)) = things::at(to) {
+            met(h);
         }
     }
-    theirs(|| own::async_copy_bytes()(w, to, from, size));
 }
 
 /// How a resource is mapped: to be read.
@@ -1243,46 +1155,35 @@ fn answer(what: &str, out: u64, f: impl FnOnce(&mut Layer) -> Result<(u64, u32, 
     if at == 0 { 0xFFFF_FFFE } else { 0 }
 }
 
-extern "sysv64" fn map(c: u64, o: u64, part: u32, how: u32, flags: u32, bytes: u32, out: u64) -> u64 {
-    if single() {
-        if how == READ && js::Resource::of(Obj(o)).is_some_and(|d| d.cpu & js::usage::CPU_READ != 0) {
-            return answer("a map to read", out, |l| l.read(Obj(o), part));
-        }
-        return answer("a map", out, |l| l.give(Obj(o), part, how == GOES_ON, bytes));
+extern "sysv64" fn map(_c: u64, o: u64, part: u32, how: u32, _flags: u32, bytes: u32, out: u64) -> u64 {
+    if how == READ && js::Resource::of(Obj(o)).is_some_and(|d| d.cpu & js::usage::CPU_READ != 0) {
+        return answer("a map to read", out, |l| l.read(Obj(o), part));
     }
-    let w = within();
-    let r = own::map()(c, o, part, how, flags, bytes, out);
-    if !w.nested() && how != READ {
-        mapped(0, o, part, out, bytes);
-    } else if !w.nested() {
-        look::census("read", o, std::time::Duration::ZERO);
-    }
-    r
+    answer("a map", out, |l| l.give(Obj(o), part, how == GOES_ON, bytes))
 }
+/// Memory of the engine's own for new contents, or what the device wrote. Only the work outside of frames asks this way.
 extern "sysv64" fn async_map(o: u64, out: u64) {
-    if single() && js::Resource::of(Obj(o)).is_some_and(|d| d.cpu & js::usage::CPU_READ != 0) {
+    let d = js::Resource::of(Obj(o));
+    if d.is_some_and(|d| d.cpu & js::usage::CPU_READ != 0) {
         answer("a map to read", out, |l| l.read(Obj(o), 0));
         return;
     }
     own::async_map()(o, out);
     // (Nothing says what for. What the processor may only write is written.)
-    if !inside() && usable() && js::Resource::of(Obj(o)).is_some_and(|d| d.cpu != 0 && d.cpu & js::usage::CPU_READ == 0) {
-        // (Only the work outside of frames writes this way.)
-        mapped(single() as usize, o, 0, out, 0);
-    } else if !inside() {
-        look::census("read", o, std::time::Duration::ZERO);
+    if usable() && d.is_some_and(|d| d.cpu != 0) {
+        mapped(1, o, 0, out, 0);
     }
 }
 extern "sysv64" fn compute_map(c: u64, o: u64, part: u32, how: u32, flags: u32, out: u64) -> u64 {
     let r = own::compute_map()(c, o, part, how, flags, out);
-    if !inside() && how != READ {
+    if how != READ {
         mapped(lane(c), o, part, out, 0);
     }
     r
 }
 extern "sysv64" fn compute_map_sized(c: u64, o: u64, part: u32, how: u32, flags: u32, bytes: u32, out: u64) -> u64 {
     let r = own::compute_map_sized()(c, o, part, how, flags, bytes, out);
-    if !inside() && how != READ {
+    if how != READ {
         mapped(lane(c), o, part, out, bytes);
     }
     r
@@ -1290,8 +1191,8 @@ extern "sysv64" fn compute_map_sized(c: u64, o: u64, part: u32, how: u32, flags:
 /// New contents for a texture's part, as tight rows. (Constants get a new piece of the frame's memory, which their descriptor then
 /// points to: nothing to do for them.)
 extern "sysv64" fn update(c: u64, o: u64, part: u32, area: u64, data: u64) {
-    if !inside() && usable() && js::Resource::of(Obj(o)).is_some_and(|d| d.dimension != Dimension::Buffer) {
-        record("an update", |l| {
+    if usable() && js::Resource::of(Obj(o)).is_some_and(|d| d.dimension != Dimension::Buffer) {
+        return record("an update", |l| {
             if area != 0 {
                 return Err("only an area of a texture".into());
             }
@@ -1309,39 +1210,28 @@ extern "sysv64" fn update(c: u64, o: u64, part: u32, area: u64, data: u64) {
             l.rec.fill_image(r, Region { mip, layer, layers: 1, offset: [0; 3], size: s }, p.at, 0, 0);
             Ok(())
         });
-        if single() {
-            return;
-        }
     }
-    let _w = within();
     own::update()(c, o, part, area, data);
 }
 
 /// The engine waits for work of a compute context.
 extern "sysv64" fn wait_for_compute(label: u64) {
-    if single() {
-        return alone::wait(label);
-    }
-    let t = std::time::Instant::now();
-    own::wait_for_compute()(label);
-    look::census("wait", 0, t.elapsed());
+    flow::wait(label);
 }
 
 /// The engine's compute work before its frame.
 extern "sysv64" fn before_frame(renderer: u64, scene: u64, on: u32) {
-    if single() {
-        // (It is called for the frame, and again as a job of its own for the work beside it.)
-        if on == 0 {
-            alone::begins();
-            super::screen::steer_hdr(renderer);
-        }
-        look::note(|| format!("compute work begins, scene {scene:x}, {on}"));
+    // (It is called for the frame, and again as a job of its own for the work beside it.)
+    if on == 0 {
+        flow::begins();
+        super::screen::steer_hdr(renderer);
     }
+    look::note(|| format!("compute work begins, scene {scene:x}, {on}"));
     own::before_frame()(renderer, scene, on);
 }
 /// The engine takes back what its compute work found out.
 extern "sysv64" fn take_back(renderer: u64, scene: u64) {
-    if single() && look::diary() {
+    if look::diary() {
         look::note(|| format!("results taken back, scene {scene:x}"));
         look::check_results(renderer, scene);
     }
@@ -1349,57 +1239,19 @@ extern "sysv64" fn take_back(renderer: u64, scene: u64) {
     look::note(|| format!("results taken, scene {scene:x}"));
 }
 extern "sysv64" fn submit_compute(c: u64, label: u64) {
-    if single() { alone::submit(c, label) } else { own::submit_compute()(c, label) }
+    flow::submit(c, label);
 }
 
 // What only orders the PS4's work, or brings its targets out of their packed form: ours come in order by what they touch.
-extern "sysv64" fn decompress(c: u64, view: u64) {
-    if !single() {
-        own::decompress()(c, view);
-    }
-}
-extern "sysv64" fn flush(c: u64, what: u32) {
-    if !single() {
-        own::flush()(c, what);
-    }
-}
-extern "sysv64" fn wait_work(c: u64) {
-    if !single() {
-        own::wait_work()(c);
-    }
-}
-extern "sysv64" fn async_wait_work(c: u64) {
-    if !single() {
-        own::async_wait_work()(c);
-    }
-}
-extern "sysv64" fn wait_resource(c: u64, o: u64) {
-    if !single() {
-        own::wait_resource()(c, o);
-    }
-}
-extern "sysv64" fn wait_fence(c: u64, fence: u64) {
-    if !single() {
-        own::wait_fence()(c, fence);
-    }
-}
-extern "sysv64" fn async_wait_fence(c: u64, fence: u64) {
-    if !single() {
-        own::async_wait_fence()(c, fence);
-    }
-}
+extern "sysv64" fn decompress(_c: u64, _view: u64) {}
+extern "sysv64" fn flush(_c: u64, _what: u32) {}
+extern "sysv64" fn wait_work(_c: u64) {}
+extern "sysv64" fn async_wait_work(_c: u64) {}
+extern "sysv64" fn wait_resource(_c: u64, _o: u64) {}
+extern "sysv64" fn wait_fence(_c: u64, _fence: u64) {}
+extern "sysv64" fn async_wait_fence(_c: u64, _fence: u64) {}
 
 /// The engine hands its frame over.
-extern "sysv64" fn present(renderer: u64, x: u64) {
-    if single() {
-        return alone::present(renderer, x);
-    }
-    if usable() {
-        // SAFETY: the renderer keeps its swap chain there.
-        super::frame_end(unsafe { rd(renderer + 0x2D0) });
-    }
-    own::present()(renderer, x);
-    if usable() {
-        look::compare_buffers();
-    }
+extern "sysv64" fn present(renderer: u64, scene: u64) {
+    flow::present(renderer, scene);
 }

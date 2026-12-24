@@ -5,7 +5,7 @@ use super::js::{self, Dimension, Obj, Shows, kind, usage};
 use super::patch::{rd, wr};
 use super::pixels::Pixels;
 use super::{device, frames, log};
-use crate::gpu::resources::copy_from_guest;
+use crate::mem::copy_from_guest;
 use frame::{Bound, BufferDesc, Cpu, Program, Resource, Target, TextureDesc, Uses, VERTICES, ViewKey, bind};
 use gpu::{Attribute, Blend, Compare, IDENTITY, RasterState, SamplerDesc, StencilFace, VertexLayout, ViewKind};
 use parking_lot::{Mutex, RwLock};
@@ -55,8 +55,6 @@ pub struct Held {
     pub words: [u32; 8],
     /// Constants as last copied, for each recording (`layer`), which alone touches its own.
     pub copy: [UnsafeCell<Copied>; 2],
-    /// A sum of its contents when it was made, to find who writes where nobody told us.
-    pub sum: AtomicU64,
     /// The engine asked for its memory to write there, or something recorded has written it.
     pub written: AtomicBool,
     /// From a file: whether its contents, loaded after it was made, have arrived here.
@@ -64,7 +62,7 @@ pub struct Held {
     /// The processor keeps a buffer's address and writes there whenever it likes (the pools of bone matrices); the recording its
     /// contents were last asked for, or `TOLD`.
     pub live: Option<[AtomicU64; 2]>,
-    /// Of what the processor reads, while ours is the only renderer.
+    /// Of what the processor reads.
     pub reads: Option<Reads>,
     /// Memory given out for new contents, for each recording.
     pub given: [UnsafeCell<Given>; 2],
@@ -168,11 +166,9 @@ impl Held {
         if self.desc.dimension == Dimension::Buffer {
             let mut bytes = vec![0u8; self.desc.width as usize];
             copy_from_guest(&mut bytes, self.memory);
-            self.sum.store(sum(&bytes), Relaxed);
             return device().upload_buffer(r, 0, &bytes);
         }
         let p = pixels(self, &self.words);
-        self.sum.store(sum_of(&p), Relaxed);
         for layer in 0..self.desc.layers {
             for mip in 0..self.desc.mips {
                 device().upload_texture(r, mip, layer, |out| p.read(p.t.base, mip, layer, out))?;
@@ -562,10 +558,10 @@ fn buffer(o: Obj) -> Result<Held, String> {
     let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) }));
     let live = desc.usage == usage::DYNAMIC && desc.bind == bind::SHADER;
     let later = desc.misc & usage::MISC_LATER != 0;
-    let reads = if super::on_its_own() && desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
-    let held = |resource, sum| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], copy, sum: AtomicU64::new(sum), written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(Default::default), reads, given: Default::default() };
+    let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
+    let held = |resource| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], copy, written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(Default::default), reads, given: Default::default() };
     if desc.bind & !bind::CONSTANT == 0 && desc.bind != 0 {
-        return Ok(held(None, 0));
+        return Ok(held(None));
     }
     let mut bytes = vec![0u8; desc.width as usize];
     if !later {
@@ -583,7 +579,7 @@ fn buffer(o: Obj) -> Result<Held, String> {
     let count = (structured && desc.bind & bind::UNORDERED != 0).then_some(0);
     let r = device().buffer(d, if cpu == Cpu::Reads { None } else { Some(&bytes) }, count)?;
     r.name.store(memory, Relaxed);
-    Ok(held(Some(r), if later { 0 } else { sum(&bytes) }))
+    Ok(held(Some(r)))
 }
 
 fn texture(o: Obj) -> Result<Held, String> {
@@ -607,20 +603,18 @@ fn texture(o: Obj) -> Result<Held, String> {
     let pixels = Pixels::of(&words, desc.mips, desc.layers, if volume { desc.depth } else { 0 }, cube);
     let drawn = desc.bind & (bind::TARGET | bind::DEPTH | bind::UNORDERED) != 0;
     let later = desc.misc & (usage::MISC_LATER | usage::MISC_GIVEN) != 0;
-    let mut s = 0;
     let r = if drawn || desc.samples > 1 || later {
         device().texture(d, None)?
     } else {
         if pixels.bytes != format.bytes() || !pixels.known() {
             log(1, &format!("a texture whose descriptor says something else than its description ({format:?}, {} bytes): {}", format.bytes(), pixels.say()));
         }
-        s = sum_of(&pixels);
         device().texture(d, Some(&mut |mip, layer, out: &mut [u8]| pixels.read(pixels.t.base, mip, layer, out)))?
     };
     r.name.store(js::memory(o), Relaxed);
-    let reads = if super::on_its_own() && desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
+    let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
     let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) }));
-    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, sum: AtomicU64::new(s), written: AtomicBool::new(drawn), filled: AtomicBool::new(!later || drawn), live: None, reads, given: Default::default() })
+    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, written: AtomicBool::new(drawn), filled: AtomicBool::new(!later || drawn), live: None, reads, given: Default::default() })
 }
 
 /// Where a texture's levels lie.
@@ -704,7 +698,7 @@ pub fn name_of(file: &[u8]) -> u64 {
     file.iter().fold(0xCBF2_9CE4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3))
 }
 
-// --- Contents nobody told us of ---------------------------------------------------------------------------------------------
+// --- Small things ------------------------------------------------------------------------------------------------------------
 
 /// A quick sum of bytes.
 pub fn sum(b: &[u8]) -> u64 {
@@ -718,19 +712,6 @@ pub fn sum(b: &[u8]) -> u64 {
     }
     let rest = l.remainder().iter().fold(b.len() as u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3));
     h.iter().fold(rest, |a, x| (a ^ x).wrapping_mul(0xFF51_AFD7_ED55_8CCD).rotate_left(31))
-}
-
-fn sum_of(p: &Pixels) -> u64 {
-    let mut b = vec![0u8; p.size() as usize];
-    copy_from_guest(&mut b, p.t.base);
-    sum(&b)
-}
-
-/// The sum of a resource's memory now.
-pub fn sum_now(h: &Held) -> u64 {
-    let mut b = vec![0u8; h.size as usize];
-    copy_from_guest(&mut b, h.memory);
-    sum(&b)
 }
 
 /// The texture of the engine's back buffer this frame is drawn into, by its swap chain.

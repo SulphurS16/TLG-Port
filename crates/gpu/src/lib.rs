@@ -6,11 +6,13 @@
 //! feature and never by maker, and can be switched off (`GPU_WITHOUT`) to try its fallback.
 
 mod format;
+mod rest;
 mod vk;
 
 pub use format::{Format, FormatClass};
+pub use rest::{Counts, Due, Rest};
 pub use vk::{
-    BESIDE, Barriers, Buffer, Build, Commands, Extras, Gpu, Image, MappedRange, Memory, Module, Part, Pass, Pipeline, Present, Presented, Query, Raw, Semaphore, Submission, Surface, Swapchain, Texels, Tree, TreeBuild, TreeSize, Triangles, View, set_again,
+    BESIDE, Barriers, Buffer, Build, Commands, Extras, Gpu, Image, LagStep, Latency, Mark, MappedRange, Memory, Module, Next, Part, Pass, Pipeline, Present, Presented, Query, Raw, Semaphore, Sleep, Submission, Surface, Swapchain, Texels, Timing, Tree, TreeBuild, TreeSize, Triangles, View, set_again,
 };
 
 /// What a device can do beyond the base path.
@@ -65,6 +67,32 @@ pub struct Caps {
     pub budget: bool,
     /// Compute work can run beside drawing, on a queue of its own.
     pub beside: bool,
+    /// Presents carry numbers (`Swapchain::present`).
+    pub ids: bool,
+    /// A present can be waited for until it is shown (`Latency::wait_shown`).
+    pub present_wait: bool,
+    /// The driver itself says when to begin a frame: NVIDIA's Reflex (`Latency::sleep`).
+    pub reflex: bool,
+    /// AMD's Anti-Lag 2 (`Gpu::anti_lag`).
+    pub anti_lag: bool,
+    /// The device's clock can be read together with the processor's (`Gpu::when`).
+    pub clocks: bool,
+}
+
+/// What a file holds; none: there is no such file. One that is there and can't be read for a moment (a virus scanner has it, the system is out of
+/// memory) is tried again for a third of a second before that is an error: whoever took it for a missing one would begin it anew, and all it
+/// holds would be gone. (From another port.)
+pub fn read_there(p: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(p) {
+            Ok(b) => return Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if tries == 10 => return Err(e),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(30)),
+        }
+        tries += 1;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -172,10 +200,13 @@ pub enum Access {
     CopyFrom,
     CopyTo,
     Present,
-    /// Vertices, indices, constants, indirect arguments.
+    /// Vertices, indices, constants, and what programs read of buffers. (Not the arguments of draws: a barrier that names those
+    /// costs NVIDIA's cards 4 to 9 us, any other 0.9. Measured by other ports.)
     Input,
     /// Arguments of indirect draws and dispatches, and what says whether something is drawn, alone.
     Indirect,
+    /// Both of these.
+    Arguments,
     /// Trees being built: they, their scratch memory, and the triangles and places they are built from.
     Build,
     /// Trees asked by programs.

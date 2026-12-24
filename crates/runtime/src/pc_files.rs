@@ -124,7 +124,7 @@ const TILE: u8 = 13;
 /// order (`width` and `height` multiples of 8).
 pub fn tiled(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let mut out = vec![0u8; rgba.len()];
-    crate::gpu::tiling::tile_slice(rgba, &mut out, width, height, width, height, 32, crate::gpu::tiling::tile_mode(TILE));
+    crate::native::tiling::tile_slice(rgba, &mut out, width, height, width, height, 32, crate::native::tiling::tile_mode(TILE));
     out
 }
 
@@ -761,7 +761,7 @@ mod tests {
         let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect();
         let t = tiled(w, h, &rgba);
         let mut back = vec![0u8; rgba.len()];
-        crate::gpu::tiling::detile_slice(&t, &mut back, w, h, w, h, 32, crate::gpu::tiling::tile_mode(TILE));
+        crate::native::tiling::detile_slice(&t, &mut back, w, h, w, h, 32, crate::native::tiling::tile_mode(TILE));
         assert_eq!(back, rgba);
     }
 }

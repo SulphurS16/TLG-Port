@@ -5,14 +5,10 @@
 //! * `js` reads the engine's objects and contexts as they lie in memory.
 //! * `things` keeps the native half of each object; `pixels` and `tiling` read the game's textures.
 //! * `layer` is the table and what its functions do.
-//! * `frames` runs what is recorded, on a thread of its own; `alone` is what a frame needs around it when nothing of the PS4's
-//!   library runs; `screen` shows the picture.
+//! * `frames` runs what is recorded, on a thread of its own; `flow` is what a frame needs around it; `screen` shows the picture.
 //! * `look` is for development: pictures of the targets, traces, numbers.
-//!
-//! `TLG_NATIVE=1` draws the game with it alone. `TLG_NATIVE=beside` runs it beside the old renderer, which then shows the picture and
-//! gives the game what it reads back; what both draw can be compared target by target.
 
-pub mod alone;
+pub mod flow;
 pub mod frames;
 pub mod js;
 pub mod layer;
@@ -40,33 +36,6 @@ pub fn usable() -> bool {
     ON.load(Acquire)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mode {
-    /// The old renderer draws.
-    Off,
-    /// Both draw, for comparing them.
-    Beside,
-    /// Ours is the only one.
-    Alone,
-}
-
-/// How this run draws.
-pub fn mode() -> Mode {
-    static M: OnceLock<Mode> = OnceLock::new();
-    *M.get_or_init(|| match std::env::var("TLG_NATIVE").as_deref() {
-        Ok("beside") => Mode::Beside,
-        Ok("1") => Mode::Alone,
-        _ => Mode::Off,
-    })
-}
-
-/// Whether nothing of the PS4's graphics library and its driver runs: ours is the only renderer.
-#[inline]
-pub fn on_its_own() -> bool {
-    ALONE.load(Relaxed)
-}
-static ALONE: AtomicBool = AtomicBool::new(false);
-
 pub(crate) fn log(level: u8, text: &str) {
     match level {
         0 => crate::info!("native: {text}"),
@@ -89,9 +58,15 @@ fn cache_file() -> Option<std::path::PathBuf> {
 /// nothing in them, and the driver must never be given such a cache.)
 const CACHE_MARK: u64 = u64::from_le_bytes(*b"nativepc");
 
+/// The kept file couldn't be read: it is left as it is.
+static LEAVE_CACHE: AtomicBool = AtomicBool::new(false);
+
 /// Keeps the pipeline cache; whole at any time, should the program or the PC end meanwhile.
 fn keep_cache(data: Vec<u8>) {
     use std::io::Write;
+    if LEAVE_CACHE.load(Relaxed) {
+        return;
+    }
     let Some(f) = cache_file() else { return };
     let t = f.with_extension("tmp");
     let write = || {
@@ -111,7 +86,22 @@ fn keep_cache(data: Vec<u8>) {
 
 /// The kept one; empty if there is none or it isn't whole.
 fn kept_cache() -> Vec<u8> {
-    let Some(mut d) = cache_file().and_then(|f| std::fs::read(f).ok()) else { return Vec::new() };
+    let Some(f) = cache_file() else { return Vec::new() };
+    // (A virus scanner or a backup may have it open for a moment.)
+    let mut tries = 0;
+    let mut d = loop {
+        match std::fs::read(&f) {
+            Ok(d) => break d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+            Err(e) if tries == 20 => {
+                log(1, &format!("the pipeline cache can't be read, and is left as it is: {e}"));
+                LEAVE_CACHE.store(true, Relaxed);
+                return Vec::new();
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+        tries += 1;
+    };
     let word = |i: usize| d.get(i * 8..i * 8 + 8).map_or(0, |b| u64::from_le_bytes(b.try_into().expect("eight bytes")));
     if d.len() < 24 || word(0) != CACHE_MARK || word(1) != d.len() as u64 - 24 || word(2) != things::sum(&d[24..]) {
         log(1, "the pipeline cache isn't whole: made anew");
@@ -129,13 +119,30 @@ fn helper_begins(i: usize) {
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
 }
 
-/// A recording couldn't be run: without the old renderer nothing goes on.
+/// A recording couldn't be run: nothing goes on without it.
 fn broken(number: u64, e: &str) {
+    gone(&format!("recording {number}: {e}"))
+}
+
+/// The card or the window is gone for good: the game ends, with a message.
+pub fn gone(e: &str) -> ! {
     ON.store(false, Release);
-    log(2, &format!("stopped at recording {number}: {e}"));
-    if on_its_own() {
-        crate::config::user_error("The Last Guardian (tlg)", &format!("The graphics stopped working: {e}\n\nUpdating the graphics driver may help."));
-        crate::fatal_exit(1, "the graphics device failed");
+    log(2, &format!("stopped: {e}"));
+    crate::config::user_error("The Last Guardian (tlg)", &format!("The graphics stopped working: {e}\n\nUpdating the graphics driver may help."));
+    crate::fatal_exit(1, "the graphics device failed");
+}
+
+/// Waits until the device has finished a submission. (One it never finishes: nothing that comes after may use what it was to write.)
+pub fn done(submission: u64) {
+    if !device().gpu.wait(submission) {
+        gone("the graphics card stopped answering");
+    }
+}
+
+/// Before the program ends: the card finishes what it is at and gets nothing more.
+pub fn last(most: std::time::Duration) {
+    if ON.load(Acquire) && !device().gpu.last(most) {
+        log(1, "the card is still at work as the program ends");
     }
 }
 
@@ -144,22 +151,20 @@ pub fn start() -> Result<(), String> {
     gpu::set_log(log);
     let cache = kept_cache();
     let validate = std::env::var("TLG_NATIVE_VALIDATE").is_ok_and(|v| v == "1");
-    ALONE.store(mode() == Mode::Alone, Relaxed);
-    crate::gpu::vk::layers::prepare(crate::config::settings().overlays);
-    // (Beside the old renderer the upscalers are that one's.)
+    crate::layers::prepare(crate::config::settings().overlays);
     let wishes = upscaling::Wishes::default();
     let card = std::env::var("TLG_GPU").unwrap_or_else(|_| crate::config::settings().gpu.clone());
     let card = if card.trim().eq_ignore_ascii_case("auto") { "" } else { card.trim() };
-    let g = gpu::Gpu::new(&cache, validate, card, on_its_own().then_some(&wishes as &dyn gpu::Extras))?;
+    let g = gpu::Gpu::new(&cache, validate, card, Some(&wishes as &dyn gpu::Extras))?;
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     let d = frame::Device::new(g, frame::Helpers { count: (cores / 2).clamp(1, 12), begin: helper_begins, save: keep_cache }, (cores / 4).clamp(1, 6))?;
     DEVICE.set(d).map_err(|_| "started twice")?;
     layer::begin(0, frame::Recorder::new(d, false));
     layer::begin(1, frame::Recorder::new(d, true));
     frames::start(broken)?;
-    alone::start()?;
+    flow::start()?;
     ON.store(true, Release);
-    log(0, &format!("open{}: {} ({}), pipeline cache {} KiB{}", if on_its_own() { "" } else { " beside the old renderer" }, g.caps.name, g.caps.driver, cache.len() >> 10, if g.validating() { ", with the validation layer" } else { "" }));
+    log(0, &format!("open: {} ({}), pipeline cache {} KiB{}", g.caps.name, g.caps.driver, cache.len() >> 10, if g.validating() { ", with the validation layer" } else { "" }));
     Ok(())
 }
 
@@ -170,71 +175,10 @@ pub fn install(p: &mut crate::patch::Patcher) {
         Err(e) => {
             ON.store(false, Release);
             log(2, &format!("nothing of the game's graphics layer taken over: {e}"));
-            if on_its_own() {
-                crate::config::user_error("Game files unusable", "This is another version of the game than the port knows. It needs update 1.03.");
-                crate::fatal_exit(1, "another version of the game");
-            }
+            crate::config::user_error("Game files unusable", "This is another version of the game than the port knows. It needs update 1.03.");
+            crate::fatal_exit(1, "another version of the game");
         }
     }
-}
-
-/// The engine hands a frame over (on its render thread).
-fn frame_end(chain: u64) {
-    // (Pictures come with the lines of the frame they show: that is the next one.)
-    let traced = layer::with(|l| l.trace.is_some()).unwrap_or(false);
-    let mut wanted = look::DUMP.lock();
-    let name = if traced { wanted.take() } else { None }.map(|(name, i, n)| {
-        if i + 1 < n {
-            *wanted = Some((name.clone(), i + 1, n));
-        }
-        if n > 1 { format!("{name}_{i}") } else { name }
-    });
-    if wanted.is_some() {
-        look::TRACE.fetch_max(1, Relaxed);
-    }
-    drop(wanted);
-    let back = things::back_buffer(chain).map_or(0, js::memory);
-    if name.is_some() {
-        // The old renderer's pictures of the same frame.
-        crate::gpu::render::DUMP_RAW.store(true, Relaxed);
-        crate::gpu::DUMP_AT.lock().push(crate::gpu::FLIPS_QUEUED.load(Relaxed) + 1);
-    }
-    let Some((number, steps, shots, lines, n, counts)) = layer::with(|l| {
-        let mut shots = name.as_ref().map(|_| look::take(l));
-        let watched = look::WATCH.load(Relaxed) != 0 && shots.is_none();
-        if watched {
-            look::WATCH.fetch_sub(1, Relaxed);
-            look::take_buffers(l, shots.insert(Vec::new()));
-        }
-        let steps = l.rec.counts();
-        let number = l.hand_over(None);
-        let lines = l.next_trace();
-        l.frame += 1;
-        (number, steps, shots, lines, l.frame - 1, l.counts)
-    }) else {
-        return;
-    };
-    let Some(number) = frames::ran(number) else { return };
-    let d = device();
-    d.end_frame();
-    if let Some(l) = lines {
-        if look::FOLLOW.lock().is_some() {
-            look::follow(&l, n);
-        } else {
-            look::trace(l, n, name.as_deref());
-        }
-    }
-    if let Some(shots) = shots {
-        d.gpu.wait(number);
-        match name {
-            Some(name) => look::write(shots, &name, back),
-            None => look::watch(shots),
-        }
-    }
-    if look::VERIFY.swap(false, Relaxed) {
-        look::verify();
-    }
-    look::report(counts, steps);
 }
 
 /// Control commands, for development and tests.
@@ -246,21 +190,10 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["dump", name, rest @ ..] => *look::DUMP.lock() = Some((name.to_string(), 0, rest.first().and_then(|v| v.parse().ok()).unwrap_or(1))),
         ["trace", rest @ ..] => look::TRACE.store(rest.first().and_then(|v| v.parse().ok()).unwrap_or(1), Relaxed),
         ["report"] => look::REPORT.store(true, Relaxed),
-        ["verify"] => look::VERIFY.store(true, Relaxed),
-        ["census"] => look::toggle_census(),
         ["follow", text] => *look::FOLLOW.lock() = (*text != "off").then(|| (text.to_string(), Vec::new())),
         ["made"] => drop(look::MADE.fetch_xor(true, Relaxed)),
-        ["peek", a, at, n] => {
-            let x = |v: &str| u64::from_str_radix(v.trim_start_matches("0x"), 16).map_err(|_| "a number in hex");
-            look::PEEK.lock().push((x(a)?, x(at)? as u32, x(n)? as u32));
-        }
         ["words", a, rest @ ..] => look::words(a, rest.first().and_then(|v| v.parse().ok()).unwrap_or(4))?,
-        ["watch", n, rest @ ..] => {
-            look::ALIKE.store(rest == ["alike"], Relaxed);
-            *look::WRITERS.lock() = Some(Default::default());
-            look::WATCH.store(n.parse().map_err(|_| "a number of frames")?, Relaxed);
-        }
-        _ => return Err("native dump <name> [frames] | trace [frames] | report | verify | census | made | follow <text>|off | watch <frames> [alike] | peek <address> <byte> <words> | words <address, +offset, [pointer]+offset> [count]".into()),
+        _ => return Err("native dump <name> [frames] | trace [frames] | report | made | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
     }
     Ok(())
 }

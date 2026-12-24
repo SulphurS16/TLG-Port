@@ -38,11 +38,7 @@ impl KvFile {
 
     /// The file's lines, or an empty file if it does not exist.
     pub fn load(path: &Path) -> std::io::Result<KvFile> {
-        match std::fs::read_to_string(path) {
-            Ok(t) => Ok(KvFile::parse(&t)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(KvFile::default()),
-            Err(e) => Err(e),
-        }
+        Ok(files::read(path)?.map_or_else(KvFile::default, |t| KvFile::parse(&t)))
     }
 
     /// Setting lines in file order: (line index, lower-case name, raw value).
@@ -87,26 +83,8 @@ impl KvFile {
 
     /// Writes the file atomically (a temporary file renamed over it).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        write_atomic(path, self.text().as_bytes())
+        files::replace(path, self.text().as_bytes())
     }
-}
-
-/// Replaces `path` with `data` through a temporary file in the same
-/// directory, so a crash leaves either the old or the new file.
-pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = std::path::PathBuf::from(tmp);
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)
 }
 
 #[cfg(test)]

@@ -248,7 +248,7 @@ impl Gpu {
         let z = self.buffer_in(256, Kind::Device, true)?;
         let mut cmd = self.commands()?;
         cmd.fill_buffer(&z, 0, 256, 0);
-        cmd.buffers(crate::Access::CopyTo, crate::Access::Input);
+        cmd.buffers(crate::Access::CopyTo, crate::Access::Arguments);
         self.submit(vec![cmd.finish()], &[], None)?;
         assert_eq!(z.index, 0);
         let t = self.texels(&z, 0, 16, Format::R32UI, true)?;

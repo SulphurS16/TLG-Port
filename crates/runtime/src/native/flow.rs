@@ -1,11 +1,10 @@
-//! What the engine's frame needs around its drawing when nothing of the PS4's library runs: frames handed over, shown and limited,
-//! work whose results the processor waits for, and the bookkeeping the engine itself goes on with.
+//! What the engine's frame needs around its drawing: frames handed over, shown and limited, work whose results the processor waits for,
+//! and the bookkeeping the engine itself goes on with.
 
 use super::layer::{self, Counts};
 use super::patch::{base, rd, wr};
 use super::{device, frames, look, screen, things};
-use crate::gpu::{FLIPS_QUEUED, FRAMES};
-use crate::hle::libs::videoout;
+use crate::pacing::{self, FRAMES};
 use gpu::Access;
 use parking_lot::{Condvar, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering::*};
@@ -40,7 +39,7 @@ pub fn start() -> Result<(), String> {
             crate::log::set_thread_name("native results");
             crate::thread::raise_priority();
             while let Ok((word, submission, at)) = rx.recv() {
-                device().gpu.wait(submission);
+                super::done(submission);
                 look::note(|| format!("results of submission {submission} are there"));
                 turn(word, DONE);
                 TIMES[6].add(at.elapsed());
@@ -125,11 +124,11 @@ const LATE: Duration = Duration::from_millis(4);
 
 /// When the frame that is finished now is to be shown, by the limit in force.
 fn due(f: &mut Flow, now: Instant) -> Instant {
-    let step = videoout::frame_interval();
+    let step = pacing::frame_interval();
     let at = f.next.filter(|t| *t > now).unwrap_or(now);
-    f.next = step.map(|s| match f.next {
-        Some(t) if now < t + LATE => t + s,
-        _ => now + s,
+    f.next = Some(match f.next {
+        Some(t) if now < t + LATE => t + step,
+        _ => now + step,
     });
     at
 }
@@ -171,7 +170,7 @@ pub fn present(renderer: u64, scene: u64) {
             }
             if let Some((shots, name)) = taken {
                 device().gpu.wait(submission);
-                look::write(shots, &name, 0);
+                look::write(shots, &name);
             }
             shown(picture, hdr, at, t0);
         })));
@@ -181,7 +180,6 @@ pub fn present(renderer: u64, scene: u64) {
         layer::with_beside(|l| l.trace = Some(Vec::new()));
     }
     layer::look_at_met();
-    FLIPS_QUEUED.fetch_add(1, Relaxed);
     device().end_frame();
     let Some((n, steps, counts)) = handed else { return };
     // Two frames are under way at most: one being made into commands and shown, one on the device.
@@ -219,9 +217,8 @@ fn shown(picture: Option<&'static frame::Resource>, hdr: bool, at: Instant, reco
     let seen = picture.is_some_and(|p| screen::show(p, hdr));
     let n = FRAMES.fetch_add(1, AcqRel) + 1;
     crate::title_patches::camlog_tick(n);
-    if !seen && crate::gpu::vk::window::get().is_some() {
-        crate::pacing::not_displayed();
+    if !seen && crate::window::get().is_some() {
+        pacing::not_displayed();
     }
-    let timing = crate::pacing::FlipTiming { submitted: recorded, queue: Duration::ZERO, process: ready - recorded };
-    crate::pacing::presented(n, Duration::ZERO, t.elapsed(), None, crate::title_patches::guest_frame_ms(), Some(timing), t - ready);
+    pacing::presented(n, pacing::Way { recorded, made: ready - recorded, held: t - ready, shown: t.elapsed() });
 }

@@ -425,9 +425,9 @@ impl Bindings {
 
     pub fn load(path: &Path) -> (Bindings, Vec<String>) {
         let defaults = Bindings::default();
-        match std::fs::read_to_string(path) {
-            Ok(t) => Bindings::parse(&t, Some(&defaults)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (defaults, Vec::new()),
+        match files::read(path) {
+            Ok(Some(t)) => Bindings::parse(&t, Some(&defaults)),
+            Ok(None) => (defaults, Vec::new()),
             Err(e) => (defaults, vec![format!("{}: {e}", path.display())]),
         }
     }

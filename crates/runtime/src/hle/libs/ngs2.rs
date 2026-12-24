@@ -19,7 +19,7 @@
 
 use super::{atrac9, hevag};
 use super::ngs2_fx::{lane_mask, Biquad, Compressor, Envelope, FilterKind, I3dl2, Limiter, Reverb, Taps};
-use crate::gpu::render::FastMap;
+type FastMap<K, V> = std::collections::HashMap<K, V, frame::Plain>;
 use crate::hle::Registry;
 use crate::{reg, sysv};
 use parking_lot::Mutex;
@@ -2078,7 +2078,7 @@ sysv! {
                 for (&vh, v) in s.voices.iter() {
                     for (&mid, &(ptr, n)) in &v.matrix_src {
                         let mut raw = vec![0u8; n * 4];
-                        crate::gpu::resources::copy_from_guest(&mut raw, ptr);
+                        crate::mem::copy_from_guest(&mut raw, ptr);
                         let now: Vec<f32> = raw.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
                         if v.matrices.get(&mid) != Some(&now) {
                             let nz: Vec<String> = now.iter().enumerate().filter(|(_, x)| **x != 0.0).map(|(i, x)| format!("{i}:{x:.3}")).collect();

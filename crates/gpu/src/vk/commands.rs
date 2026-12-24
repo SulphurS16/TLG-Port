@@ -38,6 +38,7 @@ pub struct Commands {
     local: vk::MemoryBarrier2<'static>,
     /// For the queue that only computes: its barriers name only what that knows.
     beside: bool,
+    begun: Begun,
 }
 
 // SAFETY: a recording moves between threads only as a whole.
@@ -52,9 +53,23 @@ struct Held {
     gpu: &'static Gpu,
     /// The last submission it was part of.
     last: AtomicU64,
+    begun: Begun,
 }
 unsafe impl Send for Held {}
 unsafe impl Sync for Held {}
+
+/// A recording's number among those begun (`rest`), until it was submitted for the last time or thrown away.
+struct Begun(&'static Gpu, u64);
+impl Begun {
+    fn new(gpu: &'static Gpu) -> Begun {
+        Begun(gpu, gpu.garbage.begin())
+    }
+}
+impl Drop for Begun {
+    fn drop(&mut self) {
+        self.0.garbage.end(self.1);
+    }
+}
 
 impl Submission {
     /// What names its recording in `Gpu::stops`.
@@ -68,8 +83,13 @@ impl Submission {
     pub(super) fn raw(&self) -> vk::CommandBuffer {
         self.0.r.as_ref().map_or(vk::CommandBuffer::null(), |r| r.raw)
     }
+    /// It is part of submission `n`, which is counted by now.
     pub(super) fn submitted(&self, n: u64) {
         self.0.last.store(n, Release);
+        // (What may be submitted again has to find everything it names until nobody has it any more.)
+        if !self.again() {
+            self.0.gpu.garbage.end(self.0.begun.1);
+        }
     }
 }
 
@@ -174,7 +194,8 @@ fn of(u: Use) -> (vk::PipelineStageFlags2, vk::AccessFlags2, vk::ImageLayout) {
         Access::Trace => (shaders, A::ACCELERATION_STRUCTURE_READ_KHR, L::UNDEFINED),
         Access::Host => (S::HOST, A::HOST_READ, L::UNDEFINED),
         Access::Indirect => (S::DRAW_INDIRECT, A::INDIRECT_COMMAND_READ, L::UNDEFINED),
-        Access::Input => (S::VERTEX_INPUT | S::DRAW_INDIRECT | shaders, A::VERTEX_ATTRIBUTE_READ | A::INDEX_READ | A::UNIFORM_READ | A::INDIRECT_COMMAND_READ | A::SHADER_STORAGE_READ | A::SHADER_SAMPLED_READ, L::UNDEFINED),
+        Access::Input => (S::VERTEX_INPUT | shaders, A::VERTEX_ATTRIBUTE_READ | A::INDEX_READ | A::UNIFORM_READ | A::SHADER_STORAGE_READ | A::SHADER_SAMPLED_READ, L::UNDEFINED),
+        Access::Arguments => (S::VERTEX_INPUT | S::DRAW_INDIRECT | shaders, A::VERTEX_ATTRIBUTE_READ | A::INDEX_READ | A::UNIFORM_READ | A::INDIRECT_COMMAND_READ | A::SHADER_STORAGE_READ | A::SHADER_SAMPLED_READ, L::UNDEFINED),
     }
 }
 
@@ -201,7 +222,7 @@ impl Gpu {
                 self.begin(free, None)?
             }
         };
-        Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: false })
+        Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: false, begun: Begun::new(self) })
     }
 
     /// A new recording of compute work and copies between buffers, for `submit_beside`.
@@ -219,7 +240,7 @@ impl Gpu {
                 self.begin(free, Some(s.family))?
             }
         };
-        Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: true })
+        Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: true, begun: Begun::new(self) })
     }
 
     /// Begins the recordings the device is done with again, ahead of who needs them.
@@ -281,7 +302,12 @@ impl Gpu {
         if let Some(s) = signal {
             signals.push(vk::SemaphoreSubmitInfo::default().semaphore(s).stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS));
         }
-        let info = [vk::SubmitInfo2::default().command_buffer_infos(&infos).wait_semaphore_infos(&waits).signal_semaphore_infos(&signals)];
+        let mut frame = vk::LatencySubmissionPresentIdNV::default().present_id(self.frame.load(Relaxed));
+        let mut info = vk::SubmitInfo2::default().command_buffer_infos(&infos).wait_semaphore_infos(&waits).signal_semaphore_infos(&signals);
+        if self.caps.reflex && frame.present_id != 0 {
+            info = info.push_next(&mut frame);
+        }
+        let info = [info];
         // SAFETY: the queue is held; the recordings are finished, and submitted once but for those made for more.
         let r = unsafe { self.dev.queue_submit2(*q, &info, vk::Fence::null()) };
         if r == Err(vk::Result::ERROR_DEVICE_LOST) {
@@ -290,9 +316,7 @@ impl Gpu {
         err("submit", r)?;
         self.submitted.store(n, Release);
         drop(q);
-        for s in &l {
-            s.0.last.store(n, Release);
-        }
+        l.iter().for_each(|s| s.submitted(n));
         Ok(n)
     }
 
@@ -313,7 +337,7 @@ impl Commands {
         self.barriers();
         // SAFETY: the recording was begun by `commands`.
         let _ = unsafe { self.gpu.dev.end_command_buffer(self.cmd) };
-        Submission(Arc::new(Held { r: self.r.take(), gpu: self.gpu, last: AtomicU64::new(0) }))
+        Submission(Arc::new(Held { r: self.r.take(), gpu: self.gpu, last: AtomicU64::new(0), begun: self.begun }))
     }
 
     pub fn gpu(&self) -> &'static Gpu {

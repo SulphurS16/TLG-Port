@@ -1,42 +1,95 @@
-//! Delivered frame pacing, measured on the host: the interval between
-//! consecutive presents of new guest frames (taken on the vblank thread once
-//! each present has been queued). Reported per phase (`mark <name>` control
-//! commands start phases) and for the whole run at exit: frame-time
-//! percentiles, 1% and 0.1% lows, hitch counts and the worst frames. With
-//! `TLG_PERF`, a `pacing/s` line per second. Each hitch (an interval over
-//! `TLG_HITCH_MS`, default 50, or 1.5 frames of a lower `TLG_FPS` cap) is
-//! logged as it happens with what the frame
-//! spent its time on along its path: when the title submitted the frame's
-//! command buffers (relative to the previous frame's), its wait in the GPU
-//! queue and the GPU thread's processing up to the flip, the flip's wait for
-//! execution (vblank ticks), the wait for the renderer lock and the present
-//! itself; plus the title's own measured frame time (its main thread) and
-//! the GPU thread's work since the previous present (shader preparation,
-//! submissions, ring slot waits, texture hashing). `TLG_FRAMETIMES=<file>`
-//! writes every frame as CSV.
+//! How many frames a second there may be, and how evenly they came.
 //!
-//! These are host clock times when presents are queued: the display adds its
-//! own quantization to its refresh (without variable refresh, 6.06 ms steps
-//! at 165 Hz).
+//! The limit is what the player set, held at or below what slow motion needs (`frame_interval`). What was delivered is the time from
+//! one picture's way to the window to the next one's: said for each phase (`mark <name>` begins one) and for the whole run at its end,
+//! as percentiles, the slowest hundredth and thousandth, hitches and the worst frames. With `TLG_PERF` a line every second. Each hitch
+//! (longer than `TLG_HITCH_MS`, 50 if not said, or one and a half frames of a lower limit) is said as it happens, with where its
+//! time went. `TLG_FRAMETIMES=<file>` writes every frame as CSV.
+//!
+//! These are the PC's times when pictures are handed over: the display adds its own steps to them.
 
+use crate::config::FrameCap;
 use parking_lot::Mutex;
 use std::io::Write;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-/// The renderer's cumulative time counters (`render::PROF_NAMES` order:
-/// submit+wait, writeback, buffer upload, texture hash, texture read,
-/// shader prep, slot wait).
-pub type Prof = [Duration; 7];
+/// Pictures shown (or left out) since the start.
+pub static FRAMES: AtomicU64 = AtomicU64::new(0);
 
-/// A GPU flip's path before it was queued for display: when the title
-/// submitted its command buffers, their wait in the GPU queue and the GPU
-/// thread's processing up to the flip.
+// --- The limit ------------------------------------------------------------------------------------------------------------------
+
+/// The limit the player set: `tune frame_cap` (0 none, 1 the game's 30, 60, one above that), else the settings' own.
+pub fn frame_cap() -> FrameCap {
+    match crate::tune::get(crate::tune::FRAME_CAP) {
+        -1 => crate::config::settings().frame_cap,
+        0 => FrameCap::Off,
+        60 => FrameCap::Fps60,
+        n if u16::try_from(n).is_ok_and(|n| tlg_config::settings::HIGH_FRAME_CAPS.contains(&n)) => FrameCap::Fps(n as u16),
+        _ => FrameCap::Game,
+    }
+}
+
+/// The game's own rate in force: a picture every n + 1 sixtieths of a second, or none (a limit above 60, or no limit). Its time step
+/// snaps to 1/60 s at 60 and to 1/30 s at 30. In slow motion there are no more frames than the game has ticks then, so that each
+/// takes one (`title_patches::slowed_tick_rate`): 30 a second below a speed of 0.158 (Trico's catches), at most 60 otherwise.
+fn game_rate() -> Option<u32> {
+    let cap = frame_cap();
+    let ticks = if cap == FrameCap::Game { None } else { crate::title_patches::slowed_tick_rate() };
+    let thirty = ticks.is_some_and(|t| t < 60);
+    // (Above 30 the frame's own time counts for what goes by the frame; at 30 in slow motion the game's steps run, as on the console.)
+    crate::title_patches::set_frame_steps(cap != FrameCap::Game && !thirty);
+    {
+        static LAST: AtomicU32 = AtomicU32::new(0);
+        let now = ticks.map_or(0, |t| if thirty { 30 } else { t.min(60) });
+        if LAST.swap(now, Relaxed) != now {
+            match now {
+                0 => crate::info!("slow motion over: the frame-rate limit as set"),
+                n => crate::info!("slow motion ({} ticks a second): at most {n} fps", ticks.unwrap_or(0)),
+            }
+        }
+    }
+    let sixty = !thirty && (cap == FrameCap::Fps60 || ticks.is_some()) && crate::title_patches::set_step_60(true);
+    if !sixty {
+        crate::title_patches::set_step_60(false);
+    }
+    if thirty {
+        return Some(1);
+    }
+    let free = matches!(cap, FrameCap::Off | FrameCap::Fps(_));
+    (!free || sixty).then_some(if sixty { 0 } else { crate::hle::libs::videoout::rate() })
+}
+
+/// The shortest time from one frame to the next now. Without a limit at most 360 a second: the game moves in ticks of 1/360 s, and a frame
+/// without one loses a press that starts on it. (`TLG_FPS_LIMIT=<n>` for tests: n where there is no limit.)
+pub fn frame_interval() -> Duration {
+    static TEST: OnceLock<Option<f64>> = OnceLock::new();
+    match game_rate() {
+        Some(r) => Duration::from_nanos(16_666_667 * (r as u64 + 1)),
+        None => {
+            let n = match frame_cap() {
+                FrameCap::Fps(n) => n as f64,
+                _ => TEST.get_or_init(|| std::env::var("TLG_FPS_LIMIT").ok().and_then(|v| v.parse::<f64>().ok()).filter(|&f| f >= 10.0)).unwrap_or(360.0),
+            };
+            Duration::from_secs_f64(1.0 / n.min(360.0))
+        }
+    }
+}
+
+// --- What was delivered ---------------------------------------------------------------------------------------------------------
+
+/// A frame's way to the window.
 #[derive(Clone, Copy, Debug)]
-pub struct FlipTiming {
-    pub submitted: Instant,
-    pub queue: Duration,
-    pub process: Duration,
+pub struct Way {
+    /// When the engine had recorded it.
+    pub recorded: Instant,
+    /// Until its commands were made and handed to the card.
+    pub made: Duration,
+    /// Until its time by the limit came.
+    pub held: Duration,
+    /// Until the window had it.
+    pub shown: Duration,
 }
 
 const WORST: usize = 5;
@@ -66,10 +119,8 @@ impl Phase {
 
 struct State {
     run_start: Instant,
-    /// The previous present: time, the renderer's counters then, flip number.
-    last: Option<(Instant, Option<Prof>, u64)>,
-    /// When the title submitted the previous presented frame.
-    last_submitted: Option<Instant>,
+    /// The one before: when it was shown, its number, when it was recorded.
+    last: Option<(Instant, u64, Instant)>,
     second_start: Instant,
     second: Vec<f32>,
     phase: Phase,
@@ -79,8 +130,7 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
-/// Hitch threshold: `TLG_HITCH_MS`, else 50 ms or 1.5 frame periods of a
-/// lower frame-rate cap (`TLG_FPS`), whichever is longer.
+/// From how many milliseconds on a frame is a hitch.
 fn hitch_ms() -> f32 {
     static H: OnceLock<f32> = OnceLock::new();
     *H.get_or_init(|| {
@@ -105,7 +155,7 @@ impl State {
                 let mut w = std::io::BufWriter::new(f);
                 let _ = writeln!(
                     w,
-                    "t_s,interval_ms,flip,game_ms,submit_interval_ms,gpu_queue_ms,gpu_process_ms,flip_wait_ms,lock_ms,present_ms,shader_prep_ms,submit_wait_ms,slot_wait_ms,texture_read_ms,texture_hash_ms,phase,step_ms"
+                    "t_s,interval_ms,flip,game_ms,recorded_interval_ms,made_ms,held_ms,shown_ms,phase,step_ms"
                 );
                 crate::info!("pacing: writing frame times to {p}");
                 Some(w)
@@ -115,82 +165,49 @@ impl State {
                 None
             }
         });
-        State { run_start: now, last: None, last_submitted: None, second_start: now, second: Vec::new(), phase: Phase::new("start", now), run: Phase::new("run", now), csv }
+        State { run_start: now, last: None, second_start: now, second: Vec::new(), phase: Phase::new("start", now), run: Phase::new("run", now), csv }
     }
 }
 
-/// A new guest frame was presented: `flip` is the guest flip number,
-/// `lock_wait` the wait for the renderer lock, `present` the present call,
-/// `prof` the renderer's counters at that point, `game_ms` the title's own
-/// measured duration of its last frame, `timing` the GPU flip's path and
-/// `flip_wait` the time from its queueing to its execution.
-pub fn presented(flip: u64, lock_wait: Duration, present: Duration, prof: Option<Prof>, game_ms: Option<f32>, timing: Option<FlipTiming>, flip_wait: Duration) {
+/// Frame `n` was shown.
+pub fn presented(n: u64, way: Way) {
     let now = Instant::now();
+    let game = crate::title_patches::guest_frame_ms();
     let mut g = STATE.lock();
     let s = g.get_or_insert_with(|| State::new(now));
-    let submit_interval = match (timing, s.last_submitted) {
-        (Some(t), Some(prev)) => Some(ms(t.submitted.saturating_duration_since(prev))),
-        _ => None,
-    };
-    if let Some(t) = timing {
-        s.last_submitted = Some(t.submitted);
-    }
-    let opt = |v: Option<f32>| v.map_or(String::from("?"), |v| format!("{v:.1}"));
-    if let Some((prev, prev_prof, prev_flip)) = s.last {
-        let interval = ms(now - prev);
+    if let Some((before, last, recorded)) = s.last {
+        let interval = ms(now - before);
         let t = (now - s.run_start).as_secs_f64();
         s.second.push(interval);
         s.phase.add(interval, t);
         s.run.add(interval, t);
-        // The GPU thread's work since the previous present.
-        let d = match (prof, prev_prof) {
-            (Some(a), Some(b)) => std::array::from_fn(|i| ms(a[i].saturating_sub(b[i]))),
-            _ => [0.0f32; 7],
-        };
-        let game = game_ms.map_or(String::from("?"), |v| format!("{v:.1}"));
+        let since = ms(way.recorded.saturating_duration_since(recorded));
         if interval > hitch_ms() {
             crate::info!(
-                "hitch: {interval:.1} ms before flip {flip} at {t:.1} s (phase {}; {} flips since the previous present): title submitted it {} ms after the previous frame, GPU queue {} ms, GPU processing {} ms, flip wait {:.1} ms, renderer lock wait {:.1} ms, present {:.1} ms; game frame {game} ms; GPU thread since the previous present: shader prep {:.1} ms, submit+wait {:.1} ms, slot wait {:.1} ms, texture read {:.1} ms, texture hash {:.1} ms, buffer upload {:.1} ms, writeback {:.1} ms",
+                "hitch: {interval:.1} ms before frame {n} at {t:.1} s (phase {}, {} frames since the last one shown): recorded {since:.1} ms after the one before, commands made in {:.1} ms, held {:.1} ms, shown in {:.1} ms; the game's own frame {} ms",
                 s.phase.name,
-                flip.saturating_sub(prev_flip),
-                opt(submit_interval),
-                opt(timing.map(|t| ms(t.queue))),
-                opt(timing.map(|t| ms(t.process))),
-                ms(flip_wait),
-                ms(lock_wait),
-                ms(present),
-                d[5],
-                d[0],
-                d[6],
-                d[4],
-                d[3],
-                d[2],
-                d[1]
+                n.saturating_sub(last),
+                ms(way.made),
+                ms(way.held),
+                ms(way.shown),
+                game.map_or("?".into(), |v| format!("{v:.1}"))
             );
         }
         if let Some(w) = s.csv.as_mut() {
             let o3 = |v: Option<f32>| v.map_or(String::new(), |v| format!("{v:.3}"));
             let _ = writeln!(
                 w,
-                "{t:.4},{interval:.3},{flip},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{},{}",
-                o3(game_ms),
-                o3(submit_interval),
-                o3(timing.map(|t| ms(t.queue))),
-                o3(timing.map(|t| ms(t.process))),
-                ms(flip_wait),
-                ms(lock_wait),
-                ms(present),
-                d[5],
-                d[0],
-                d[6],
-                d[4],
-                d[3],
+                "{t:.4},{interval:.3},{n},{},{since:.3},{:.3},{:.3},{:.3},{},{}",
+                o3(game),
+                ms(way.made),
+                ms(way.held),
+                ms(way.shown),
                 s.phase.name,
                 o3(crate::title_patches::frame_step().map(|v| v * 1000.0))
             );
         }
     }
-    s.last = Some((now, prof, flip));
+    s.last = Some((now, n, way.recorded));
     if now - s.second_start >= Duration::from_secs(1) {
         if perf_on() && !s.second.is_empty() {
             let v = &s.second;
@@ -207,13 +224,12 @@ pub fn presented(flip: u64, lock_wait: Duration, present: Duration, prof: Option
     }
 }
 
-/// Flips executed without reaching the screen (minimized window), counted
-/// in the run summary.
+/// Frames the window didn't take (minimized), counted for the summary.
 static NOT_DISPLAYED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn not_displayed() {
     if NOT_DISPLAYED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
-        crate::warn!("pacing: a flip was not displayed (window minimized?); frames are still counted");
+        crate::warn!("pacing: the window didn't take a frame (minimized?); frames are still counted");
     }
 }
 
@@ -277,7 +293,7 @@ pub fn finish() {
     crate::info!("{}", summary(&s.run, now));
     let hidden = NOT_DISPLAYED.load(std::sync::atomic::Ordering::Relaxed);
     if hidden > 0 {
-        crate::info!("pacing: {hidden} flips were not displayed (minimized window)");
+        crate::info!("pacing: the window didn't take {hidden} frames (minimized)");
     }
     if let Some(w) = s.csv.as_mut() {
         let _ = w.flush();

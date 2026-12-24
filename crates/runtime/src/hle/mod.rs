@@ -33,6 +33,10 @@ macro_rules! sysv {
                 #[allow(non_snake_case, unused_variables, unused_unsafe, clippy::missing_safety_doc)]
                 pub unsafe extern "sysv64" fn body( $( $arg : $ty ),* ) $( -> $ret )? {
                     static NAME: &str = stringify!($name);
+                    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !ASKED.load(std::sync::atomic::Ordering::Relaxed) && !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        $crate::hle::first_call(NAME);
+                    }
                     if $crate::log::TRACE_HLE.load(std::sync::atomic::Ordering::Relaxed) {
                         $crate::hle::trace_call(stringify!($name), &[ $( $crate::hle::ArgFmt::fmt_arg(&$arg) ),* ]);
                     }
@@ -105,6 +109,19 @@ macro_rules! sysv_stack_args {
     ($a1:ident, $a2:ident, $a3:ident, $a4:ident, $a5:ident, $a6:ident, $a7:ident, $a8:ident, $a9:ident, $a10:ident, $a11:ident, $a12:ident) => {
         "push qword ptr [rbp+56]\npush qword ptr [rbp+48]\npush qword ptr [rbp+40]\npush qword ptr [rbp+32]\npush qword ptr [rbp+24]\npush qword ptr [rbp+16]"
     };
+}
+
+/// Which of the console's functions the game has asked for in this run, in the order of their first call: written into the run's folder
+/// at its end (`calls.txt`), to see what the port still has to answer.
+static ASKED: parking_lot::Mutex<Vec<(&'static str, f64)>> = parking_lot::Mutex::new(Vec::new());
+#[cold]
+pub fn first_call(name: &'static str) {
+    ASKED.lock().push((name, crate::log::elapsed_ms() / 1000.0));
+}
+pub fn write_calls() {
+    let Some(d) = crate::run_dir() else { return };
+    let l: Vec<String> = ASKED.lock().iter().map(|(n, t)| format!("{t:9.3} {n}")).collect();
+    let _ = std::fs::write(d.join("calls.txt"), l.join("\n") + "\n");
 }
 
 /// Registers functions by identifier under a library name.

@@ -65,7 +65,15 @@ pub(crate) struct Order {
 
 /// Whether a use goes on from another without anything having to happen between them.
 fn goes_on(from: Use, to: Use) -> bool {
-    from == to && !to.writes()
+    !to.writes() && (from == to || from.access == Access::Arguments && matches!(to.access, Access::Input | Access::Indirect) && from.stages == to.stages)
+}
+
+/// How a level stands once it has been brought from one use to another: what could be read before can still be.
+fn stands(from: Use, to: Use) -> Use {
+    match (from.access, to.access) {
+        (Access::Input, Access::Indirect) | (Access::Indirect, Access::Input) if from.stages == to.stages => Use { access: Access::Arguments, ..to },
+        _ => to,
+    }
 }
 
 fn stand(t: &Touch, lane: usize) -> &'static mut [Stand] {
@@ -98,7 +106,7 @@ fn change(t: &Touch, lane: usize, at: Place, before: &mut Barriers) {
             None => before.buffers(from, t.to),
         }
         for x in &mut s[i..n] {
-            *x = Stand { now: t.to, since: at, last: at };
+            *x = Stand { now: stands(from, t.to), since: at, last: at };
         }
         i = n;
     }

@@ -1,0 +1,7 @@
+[package]
+name = "files"
+version = "0.1.0"
+description = "Files that must not be lost: read with patience, written beside and put in their place"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true

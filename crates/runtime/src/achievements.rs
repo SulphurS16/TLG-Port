@@ -254,28 +254,50 @@ pub fn count() -> u32 {
     set().map_or(0, |s| s.trophies.read().len() as u32)
 }
 
-/// The recorded unlocks: id and Unix time (0: not recorded, older files).
+/// The recorded unlocks: id and Unix time (0: not recorded, older files). None: they can't be read now.
+fn recorded() -> Option<Vec<(i32, u64)>> {
+    let t = match files::read(&crate::hle::libs::savedata::trophy_file()) {
+        Ok(t) => t.unwrap_or_default(),
+        Err(e) => {
+            crate::warn!("achievements: the record can't be read: {e}");
+            return None;
+        }
+    };
+    let line = |l: &str| {
+        let mut w = l.split_whitespace();
+        let id = w.next()?.parse().ok()?;
+        Some((id, w.next().and_then(|v| v.parse().ok()).unwrap_or(0)))
+    };
+    Some(t.lines().filter_map(line).collect())
+}
 pub fn unlocked() -> Vec<(i32, u64)> {
     let _g = RECORD_LOCK.lock();
-    std::fs::read_to_string(crate::hle::libs::savedata::trophy_file())
-        .map(|t| {
-            t.lines()
-                .filter_map(|l| {
-                    let mut w = l.split_whitespace();
-                    let id = w.next()?.parse().ok()?;
-                    Some((id, w.next().and_then(|v| v.parse().ok()).unwrap_or(0)))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    recorded().unwrap_or_default()
 }
+
+/// What was unlocked while the record couldn't be read: added as soon as it can.
+static LATER: Mutex<Vec<(i32, u64)>> = Mutex::new(Vec::new());
 
 fn record(ids: &[(i32, u64)]) -> bool {
     let _g = RECORD_LOCK.lock();
-    let text: String = ids.iter().map(|(i, t)| format!("{i} {t}\n")).collect();
-    let f = crate::hle::libs::savedata::trophy_file();
-    let tmp = f.with_extension("tmp");
-    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &f)).is_ok()
+    let mut later = LATER.lock();
+    // (Never in place of a list that can't be read: all that was unlocked before would be gone.)
+    let Some(mut all) = recorded() else {
+        later.extend(ids);
+        return false;
+    };
+    for &(i, t) in later.iter().chain(ids) {
+        if !all.iter().any(|x| x.0 == i) {
+            all.push((i, t));
+        }
+    }
+    all.sort();
+    let text: String = all.iter().map(|(i, t)| format!("{i} {t}\n")).collect();
+    let ok = files::replace(&crate::hle::libs::savedata::trophy_file(), text.as_bytes()).is_ok();
+    if ok {
+        later.clear();
+    }
+    ok
 }
 
 /// The title unlocked a trophy: recorded (with the time), its pop-up queued;

@@ -122,7 +122,7 @@ pub fn apply(p: &mut Patcher, name: &str) {
     // utils.lua, and the scripts' frame-counted timers get their fixes for
     // frame rates above 30, idle while the limit is the game's 30 fps - the
     // limit can change while the game runs.)
-    set_frame_steps(crate::hle::libs::videoout::frame_cap() != crate::config::FrameCap::Game);
+    set_frame_steps(crate::pacing::frame_cap() != crate::config::FrameCap::Game);
     match patch_script_loads(p) {
         Ok(()) => crate::info!("scripts: loads at {name}+{LOADBUFFER:#x} pass through tlg (the port's script; frame-counted timers time-based above 30 fps)"),
         Err(e) => crate::warn!("scripts: {name}: {e}; no PC settings in the game, and the scripts' frame-counted timers stay frame-counted"),
@@ -141,11 +141,11 @@ pub fn apply(p: &mut Patcher, name: &str) {
             Err(e) => crate::warn!("slow motion: {name}: {e}; above 30 fps slowed steps keep the game's rounding"),
         }
     }
-    let (w, h) = crate::gpu::vk::window::render_size();
+    let (w, h) = crate::window::render_size();
     // (A picture wider or taller than 16:9: the game's interface keeps a
     // 16:9 area in its middle.)
-    crate::gpu::UI_NOT_16_9.store(w * 9 != h * 16, Ordering::Relaxed);
-    crate::gpu::RENDER_SIZE.store((w as u64) << 32 | h as u64, Ordering::Relaxed);
+    crate::sizes::UI_NOT_16_9.store(w * 9 != h * 16, Ordering::Relaxed);
+    crate::sizes::RENDER_SIZE.store((w as u64) << 32 | h as u64, Ordering::Relaxed);
     match patch_render_size(p, w, h) {
         Ok(heap) => {
             let more = heap.map_or(String::new(), |s| format!("; graphics heap {} MB (+{} MB; the PS4 Pro's {} MB)", s >> 20, (s - HEAP_BASE) >> 20, HEAP_PRO >> 20));
@@ -173,7 +173,7 @@ pub fn apply(p: &mut Patcher, name: &str) {
             Err(e) => crate::warn!("foot pins: {name}: {e}; not patched"),
         }
     }
-    let sixty = crate::hle::libs::videoout::frame_cap() == crate::config::FrameCap::Fps60;
+    let sixty = crate::pacing::frame_cap() == crate::config::FrameCap::Fps60;
     match find_step(p) {
         Ok(a) => {
             STEP_ADDR.store(a, Ordering::Relaxed);
@@ -189,7 +189,6 @@ pub fn apply(p: &mut Patcher, name: &str) {
     crate::menu_patches::apply(p, name);
     crate::pc_prompts::apply(p, name);
     crate::guides::apply(p, name);
-    crate::readback_guard::apply(p, name);
     if crate::config::settings().pc.get("skip_intro").is_some_and(|v| v == "on") {
         match patch_logos(p) {
             Ok(()) => crate::info!("intro: the lead-in, SIE and Japan Studio logos skipped (PC Settings; {name}+{LOGO_SITE:#x})"),
@@ -412,7 +411,7 @@ fn patch_render_size(p: &mut Patcher, w: u32, h: u32) -> Result<Option<u64>, Str
     // The game's inner render size: upscaling (`upscale::render_scale`) or
     // TLG_INNER_SIZE=WxH; the game then scales its finished picture up to the
     // output in one draw (the upscaler's place: render.rs `upscale_hook`).
-    let scale = crate::gpu::upscale::render_scale();
+    let scale = crate::upscale::render_scale();
     let inner = std::env::var("TLG_INNER_SIZE")
         .ok()
         .and_then(|s| {
@@ -421,8 +420,8 @@ fn patch_render_size(p: &mut Patcher, w: u32, h: u32) -> Result<Option<u64>, Str
         })
         .or_else(|| (scale < 1.0).then(|| (((w as f32 * scale / 2.0).round() as u32 * 2).max(64), ((h as f32 * scale / 2.0).round() as u32 * 2).max(64))));
     if let Some((iw, ih)) = inner {
-        crate::gpu::SCENE_SIZE.store((iw as u64) << 32 | ih as u64, Ordering::Relaxed);
-        crate::info!("upscaling: the game renders {iw}x{ih} and scales it to {w}x{h} (render scale {:.2}, texture LOD bias {:.2})", iw as f32 / w as f32, crate::gpu::upscale::mip_bias());
+        crate::sizes::SCENE_SIZE.store((iw as u64) << 32 | ih as u64, Ordering::Relaxed);
+        crate::info!("upscaling: the game renders {iw}x{ih} and scales it to {w}x{h} (render scale {:.2}, texture LOD bias {:.2})", iw as f32 / w as f32, crate::upscale::mip_bias());
     }
     let r = inner.map_or(v, |(iw, ih)| (iw | ih << 16).to_le_bytes());
     p.image[MODE_TABLE..MODE_TABLE + 4].copy_from_slice(&r);
@@ -669,7 +668,7 @@ pub fn add_camera_turn(yaw: f32, pitch: f32) -> bool {
     // the process lifetime; the stubs access them with atomic exchanges.
     let slot = |o: u64| unsafe { &*((s + o) as *const AtomicU32) };
     let now = crate::log::elapsed_ms();
-    let flip = crate::gpu::FRAMES.load(Ordering::Relaxed);
+    let flip = crate::pacing::FRAMES.load(Ordering::Relaxed);
     let updates = slot(8).load(Ordering::Relaxed);
     let mut seen = CAM_SEEN.lock();
     if updates != seen.0 || seen.1 == 0.0 {
@@ -737,7 +736,7 @@ pub fn in_menu() -> Option<bool> {
     // SAFETY: as in add_camera_turn.
     let updates = unsafe { &*((s + 8) as *const AtomicU32) }.load(Ordering::Relaxed);
     let now = crate::log::elapsed_ms();
-    let flip = crate::gpu::FRAMES.load(Ordering::Relaxed);
+    let flip = crate::pacing::FRAMES.load(Ordering::Relaxed);
     let still_ms = {
         let mut seen = CAM_SEEN.lock();
         if updates != seen.0 || seen.1 == 0.0 {
@@ -787,7 +786,7 @@ pub fn mouse_latency_probe(n: u32) {
             std::thread::sleep(std::time::Duration::from_millis(40 + seed % 100));
             let before = yaw();
             let t0 = std::time::Instant::now();
-            crate::gpu::vk::window::inject_mouse(if i % 2 == 0 { 40 } else { -40 }, 0, 0);
+            crate::window::inject_mouse(if i % 2 == 0 { 40 } else { -40 }, 0, 0);
             while yaw() == before && t0.elapsed().as_millis() < 500 {
                 std::hint::spin_loop();
                 std::thread::yield_now();

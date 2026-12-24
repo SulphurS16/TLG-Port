@@ -230,7 +230,7 @@ fn dynamic_choices(key: &str) -> Option<Vec<(String, String)>> {
             Some(v)
         }
         "upscaler" => {
-            let mut v = crate::gpu::upscale::choices();
+            let mut v = crate::upscale::choices();
             let cur = get(key);
             if !v.iter().any(|(k, _)| *k == cur) {
                 v.push((cur.clone(), format!("{} (not available)", cur.to_uppercase())));
@@ -299,7 +299,7 @@ static CAPTURE: Mutex<Option<(&'static str, [bool; 256])>> = Mutex::new(None);
 /// Starts choosing a control's key (`bind:<name>`).
 pub fn bind_start(key: &str) -> String {
     let Some(info) = key.strip_prefix("bind:").and_then(|n| tlg_config::bindings::CONTROLS.iter().find(|c| c.name == n)) else { return "unknown".into() };
-    let held = std::array::from_fn(|k| crate::gpu::vk::window::key_down(k as u8));
+    let held = std::array::from_fn(|k| crate::window::key_down(k as u8));
     crate::pc_menu::take_mouse_presses();
     *CAPTURE.lock() = Some((info.name, held));
     "ok".into()
@@ -310,7 +310,7 @@ pub fn bind_poll() -> String {
     use tlg_config::bindings::Input;
     let mut cap = CAPTURE.lock();
     let Some((name, held)) = *cap else { return "cancel".into() };
-    let down = |k: usize| crate::gpu::vk::window::key_down(k as u8);
+    let down = |k: usize| crate::window::key_down(k as u8);
     // (A key newly down; Shift, Ctrl and Alt by their left/right codes.)
     let key = (8..256usize).find(|&k| !matches!(k, 0x10 | 0x11 | 0x12) && down(k) && !held[k]);
     let mouse = crate::pc_menu::take_mouse_presses();
@@ -466,7 +466,7 @@ fn apply(key: &str, value: &str, old: &str) -> Option<String> {
                 "fullscreen" => DisplayMode::Fullscreen,
                 _ => DisplayMode::Windowed,
             };
-            if let Err(e) = crate::gpu::vk::window::request_mode(Some(m)) {
+            if let Err(e) = crate::window::request_mode(Some(m)) {
                 crate::warn!("pc settings: display mode: {e}");
                 return Some("revert".into());
             }
@@ -481,15 +481,15 @@ fn apply(key: &str, value: &str, old: &str) -> Option<String> {
             let _ = crate::tune::set("frame_cap", n);
             crate::title_patches::set_frame_steps(value != "game");
         }
-        "vsync" => crate::gpu::vk::present::set_vsync(value),
-        "hdr" => crate::gpu::vk::present::set_hdr(value),
-        "filter" => crate::gpu::vk::present::set_filter(value),
+        "vsync" => crate::native::screen::set_vsync(value),
+        "hdr" => crate::native::screen::set_hdr(value),
+        "filter" => crate::native::screen::set_filter(value),
         "volume" => crate::audio::set_master_volume(value.parse().unwrap_or(100)),
         "speakers" | "audio_device" => crate::audio::reopen(),
         "mouse_sensitivity" => crate::input::set_mouse_sensitivity(value.parse::<f32>().unwrap_or(100.0) / 100.0),
         "button_prompts" => crate::pc_prompts::changed(),
-        "hud_size" => crate::gpu::set_ui_scale(value.parse().unwrap_or(100)),
-        "upscaler" => crate::gpu::upscale::set_choice(value),
+        "hud_size" => crate::sizes::set_ui_scale(value.parse().unwrap_or(100)),
+        "upscaler" => crate::upscale::set_choice(value),
         "save_folder" => {
             if let Err(e) = crate::hle::libs::savedata::move_saves(old, value) {
                 crate::warn!("pc settings: save folder: {e}");
@@ -515,10 +515,10 @@ pub fn act(key: &str) -> String {
         // written finishing first. GitHub issue #23.)
         "quit_game" => {
             crate::info!("pc settings: Quit Game");
-            crate::gpu::vk::window::CLOSED.store(true, std::sync::atomic::Ordering::SeqCst);
+            crate::window::CLOSED.store(true, std::sync::atomic::Ordering::SeqCst);
             "ok".into()
         }
-        "choose_folder" => match crate::gpu::vk::window::pick_folder("Choose a folder for saved games") {
+        "choose_folder" => match crate::window::pick_folder("Choose a folder for saved games") {
             Some(dir) => {
                 let r = set("save_folder", &dir.display().to_string());
                 if r == "ok" { "reload".into() } else { r }
@@ -630,5 +630,5 @@ pub fn engine_overrides() -> Vec<String> {
 /// At start: the settings applied outside the game's objects.
 pub fn init() {
     let _ = with(|_| ());
-    crate::gpu::set_ui_scale(get("hud_size").parse().unwrap_or(100));
+    crate::sizes::set_ui_scale(get("hud_size").parse().unwrap_or(100));
 }

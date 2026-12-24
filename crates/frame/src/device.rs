@@ -4,7 +4,7 @@ use crate::crew::Crew;
 use crate::programs::{Helpers, Programs};
 use crate::resource::{BufferDesc, Cpu, Resource, Store, TextureDesc, bind, image_desc};
 use crate::tape::{Bound, Tape};
-use gpu::{Access, Buffer, Commands, Gpu, Region, Submission};
+use gpu::{Access, Buffer, Commands, Due, Gpu, Region, Rest, Submission};
 use parking_lot::Mutex;
 use std::any::Any;
 use std::collections::VecDeque;
@@ -14,8 +14,6 @@ use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
 /// Bytes of a piece of frames' memory.
 pub(crate) const CHUNK: u64 = 4 << 20;
 const MAX_CHUNKS: usize = 4096;
-/// Frames after which nothing that was let go can be named by a tape any more.
-const KEPT: u64 = 4;
 
 pub(crate) struct Chunk {
     pub buffer: Buffer,
@@ -60,8 +58,8 @@ pub struct Device {
     busy: Mutex<Vec<(u64, u32)>>,
     uploads: Mutex<Uploads>,
     pub(crate) programs: Programs,
-    /// What was let go, with the frame it goes in.
-    graveyard: Mutex<Vec<(u64, Box<dyn Any + Send>)>>,
+    /// What was let go, until every tape begun before that has become commands. (Those then hold it back themselves.)
+    graveyard: Rest<Box<dyn Any + Send>>,
     pub frame: AtomicU64,
     /// Beginnings and ends of frames the device hasn't said the time of yet.
     times: Mutex<VecDeque<(u32, u32)>>,
@@ -88,7 +86,7 @@ impl Device {
             busy: Mutex::new(Vec::new()),
             uploads: Mutex::new(Uploads { cmd: None, staging: None, full: Vec::new(), images: Vec::new(), buffers: false }),
             programs: Programs::new(),
-            graveyard: Mutex::new(Vec::new()),
+            graveyard: Rest::default(),
             frame: AtomicU64::new(1),
             times: Mutex::new(VecDeque::new()),
             zeros: gpu.buffer(65536, true)?,
@@ -102,7 +100,7 @@ impl Device {
         let d: &'static Device = Box::leak(Box::new(d));
         let mut c = gpu.commands()?;
         c.fill_buffer(&d.zeros, 0, 65536, 0);
-        c.buffers(Access::CopyTo, Access::Input);
+        c.buffers(Access::CopyTo, Access::Arguments);
         gpu.submit(vec![c.finish()], &[], None)?;
         d.start_helpers(helpers);
         Ok(d)
@@ -112,7 +110,17 @@ impl Device {
 
     /// Keeps something for the tapes and recordings that may still name it.
     pub fn bury<T: Send + 'static>(&self, x: T) {
-        self.graveyard.lock().push((self.frame.load(Relaxed) + KEPT, Box::new(x)));
+        self.graveyard.put(Box::new(x));
+    }
+    /// A tape begins to name things: its number (`Tape::number`).
+    pub(crate) fn begun(&self) -> u64 {
+        self.graveyard.begin()
+    }
+    /// It is commands now, or was thrown away.
+    fn done_with(&self, t: &mut Tape) {
+        if t.number != 0 {
+            self.graveyard.end(std::mem::take(&mut t.number));
+        }
     }
 
     /// `count`: elements appended to it so far, for a buffer that counts them.
@@ -260,7 +268,7 @@ impl Device {
         }
         let buffers = std::mem::take(&mut u.buffers);
         if buffers {
-            c.buffers(Access::CopyTo, Access::Input);
+            c.buffers(Access::CopyTo, Access::Arguments);
         }
         u.full.clear();
         Some((c.finish(), buffers))
@@ -328,9 +336,16 @@ impl Device {
             // SAFETY: both were good when this was asked for, and are to stay so until now (`Recorder::late`).
             unsafe { std::ptr::copy_nonoverlapping(l.from, l.to, l.size) };
         }
-        if t.beside {
-            return self.run_beside(t);
+        let r = if t.beside { self.run_beside(&mut t) } else { self.run_drawing(&mut t) };
+        self.done_with(&mut t);
+        if r.is_ok() {
+            t.clear();
+            self.tapes.lock().push(t);
         }
+        r
+    }
+
+    fn run_drawing(&'static self, t: &mut Tape) -> Result<u64, String> {
         let _one = self.running.lock();
         let t0 = std::time::Instant::now();
         let mut subs = Vec::new();
@@ -346,7 +361,7 @@ impl Device {
             first = buffers;
         }
         let (draws, passes, work, steps) = t.counts();
-        let stops = self.build(&mut t, &mut subs)?;
+        let stops = self.build(t, &mut subs)?;
         if let Some(a) = begun {
             let mut c = self.gpu.commands()?;
             match self.gpu.query(gpu::Query::Time) {
@@ -370,14 +385,12 @@ impl Device {
         s.build_ns.fetch_add((t1 - t0).as_nanos() as u64, Relaxed);
         s.submit_ns.fetch_add(t1.elapsed().as_nanos() as u64, Relaxed);
         self.busy.lock().extend(t.chunks.iter().map(|&c| (n, c)));
-        t.clear();
-        self.tapes.lock().push(t);
         Ok(n)
     }
 
     /// Runs a tape beside the drawing: everything that is drawn by tapes run from now on comes after it. It comes after nothing but the
     /// first contents of buffers; that drawing still under way has no use for what it writes is for who records it to know.
-    fn run_beside(&'static self, mut t: Tape) -> Result<u64, String> {
+    fn run_beside(&'static self, t: &mut Tape) -> Result<u64, String> {
         let _one = self.running_beside.lock();
         let pending = {
             let u = self.uploads.lock();
@@ -397,14 +410,12 @@ impl Device {
         if whole {
             c.everything();
         }
-        self.build_beside(&mut t, &mut c);
+        self.build_beside(t, &mut c);
         if whole {
             c.everything();
         }
         let n = self.gpu.submit_beside(vec![c.finish()], self.uploaded.load(Acquire))?;
         self.busy.lock().extend(t.chunks.iter().map(|&c| (n, c)));
-        t.clear();
-        self.tapes.lock().push(t);
         Ok(n)
     }
 
@@ -453,17 +464,12 @@ impl Device {
                 g.pop_front();
             }
         }
-        // (Dropped outside the lock: what goes may let other things go.)
-        let gone: Vec<_> = {
-            let mut g = self.graveyard.lock();
-            let mut gone = Vec::new();
-            let mut i = 0;
-            while i < g.len() {
-                if g[i].0 <= frame { gone.push(g.swap_remove(i)) } else { i += 1 }
-            }
-            gone
-        };
-        drop(gone);
+        // (Dropped outside of its lock: what goes may let other things go.)
+        let Due { over, lost } = self.graveyard.due(|| [0; 2], [0; 2], std::time::Instant::now());
+        if let Some(n) = lost {
+            crate::log(1, &format!("tape {n} wasn't run for half a minute: what was let go since doesn't wait for it any longer"));
+        }
+        drop(over);
         // Large pieces nobody has wanted for a while are given back.
         self.free_big.lock().retain(|&(since, id)| {
             let keep = since + 300 > frame;

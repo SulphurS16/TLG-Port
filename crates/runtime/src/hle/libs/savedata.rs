@@ -179,32 +179,34 @@ fn sdmem_dir(user: i32) -> PathBuf {
 
 fn sdmem_load(user: i32) -> Option<Vec<u8>> {
     let f = memory_file(user);
-    match std::fs::read(&f) {
-        Ok(b) => Some(b),
-        Err(_) => {
-            let bak = f.with_extension("dat.bak");
-            let b = std::fs::read(&bak).ok()?;
-            crate::warn!("save-data memory: {} missing, using backup {}", f.display(), bak.display());
-            Some(b)
+    // (A save that is there and can't be read now is not the same as none: the game would begin a new one in its place.)
+    let mut tries = 0;
+    let there = loop {
+        match files::there(&f) {
+            Ok(b) => break b,
+            Err(e) if tries == 15 => {
+                crate::error!("save-data memory: {} can't be read: {e}", f.display());
+                crate::config::user_error("The Last Guardian (tlg)", "Your save can't be read right now.\n\nAnother program may be using it. Close that program, then start the game again.");
+                crate::fatal_exit(1, "the save can't be read");
+            }
+            Err(_) => tries += 1,
         }
-    }
+    };
+    there.or_else(|| {
+        let bak = f.with_extension("dat.bak");
+        let b = files::there(&bak).ok()??;
+        crate::warn!("save-data memory: {} missing, using backup {}", f.display(), bak.display());
+        Some(b)
+    })
 }
 
 fn sdmem_store(user: i32, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
     let f = memory_file(user);
-    std::fs::create_dir_all(f.parent().unwrap())?;
-    let tmp = f.with_extension("dat.tmp");
-    {
-        let mut h = std::fs::File::create(&tmp)?;
-        h.write_all(data)?;
-        h.sync_all()?;
-    }
-    if f.exists() {
+    if let Some(old) = files::there(&f)? {
         backup_before_write(f.parent().unwrap());
-        std::fs::copy(&f, f.with_extension("dat.bak"))?;
+        files::replace(&f.with_extension("dat.bak"), &old)?;
     }
-    std::fs::rename(&tmp, &f)
+    files::replace(&f, data)
 }
 
 /// Copies the save about to be replaced into the backups folder, unless the
@@ -232,8 +234,7 @@ unsafe fn store_icon(dir: &std::path::Path, icon: *const u64) {
     unsafe {
         let (buf, size) = (*icon as *const u8, *icon.add(2) as usize);
         if !buf.is_null() && size > 0 {
-            let _ = std::fs::create_dir_all(dir.join("sce_sys"));
-            let _ = std::fs::write(dir.join("sce_sys").join("icon0.png"), std::slice::from_raw_parts(buf, size));
+            let _ = files::replace(&dir.join("sce_sys").join("icon0.png"), std::slice::from_raw_parts(buf, size));
         }
     }
 }
@@ -243,8 +244,7 @@ unsafe fn store_param(dir: &std::path::Path, param: *const SaveParam) {
         let mut p: SaveParam = std::ptr::read_unaligned(param);
         p.mtime = (crate::hle::libs::rtc::now_tick() / 1_000_000) as i64 - 62_135_596_800;
         let bytes = std::slice::from_raw_parts(&p as *const _ as *const u8, std::mem::size_of::<SaveParam>());
-        let _ = std::fs::create_dir_all(dir.join("sce_sys"));
-        let _ = std::fs::write(dir.join("sce_sys").join("param.bin"), bytes);
+        let _ = files::replace(&dir.join("sce_sys").join("param.bin"), bytes);
     }
 }
 
@@ -498,7 +498,6 @@ sysv! {
     fn sceSaveDataSetSaveDataMemory(user: i32, buf: *const u8, size: u64, offset: i64) -> i32 {
         use std::os::windows::fs::FileExt;
         let f = match std::fs::OpenOptions::new().write(true).open(memory_file(user)) { Ok(f) => f, Err(_) => return ERR_NOT_FOUND };
-        crate::gpu::os_access(buf as u64, size);
         if f.seek_write(std::slice::from_raw_parts(buf, size as usize), offset as u64).is_err() { return ERR_INTERNAL; }
         0
     }

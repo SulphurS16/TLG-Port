@@ -148,6 +148,14 @@ impl Recorder {
         r
     }
 
+    /// From here on what is let go waits for this tape to run: it is about to name something.
+    #[inline]
+    fn names(&mut self) {
+        if self.tape.number == 0 {
+            self.tape.number = self.dev.begun();
+        }
+    }
+
     /// Something wrong, said a few times per kind.
     pub fn say(&mut self, what: &str) {
         let n = self.said.entry(what.to_string()).or_insert(0);
@@ -247,6 +255,7 @@ impl Recorder {
 
     /// Clears of targets and of depth are held back until something is drawn to them, and are then how that begins.
     pub fn clear(&mut self, target: Target, color: Option<[f32; 4]>, depth: Option<f32>, stencil: Option<u8>) {
+        self.names();
         if let Some(p) = &self.pass {
             let v = target.view as *const View as usize;
             let at = self.tape.draws.len() as u32;
@@ -311,6 +320,7 @@ impl Recorder {
         if d.indirect.is_none() && (d.count == 0 || d.instances == 0) || !d.vertex.usable() || d.pixel.is_some_and(|p| !p.usable()) {
             return;
         }
+        self.names();
         if !self.clears.is_empty() {
             self.flush_clears(Some(d.targets));
         }
@@ -324,7 +334,7 @@ impl Recorder {
             l.push(Touch { resource: u.resource, mip: u.mip, mips: u.mips, to });
         }
         if let Some((b, _)) = d.indirect {
-            l.push(Touch { resource: b, mip: 0, mips: 1, to: Access::Input.into() });
+            l.push(Touch { resource: b, mip: 0, mips: 1, to: Access::Indirect.into() });
         }
         let of_depth = |t: &Touch| d.targets.depth.is_some_and(|x| std::ptr::eq(x.resource, t.resource));
         // (Reading the depth whose stencil the pass writes is part of how that pass has it.)
@@ -498,6 +508,7 @@ impl Recorder {
     // --- Other work ---------------------------------------------------------------------------------------------------
 
     fn work(&mut self, w: Work, l: &[Touch]) {
+        self.names();
         // (Only what this touches has to be cleared before it.)
         if !self.clears.is_empty() && self.clears.iter().any(|c| l.iter().any(|t| std::ptr::eq(t.resource, c.target.resource))) {
             self.flush_clears(None);
@@ -548,7 +559,7 @@ impl Recorder {
         }
         let mut at = Bound::NONE;
         if let Some((b, o)) = indirect {
-            l.push(Touch { resource: b, mip: 0, mips: 1, to: Access::Input.into() });
+            l.push(Touch { resource: b, mip: 0, mips: 1, to: Access::Indirect.into() });
             at = Bound::new(b.raw_buffer().expect("a buffer"), o, 12);
         }
         let mut c = [Bound::NONE; CONSTANTS];

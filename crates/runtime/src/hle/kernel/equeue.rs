@@ -198,7 +198,7 @@ fn precise_timers() -> bool {
     match crate::tune::get(crate::tune::HRT_SPIN) {
         0 => false,
         1 => true,
-        _ => crate::hle::libs::videoout::frame_cap() != crate::config::FrameCap::Game,
+        _ => crate::pacing::frame_cap() != crate::config::FrameCap::Game,
     }
 }
 

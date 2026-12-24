@@ -1120,7 +1120,7 @@ fn bc7_tiled(rgba: &[u8]) -> Vec<u8> {
         }
     }
     let mut out = vec![0u8; linear.len()];
-    crate::gpu::tiling::tile_slice(&linear, &mut out, bw as u32, bh as u32, bw as u32, bh as u32, 128, crate::gpu::tiling::tile_mode(13));
+    crate::native::tiling::tile_slice(&linear, &mut out, bw as u32, bh as u32, bw as u32, bh as u32, 128, crate::native::tiling::tile_mode(13));
     out
 }
 
@@ -1391,7 +1391,7 @@ mod tests {
                     out[o + 3] = 255;
                 }
             }
-            std::fs::write(format!("{dir}/{name}.png"), crate::gpu::texdump::png((W * s) as u32, (H * s) as u32, &out)).unwrap();
+            std::fs::write(format!("{dir}/{name}.png"), crate::png::png((W * s) as u32, (H * s) as u32, &out)).unwrap();
         }
     }
 

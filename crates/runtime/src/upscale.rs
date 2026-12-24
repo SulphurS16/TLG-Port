@@ -2,7 +2,7 @@
 //! and AMD FSR. The game's G-buffer already holds per-pixel motion
 //! vectors (R16G16_SFLOAT, screen fraction per frame, current minus
 //! previous - its characters included), the port jitters the scene
-//! (`gpu::JITTER`, a Halton sequence) and the renderer hands SMAA's input -
+//! (`sizes::JITTER`, a Halton sequence) and the renderer hands SMAA's input -
 //! the HDR scene colour - with the depth and the motion vectors to the
 //! upscaler, which writes SMAA's output (render.rs `upscale_hook`): the
 //! native anti-aliasing modes, the render size in and out. Upscaling (PC
@@ -556,6 +556,11 @@ pub fn record(cmd: vk::CommandBuffer, inp: &Inputs) -> bool {
     }
 }
 
+/// Runs what calls a maker's library: here and now, on the thread that makes the commands.
+fn call(f: impl FnOnce()) {
+    f();
+}
+
 fn env_pair(name: &str) -> (f32, f32) {
     std::env::var(name)
         .ok()
@@ -596,12 +601,12 @@ fn halton(mut i: u32, base: u32) -> f32 {
     r - 0.5
 }
 
-/// Sets the scene's jitter for the next frame (`gpu::JITTER`); the value of
+/// Sets the scene's jitter for the next frame (`sizes::JITTER`); the value of
 /// the frame being finished is returned (pixels, the viewport's offset).
 /// `ratio`: output over render size - 8 phases at the native size, 8 x
 /// ratio squared when upscaling (the vendors' guidance).
 pub fn advance_jitter(frame: u32, ratio: f32) -> (f32, f32) {
-    let bits = super::JITTER.load(Relaxed);
+    let bits = crate::sizes::JITTER.load(Relaxed);
     let cur = if bits == 0 { (0.0, 0.0) } else { (f32::from_bits((bits >> 32) as u32), f32::from_bits(bits as u32)) };
     // (`up_jitter_fixed`: a constant one.)
     let phases = ((8.0 * ratio * ratio).ceil() as u32).clamp(8, 128);
@@ -609,7 +614,7 @@ pub fn advance_jitter(frame: u32, ratio: f32) -> (f32, f32) {
     let fixed = crate::tune::get(crate::tune::UP_JITTER_FIXED);
     let (x, y) = if fixed != 0 { (fixed as f32 / 1000.0, fixed as f32 / 1000.0) } else { (halton(i, 2), halton(i, 3)) };
     let next = ((x.to_bits() as u64) << 32 | y.to_bits() as u64).max(1);
-    super::JITTER.store(next, Relaxed);
+    crate::sizes::JITTER.store(next, Relaxed);
     cur
 }
 
@@ -887,7 +892,7 @@ fn xess_record(cmd: vk::CommandBuffer, inp: &Inputs, reset: bool) -> bool {
     let (h, exec) = (s.ctx as usize, x.execute);
     drop(st);
     unsafe {
-        super::rec::REC.cmd_external(move |_| {
+        call(move || {
             static N: AtomicU32 = AtomicU32::new(0);
             let r = (exec)(h as Handle, cmd, &p);
             if r != 0 {
@@ -1549,7 +1554,7 @@ fn dlss_record(cmd: vk::CommandBuffer, inp: &Inputs, reset: bool) -> bool {
     let out_extent = SlExtent { top: 0, left: 0, width: inp.width, height: inp.height };
     let (frame_token, set_constants, evaluate) = (s.frame_token, s.set_constants, s.evaluate);
     unsafe {
-        super::rec::REC.cmd_external(move |_| {
+        call(move || {
             static N_TOKEN: AtomicU32 = AtomicU32::new(0);
             static N_CONST: AtomicU32 = AtomicU32::new(0);
             static N_OPT: AtomicU32 = AtomicU32::new(0);
@@ -1978,7 +1983,7 @@ fn fsr_record(cmd: vk::CommandBuffer, inp: &Inputs, reset: bool) -> bool {
     let (ctx, dispatch) = (s.ctx, f.dispatch);
     drop(st);
     unsafe {
-        super::rec::REC.cmd_external(move |_| {
+        call(move || {
             static N: AtomicU32 = AtomicU32::new(0);
             let mut c = ctx as FfxContext;
             // (The whole description: a closure naming only `d.header`
