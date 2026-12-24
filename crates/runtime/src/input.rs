@@ -232,7 +232,28 @@ pub fn mash(names: &str, count: u64, every: u64, hold: u64) -> Result<(), String
     Ok(())
 }
 
+/// What `hold` holds until `release` (made-up presses by the game's time: `playing`).
+static HELD: parking_lot::Mutex<Vec<(String, Step)>> = parking_lot::Mutex::new(Vec::new());
+
+/// Holds `names` (joined with '+') until they are released.
+pub fn hold(names: &str) -> Result<(), String> {
+    let steps = parse_script(&format!("0:{names}:1"))?;
+    HELD.lock().extend(steps.into_iter().map(|s| (names.to_string(), s)));
+    Ok(())
+}
+/// Lets go what `hold` holds under these names; `all`: everything.
+pub fn release(names: &str) {
+    HELD.lock().retain(|h| names != "all" && h.0 != names);
+}
+
 fn scripted(st: &mut PadState, flip: u64) {
+    for (_, step) in HELD.lock().iter() {
+        st.buttons |= step.buttons;
+        for &s in &step.sticks {
+            apply_stick(st, s);
+        }
+        apply_axes(st, &step.axes);
+    }
     for step in LIVE.lock().iter() {
         if flip >= step.flip && flip < step.flip + step.hold {
             st.buttons |= step.buttons;

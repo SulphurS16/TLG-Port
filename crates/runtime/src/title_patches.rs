@@ -134,6 +134,10 @@ pub fn apply(p: &mut Patcher, name: &str) {
             Err(e) => crate::warn!("frame steps: {name}: {e}; they advance 1/30 s per frame"),
         }
     }
+    BASE.store(p.base, Ordering::Relaxed);
+    if let Err(e) = patch_begun(p) {
+        crate::warn!("the game's time: {name}: {e}");
+    }
     // (Debug: TLG_SLOW_STEPS=0 keeps the game's rounding of slowed steps.)
     if !std::env::var("TLG_SLOW_STEPS").is_ok_and(|v| v == "0") {
         match patch_slow_steps(p) {
@@ -968,6 +972,11 @@ fn patch_foot_pins(p: &mut Patcher) -> Result<(), String> {
 /// The game's symbol table: 32-byte entries, the name's pointer first.
 const SYMBOLS: u64 = 0x1716230;
 
+/// Where the game's program lies, 0 before it is loaded.
+pub fn base() -> u64 {
+    BASE.load(Ordering::Relaxed)
+}
+
 /// A symbol's name (the game's symbol table).
 pub fn symbol_name(id: u32) -> String {
     let b = BASE.load(Ordering::Relaxed);
@@ -1188,6 +1197,33 @@ static SLOW_STATE: [AtomicU32; 6] = [
     AtomicU32::new(1.0f32.to_bits()),
     AtomicU32::new((-1.0f32).to_bits()),
 ];
+
+/// The step function's beginning (`vmovss [rdi+18Ch], xmm0`: the clock; xmm1: how long the last frame took; rdi: the application).
+const BEGUN_SITE: usize = 0xd16480;
+const BEGUN_BYTES: [u8; 8] = [0xC5, 0xFA, 0x11, 0x87, 0x8C, 0x01, 0x00, 0x00];
+
+/// The game asks `bytime` how long the last frame took.
+fn patch_begun(p: &mut Patcher) -> Result<(), String> {
+    use iced_x86::code_asm::*;
+    if p.image.get(BEGUN_SITE..BEGUN_SITE + BEGUN_BYTES.len()) != Some(&BEGUN_BYTES[..]) {
+        return Err(format!("unexpected code at +{BEGUN_SITE:#x} (not update 01.03?)"));
+    }
+    let next = p.base + (BEGUN_SITE + BEGUN_BYTES.len()) as u64;
+    let ours = crate::bytime::begun as *const () as usize as u64;
+    p.detour(BEGUN_SITE, &BEGUN_BYTES, |a, ins| {
+        // (A function's beginning: only rdi and the two numbers count. With rdi put away the stack is as calls want it.)
+        a.push(rdi)?;
+        a.mov(rax, ours)?;
+        a.call(rax)?;
+        a.pop(rdi)?;
+        a.vmovd(xmm0, eax)?;
+        a.shr(rax, 32)?;
+        a.vmovd(xmm1, eax)?;
+        a.add_instruction(*ins)?;
+        a.jmp(next)
+    })?;
+    Ok(())
+}
 
 fn patch_slow_steps(p: &mut Patcher) -> Result<(), String> {
     use iced_x86::code_asm::*;

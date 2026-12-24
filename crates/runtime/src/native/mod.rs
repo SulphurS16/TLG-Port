@@ -192,6 +192,8 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["dump", name, rest @ ..] => *look::DUMP.lock() = Some((name.to_string(), 0, rest.first().and_then(|v| v.parse().ok()).unwrap_or(1))),
         ["trace", rest @ ..] => look::TRACE.store(rest.first().and_then(|v| v.parse().ok()).unwrap_or(1), Relaxed),
         ["report"] => look::REPORT.store(true, Relaxed),
+        ["stale"] => look::stale(),
+        ["thing", a] => look::thing(u64::from_str_radix(a.trim_start_matches("0x"), 16).map_err(|_| "an address")?)?,
         ["memory"] => {
             for c in device().gpu.census() {
                 log(0, &format!("memory type {} ({}{}{}): {} blocks of {} MiB, {} MiB of them used, the largest hole {} KiB, {} more than half empty", c.ty, if c.card { "the card's" } else { "the processor's" }, if c.linear { ", plain data" } else { ", pictures" }, if c.whole { ", one piece each" } else { "" }, c.blocks, c.held >> 20, c.used >> 20, c.largest_hole >> 10, c.emptier));
@@ -203,7 +205,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["follow", text] => *look::FOLLOW.lock() = (*text != "off").then(|| (text.to_string(), Vec::new())),
         ["made"] => drop(look::MADE.fetch_xor(true, Relaxed)),
         ["words", a, rest @ ..] => look::words(a, rest.first().and_then(|v| v.parse().ok()).unwrap_or(4))?,
-        _ => return Err("native dump <name> [frames] | trace [frames] | report | memory | made | watch on|off | watch rest on|off | watch busy <ms> | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
+        _ => return Err("native dump <name> [frames] | trace [frames] | report | memory | stale | thing <address> | made | watch on|off | watch rest on|off | watch busy <ms> | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
     }
     Ok(())
 }

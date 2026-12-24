@@ -831,17 +831,17 @@ extern "sysv64" fn create_buffer(d: u64, desc: u64, data: u64, out: u64) -> u64 
 }
 extern "sysv64" fn create_texture_1d(d: u64, desc: u64, data: u64, out: u64) -> u64 {
     let r = own::create_texture_1d()(d, desc, data, out);
-    made(out);
+    made_with(out, data);
     r
 }
 extern "sysv64" fn create_texture_2d(d: u64, desc: u64, data: u64, out: u64) -> u64 {
     let r = own::create_texture_2d()(d, desc, data, out);
-    made(out);
+    made_with(out, data);
     r
 }
 extern "sysv64" fn create_texture_3d(d: u64, desc: u64, data: u64, out: u64) -> u64 {
     let r = own::create_texture_3d()(d, desc, data, out);
-    made(out);
+    made_with(out, data);
     r
 }
 extern "sysv64" fn create_texture_from_file(d: u64, words: u64, data: u64, out: u64, bind: u32) -> u64 {
@@ -850,7 +850,7 @@ extern "sysv64" fn create_texture_from_file(d: u64, words: u64, data: u64, out: 
         let _w = within();
         own::create_texture_from_file()(d, words, data, out, bind)
     };
-    made(out);
+    made_with(out, data);
     r
 }
 /// A texture from a file, with its pixels.
@@ -882,6 +882,13 @@ extern "sysv64" fn create_vertex_program(d: u64, file: u64, size: u64, out: u64)
     let r = own::create_vertex_program()(d, file, size, out);
     made(out);
     r
+}
+
+/// `made` for a texture, `data` where its pixels lie or none.
+fn made_with(out: u64, data: u64) {
+    things::WITH_DATA.set(data != 0);
+    made(out);
+    things::WITH_DATA.set(false);
 }
 
 /// An object was made, and is handed out only after this: ours is there before anyone uses it.

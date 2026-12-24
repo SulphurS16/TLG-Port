@@ -483,6 +483,16 @@ pub fn at(address: u64) -> Option<(&'static Held, u64)> {
     }
 }
 
+/// Calls `f` for every resource there is, none of which goes meanwhile.
+pub fn each(mut f: impl FnMut(&Held)) {
+    let g = PLACES.read();
+    for (_, n) in g.values() {
+        if let Some(Thing { what: What::Resource(h), .. }) = by_number(*n) {
+            f(h);
+        }
+    }
+}
+
 /// All resources there are.
 pub fn resources() -> Vec<&'static Held> {
     let top = NUMBERS.lock().1;
@@ -581,6 +591,11 @@ fn buffer(o: Obj) -> Result<Held, String> {
     Ok(held(Some(r)))
 }
 
+thread_local! {
+    /// The texture being made on this thread is given its pixels.
+    pub static WITH_DATA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn texture(o: Obj) -> Result<Held, String> {
     let desc = js::Resource::of(o).ok_or("a resource of an unknown kind")?;
     let words = js::descriptor(o);
@@ -600,7 +615,11 @@ fn texture(o: Obj) -> Result<Held, String> {
         cube,
     };
     let pixels = Pixels::of(&words, desc.mips, desc.layers, if volume { desc.depth } else { 0 }, cube);
-    let drawn = desc.bind & (bind::TARGET | bind::DEPTH | bind::UNORDERED) != 0;
+    // What programs write may have its first contents from a file all the same: the light volumes of a few places (the Pit) do, and were black here until
+    // 2026-12-25. Without pixels given or announced it begins empty.
+    let written = desc.bind & (bind::TARGET | bind::DEPTH | bind::UNORDERED) != 0;
+    let from_file = desc.misc & usage::MISC_LATER != 0;
+    let drawn = written && !from_file && !WITH_DATA.get();
     let later = desc.misc & (usage::MISC_LATER | usage::MISC_GIVEN) != 0;
     let r = if drawn || desc.samples > 1 || later {
         device().texture(d, None)?
@@ -613,7 +632,7 @@ fn texture(o: Obj) -> Result<Held, String> {
     r.name.store(js::memory(o), Relaxed);
     let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
     let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) }));
-    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, written: AtomicBool::new(drawn), filled: AtomicBool::new(!later || drawn), live: None, reads, given: Default::default() })
+    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, written: AtomicBool::new(written), filled: AtomicBool::new(!later || drawn), live: None, reads, given: Default::default() })
 }
 
 /// Where a texture's levels lie.

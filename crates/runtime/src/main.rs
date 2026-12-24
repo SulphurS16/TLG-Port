@@ -10,6 +10,7 @@
 #[macro_use]
 mod log;
 mod audio;
+mod bytime;
 mod config;
 mod controllers;
 mod debug_mem;
@@ -37,12 +38,14 @@ mod pc_auto;
 mod pc_menu;
 mod pc_prompts;
 mod pc_settings;
+mod playing;
 mod png;
 mod script_fixes;
 mod sizes;
 mod sse4a;
 mod thread;
 mod title_patches;
+mod track;
 mod tls;
 mod window;
 
@@ -345,6 +348,8 @@ fn prune_runs(runs: &Path, keep: usize) {
 /// Development control channel (`--control <file>`): executes complete lines
 /// appended to the file since the last poll.
 ///   press <buttons> [hold]   e.g. `press down`, `press cross 10`, `press ls_up+r1 30`
+///   hold <buttons>, release <buttons>|all
+///   pretend ...              tells the game how long its frames last (`bytime`)
 ///   shot <name>              screenshot of the next presented flip -> shot_<name>.png
 ///   native ...               looks at what is drawn (`native::command`)
 ///   loglevel trace|debug|info  change logging at run time (trace = every HLE call)
@@ -368,6 +373,13 @@ fn poll_control(path: &Path, offset: &mut u64) {
     let Some(end) = buf.rfind('\n') else { return };
     *offset += end as u64 + 1;
     for line in buf[..end].lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        run_line(line);
+    }
+}
+
+/// Carries out one line of the control channel.
+pub fn run_line(line: &str) {
+    {
         let mut parts = line.split_whitespace();
         let cmd = parts.next().unwrap_or("");
         let flip = pacing::FRAMES.load(std::sync::atomic::Ordering::Relaxed);
@@ -384,6 +396,12 @@ fn poll_control(path: &Path, offset: &mut u64) {
                 let (count, every, hold) = (n(0), n(4), n(2));
                 input::mash(names, count, every, hold)
             }
+            "hold" => input::hold(parts.next().unwrap_or("")),
+            "release" => {
+                input::release(parts.next().unwrap_or("all"));
+                Ok(())
+            }
+            "pretend" => bytime::command(&parts.collect::<Vec<_>>()),
             "shot" => {
                 let name: String = parts.next().unwrap_or("x").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
                 *native::screen::SHOT_REQUEST.lock() = Some(name);

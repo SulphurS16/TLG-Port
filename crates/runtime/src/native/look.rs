@@ -316,3 +316,79 @@ pub fn tell_diary() {
         log(0, &format!("diary: {:8.3} ms {s}", -((last - *t).as_secs_f64() * 1e3)));
     }
 }
+
+/// Textures whose pixels on the card aren't those that lie in the game's memory now (`native stale`): their first levels, all layers. What arrived after
+/// a texture was made and was told to nobody shows here.
+pub fn stale() {
+    let d = device();
+    let (mut n, mut bad, mut bytes) = (0, 0, 0u64);
+    things::each(|h| {
+        if h.desc.dimension == super::js::Dimension::Buffer || h.written.load(Relaxed) || !h.filled.load(Relaxed) {
+            return;
+        }
+        let Some((r, t)) = h.get().and_then(|r| r.texture.map(|t| (r, t))) else { return };
+        let Some(image) = r.image().filter(|_| t.samples <= 1) else { return };
+        let p = things::pixels(h, &h.words);
+        let (rows, row) = t.format.rows(t.width, t.height);
+        let one = (rows * row * t.depth.max(1)) as usize;
+        let Ok(b) = d.gpu.readback_buffer(one as u64) else { return };
+        n += 1;
+        for layer in 0..t.layers {
+            let g = gpu::Region { mip: 0, layer, layers: 1, offset: [0; 3], size: [t.width, t.height, t.depth.max(1)] };
+            let sent = d.run_for(&[], None, |c| {
+                c.image(image, gpu::Access::Read, gpu::Access::CopyFrom);
+                c.barriers();
+                c.copy_from_image(image, &g, &b, 0, false);
+                c.image(image, gpu::Access::CopyFrom, gpu::Access::Read);
+                c.barriers();
+            });
+            if !sent.is_ok_and(|n| d.gpu.wait(n)) {
+                return;
+            }
+            let mut now = vec![0u8; one];
+            p.read(p.t.base, 0, layer, &mut now);
+            // SAFETY: mapped, as large, the card done with it.
+            let had = unsafe { std::slice::from_raw_parts(b.ptr(), one) };
+            bytes += one as u64;
+            let off = now.iter().zip(had).filter(|(a, b)| a != b).count();
+            if off != 0 {
+                bad += 1;
+                let zeros = had.iter().filter(|x| **x == 0).count();
+                log(1, &format!("not as in memory: {:x} {:?} {}x{}x{} layer {layer} of {}, {} levels, {:?}, misc {:#x}: {off} of {one} bytes ({zeros} zeros here, {} there)", h.memory, h.desc.dimension, t.width, t.height, t.depth, t.layers, t.mips, t.format, h.desc.misc, now.iter().filter(|x| **x == 0).count()));
+            }
+        }
+    });
+    log(0, &format!("{n} textures compared with the game's memory, {} MiB: {bad} layers of them differ", bytes >> 20));
+}
+
+/// What is known of the resource at an address: `native thing <address>`; of a texture also how much of it is nothing, here and in the game's memory.
+pub fn thing(a: u64) -> Result<(), String> {
+    let (h, at) = things::at(a).ok_or("nothing there")?;
+    let d = &h.desc;
+    log(0, &format!("{:x} (+{at:#x}): {:?} {}x{}x{}, {} layers, {} levels, {:?}, bind {:#x}, misc {:#x}, usage {}, processor {:#x}; written {}, filled {}; {}", h.memory, d.dimension, d.width, d.height, d.depth, d.layers, d.mips, super::js::format(d.format), d.bind, d.misc, d.usage, d.cpu, h.written.load(Relaxed), h.filled.load(Relaxed), things::pixels(h, &h.words).say()));
+    let Some((r, t)) = h.get().and_then(|r| r.texture.map(|t| (r, t))) else { return Ok(()) };
+    let image = r.image().ok_or("no image")?;
+    let v = device();
+    let (rows, row) = t.format.rows(t.width, t.height);
+    let one = (rows * row * t.depth.max(1)) as usize;
+    let b = v.gpu.readback_buffer(one as u64)?;
+    let n = v.run_for(&[], None, |c| {
+        c.image(image, gpu::Access::Read, gpu::Access::CopyFrom);
+        c.barriers();
+        c.copy_from_image(image, &gpu::Region { mip: 0, layer: 0, layers: 1, offset: [0; 3], size: [t.width, t.height, t.depth.max(1)] }, &b, 0, false);
+        c.image(image, gpu::Access::CopyFrom, gpu::Access::Read);
+        c.barriers();
+    })?;
+    v.gpu.wait(n);
+    let mut now = vec![0u8; one];
+    let p = things::pixels(h, &h.words);
+    p.read(p.t.base, 0, 0, &mut now);
+    // SAFETY: mapped, as large, the card done with it.
+    let had = unsafe { std::slice::from_raw_parts(b.ptr(), one) };
+    let zeros = |x: &[u8]| x.iter().filter(|v| **v == 0).count();
+    log(0, &format!("  {one} bytes: {} differ from the game's memory, {} zeros here, {} there; first here {:02x?}, there {:02x?}", now.iter().zip(had).filter(|(a, b)| a != b).count(), zeros(had), zeros(&now), &had[..16.min(one)], &now[..16.min(one)]));
+    if let Some(dir) = crate::run_dir() {
+        let _ = std::fs::write(dir.join(format!("thing_{:x}.bin", h.memory)), had);
+    }
+    Ok(())
+}
