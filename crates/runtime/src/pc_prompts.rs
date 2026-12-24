@@ -178,8 +178,6 @@ pub fn slot_files() -> Option<Vec<(String, Vec<u8>)>> {
 struct Slot {
     /// The button set (the game's button keys, in the guide's order).
     set: Vec<String>,
-    /// The game's copy of its texels (0: not seen yet).
-    addr: u64,
     /// The keyboard picture (BC7, tiled) and the bindings it was drawn for.
     keyboard: Option<(u32, Vec<u8>)>,
 }
@@ -190,9 +188,12 @@ struct Slots {
     current: Option<usize>,
     /// The shared picture's texels in the game's memory (0: not seen).
     shared: u64,
+    /// The same for each slot's own texture, whether a guide uses it yet
+    /// or not: the game loads them ahead.
+    places: [u64; SLOTS],
 }
 
-static SLOT_STATE: Mutex<Slots> = Mutex::new(Slots { slots: Vec::new(), current: None, shared: 0 });
+static SLOT_STATE: Mutex<Slots> = Mutex::new(Slots { slots: Vec::new(), current: None, shared: 0, places: [0; SLOTS] });
 
 /// A guide is being made with these buttons ("Triangle+StickBaseL", from
 /// the game's guide data; empty: unknown): its picture slot's texture
@@ -214,8 +215,12 @@ pub fn guide_tex(buttons: &str) -> String {
     let i = match st.slots.iter().position(|s| key(&s.set) == want) {
         Some(i) => i,
         None if st.slots.len() < SLOTS => {
-            st.slots.push(Slot { set, addr: 0, keyboard: None });
-            st.slots.len() - 1
+            st.slots.push(Slot { set, keyboard: None });
+            let i = st.slots.len() - 1;
+            if st.places[i] != 0 {
+                WRITE_DUE.store(true, Ordering::Relaxed);
+            }
+            i
         }
         None => {
             crate::warn!("prompts: no picture slot left for {buttons}: the shared picture");
@@ -1202,8 +1207,8 @@ pub fn moved(from: u64, to: u64) {
     if any {
         st.shared = to;
     }
-    for s in st.slots.iter_mut().filter(|s| s.addr == from) {
-        s.addr = to;
+    for p in st.places.iter_mut().filter(|p| **p == from) {
+        *p = to;
         any = true;
     }
     if any {
@@ -1235,7 +1240,7 @@ fn write_pictures(s: Style) {
             },
         };
         if let Some(d) = data {
-            put(slot.addr, d, Some(marker(i)));
+            put(st.places[i], d, Some(marker(i)));
         }
     }
     drop(st);
@@ -1256,10 +1261,10 @@ pub fn note_texture(base: u64) {
     // SAFETY: guest memory, checked above.
     let head: [u8; 16] = unsafe { std::ptr::read_unaligned(base as *const [u8; 16]) };
     let mut st = SLOT_STATE.lock();
-    if let Some(i) = (0..st.slots.len()).find(|&i| head == marker(i)) {
-        if st.slots[i].addr != base {
-            st.slots[i].addr = base;
-            crate::debug!("prompts: picture slot {i} ({}) at {base:#x}", st.slots[i].set.join("+"));
+    if let Some(i) = (0..SLOTS).find(|&i| head == marker(i)) {
+        if st.places[i] != base {
+            st.places[i] = base;
+            crate::debug!("prompts: picture slot {i} ({}) at {base:#x}", st.slots.get(i).map_or("not used yet".into(), |s| s.set.join("+")));
             WRITE_DUE.store(true, Ordering::Relaxed);
         }
     } else if head[..] == p.own[..16] && st.shared != base {
