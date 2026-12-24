@@ -9,6 +9,7 @@
 //! and close up. `tools/native/watchsum.py` sums a run up.
 
 use super::device;
+use super::view::View;
 use frame::Resource;
 use gpu::{Commands, Format};
 use parking_lot::Mutex;
@@ -32,35 +33,6 @@ pub fn set(yes: bool) {
     on();
     ON.store(yes, Relaxed);
     crate::info!("watch: {}", if yes { "on" } else { "off" });
-}
-
-/// The game's camera as a picture was recorded: where it is, up and down, around (radians), how far from the boy.
-#[derive(Clone, Copy)]
-pub struct View {
-    at: [f32; 3],
-    pitch: f32,
-    yaw: f32,
-    off: f32,
-}
-impl View {
-    /// Now. None: the game has none yet.
-    pub fn now() -> Option<View> {
-        let c = crate::title_patches::camera_object();
-        if c == 0 || !crate::mem::is_guest(c + 0x2240, 0x190) {
-            return None;
-        }
-        // SAFETY: the camera's own numbers, looked at.
-        let f = |o: u64| unsafe { std::ptr::read_volatile((c + o) as *const f32) };
-        let (at, boy) = ([f(0x2370), f(0x2374), f(0x2378)], [f(0x22B0), f(0x22B4), f(0x22B8)]);
-        let v = View { at, pitch: f(0x2240), yaw: f(0x2244), off: (0..3).map(|i| (at[i] - boy[i]).powi(2)).sum::<f32>().sqrt() };
-        v.at.iter().chain([&v.pitch, &v.yaw]).all(|x| x.is_finite()).then_some(v)
-    }
-    /// How far it went since `b`: metres, degrees.
-    pub fn step(&self, b: &View) -> (f32, f32) {
-        let m = (0..3).map(|i| (self.at[i] - b.at[i]).powi(2)).sum::<f32>().sqrt();
-        let turn = (self.yaw - b.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-        (m, (turn.hypot(self.pitch - b.pitch)).to_degrees())
-    }
 }
 
 /// Events whose pictures are kept, the strongest: so many, and so many more for each minute the run goes on.
@@ -243,8 +215,10 @@ fn take(c: &mut Commands, r: &'static Resource, motion: Option<&'static Resource
     }
     // (Against a wall the boy's back fills the picture, and every movement of it.)
     if let Some(v) = view {
-        near *= 1.0 + ((1.6 - v.off).max(0.0) * 4.0).powi(2);
+        let off = crate::track::boy().map_or(9.0, |b| (0..3).map(|i| (v.at[i] - b[i]).powi(2)).sum::<f32>().sqrt());
+        near *= 1.0 + ((1.6 - off).max(0.0) * 4.0).powi(2);
     }
+    *LAST.lock() = view;
     e.made.push_back(Made { number: e.number, frame, between, view, ease: near });
     if e.made.len() > 160 {
         e.made.pop_front();
@@ -372,10 +346,13 @@ fn settings() -> String {
     format!("{}x{} drawn, {}, picture {}x{}; {}", r.0, r.1, if super::upscaling::active() { "an upscaler" } else { "the game's own smoothing" }, w.0, w.1, l.join(" "))
 }
 
+/// The camera of the last picture.
+static LAST: Mutex<Option<View>> = Mutex::new(None);
+
 /// Where the camera is.
 fn place() -> String {
-    match View::now() {
-        Some(v) => format!("camera at {:.1} {:.1} {:.1} looking {:.0} up {:.0}", v.at[0], v.at[1], v.at[2], v.yaw.to_degrees(), v.pitch.to_degrees()),
+    match *LAST.lock() {
+        Some(v) => format!("camera at {:.1} {:.1} {:.1} looking {:.2} {:.2} {:.2}", v.at[0], v.at[1], v.at[2], v.direction[0], v.direction[1], v.direction[2]),
         None => "no camera".into(),
     }
 }

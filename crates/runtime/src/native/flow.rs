@@ -133,9 +133,6 @@ fn due(f: &mut Flow, now: Instant) -> Instant {
     at
 }
 
-/// The camera of the frame before, whose picture this one shows (for the watch over the pictures).
-static VIEW: Mutex<Option<watching::View>> = Mutex::new(None);
-
 /// The engine's frame is recorded (on its render thread).
 pub fn present(renderer: u64, scene: u64) {
     // SAFETY: the renderer keeps its swap chain there, which counts what it shows.
@@ -148,7 +145,6 @@ pub fn present(renderer: u64, scene: u64) {
     part(2);
     look::note(|| format!("present, scene {scene:x}"));
     let hdr = screen::is_hdr(renderer);
-    let view = if watching::on() { std::mem::replace(&mut *VIEW.lock(), watching::View::now()) } else { None };
     let t0 = Instant::now();
     let mut f = FLOW.lock();
     let at = due(&mut f, t0);
@@ -158,7 +154,8 @@ pub fn present(renderer: u64, scene: u64) {
         let shots = picture.map_or(Vec::new(), |r| screen::shots(l, r, hdr));
         let taken = dump.map(|(name, ..)| (look::take(l), name));
         // (For the watch over the pictures: how the points of this one moved.)
-        let motion = if watching::on() { super::upscaling::motion(l) } else { None };
+        let (motion, view) = if watching::on() { super::upscaling::motion(l).unzip() } else { (None, None) };
+        let view = view.flatten();
         if let Some(r) = picture {
             let mut uses = vec![(r, Access::CopyFrom)];
             uses.extend(motion.map(|m| (m, Access::Read)));

@@ -19,6 +19,7 @@ pub mod screen;
 pub mod things;
 pub mod tiling;
 pub mod upscaling;
+pub mod view;
 pub mod watching;
 
 use std::sync::OnceLock;

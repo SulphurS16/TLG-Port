@@ -78,6 +78,13 @@ fn position(o: u64) -> [f32; 3] {
     unsafe { std::ptr::read_volatile((o + 0x120) as *const [f32; 3]) }
 }
 
+/// Where the boy is, by what the game's camera follows. None: it has none yet.
+pub fn boy() -> Option<[f32; 3]> {
+    let c = crate::title_patches::camera_object();
+    // SAFETY: three numbers of the camera's, checked readable.
+    (c != 0 && there(c + 0x22B0, 12)).then(|| unsafe { std::ptr::read_volatile((c + 0x22B0) as *const [f32; 3]) })
+}
+
 /// All named objects: into `who.txt`.
 pub fn who() {
     let mut out = String::new();

@@ -445,7 +445,7 @@ impl Layer {
             (viewport, scissor) = interface(viewport, scissor, size[0] as f32, size[1] as f32);
         }
         if let (Some(m), Some(z), true) = (targets.colors[4..].iter().flatten().last(), targets.depth, targets.colors[4].is_some()) {
-            upscaling::surfaces(self, m.resource, z.resource);
+            upscaling::surfaces(self, m.resource, z.resource, &c.slots(0));
         }
         if role == upscaling::Role::Sprite && targets.depth.is_none() {
             if let (Some(t), Some(p)) = (targets.colors[0], upscaling::first_texture(c.slots(1).resources, 0)) {

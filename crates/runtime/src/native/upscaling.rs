@@ -11,7 +11,8 @@
 //! the other way round, and no point that is no number.
 
 use super::layer::Layer;
-use super::{device, log, things};
+use super::view::View;
+use super::{device, js, log, things};
 use frame::{Bound, Resource, TextureDesc, bind};
 use gpu::{Access, Format, ImageKind, Pipeline, Region, SAMPLER_PLACES, ViewKind};
 use parking_lot::Mutex;
@@ -149,6 +150,7 @@ struct Scene {
     depth: &'static Resource,
     jitter: (f32, f32),
     at: Instant,
+    view: Option<View>,
 }
 
 /// An upscaler with what it goes on from. (Used by the thread that makes the commands; the recording one only holds it.)
@@ -156,8 +158,9 @@ struct Made {
     method: Method,
     key: Key,
     backend: Option<Box<dyn Backend>>,
-    /// The frame it has evaluated last, and when that one's scene was begun.
-    last: Option<(u64, Instant)>,
+    /// The frame it has evaluated last, when that one's scene was begun, its camera, and by how much that had turned.
+    last: Option<(u64, Instant, Option<View>)>,
+    turned: f32,
     told: bool,
 }
 
@@ -242,7 +245,7 @@ fn ready(s: &mut State, m: Method, k: Key) -> bool {
         match rx.try_recv() {
             Ok(Ok(backend)) => {
                 s.making = None;
-                let new = Arc::new(Mutex::new(Made { method: mm, key: kk, backend: Some(backend), last: None, told: false }));
+                let new = Arc::new(Mutex::new(Made { method: mm, key: kk, backend: Some(backend), last: None, turned: 0.0, told: false }));
                 // (Given back once the device is through with what it has recorded.)
                 let old = s.made.replace((mm, kk, new));
                 device().bury(old);
@@ -302,19 +305,20 @@ fn advance_jitter(frame: u32, ratio: f32) {
 
 // --- In the frame --------------------------------------------------------------------------------------------------------------------
 
-/// A draw into the scene's surfaces (five or more, the last one motion): whose motion and depth they are.
-pub fn surfaces(l: &mut Layer, motion: &'static Resource, depth: &'static Resource) {
+/// A draw into the scene's surfaces (five or more, the last one motion): whose motion and depth they are, and by what camera (`slots`: its vertex
+/// program's).
+pub fn surfaces(l: &mut Layer, motion: &'static Resource, depth: &'static Resource, slots: &js::Slots) {
     if l.upscaling.scenes[0].is_some_and(|s| s.frame == l.frame) || motion.texture.is_none_or(|t| t.format.0 != 34) {
         return;
     }
     let b = crate::sizes::JITTER.load(Relaxed);
     let jitter = if b == 0 { (0.0, 0.0) } else { (f32::from_bits((b >> 32) as u32), f32::from_bits(b as u32)) };
-    l.upscaling.scenes = [Some(Scene { frame: l.frame, motion, depth, jitter, at: Instant::now() }), l.upscaling.scenes[0]];
+    l.upscaling.scenes = [Some(Scene { frame: l.frame, motion, depth, jitter, at: Instant::now(), view: View::of(slots) }), l.upscaling.scenes[0]];
 }
 
-/// The motion of the scene whose picture this frame finishes.
-pub fn motion(l: &Layer) -> Option<&'static Resource> {
-    l.upscaling.scenes.iter().flatten().find(|s| s.frame + 1 == l.frame).map(|s| s.motion)
+/// The motion of the scene whose picture this frame finishes, and its camera.
+pub fn motion(l: &Layer) -> Option<(&'static Resource, Option<View>)> {
+    l.upscaling.scenes.iter().flatten().find(|s| s.frame + 1 == l.frame).map(|s| (s.motion, s.view))
 }
 
 /// The effects on the last frame's scene begin: an upscaler smooths it first.
@@ -449,8 +453,15 @@ impl Work {
         let from = |r: &'static Resource| -> Result<u32, String> { Ok(view(r, r.texture.ok_or("a buffer")?.format.color(), gpu::usage::SAMPLED)?.sampled) };
         let to = |r: &'static Resource| -> Result<u32, String> { Ok(view(r, r.texture.ok_or("a buffer")?.format, gpu::usage::STORAGE)?.storage) };
         let pair = |a: &'static Resource, b: usize| -> Result<u32, String> { Ok(from(a)? | to(self.images[b])? << 16) };
-        // (Its history is the frame before's: after a break it begins anew.)
-        let before = m.last.replace((s.frame, s.at)).filter(|l| l.0 + 1 == s.frame);
+        // (Its history is the frame before's: after a break, and where the picture cuts to another camera, it begins anew.)
+        let before = m.last.replace((s.frame, s.at, s.view)).filter(|l| l.0 + 1 == s.frame).filter(|l| match (&s.view, &l.2) {
+            (Some(now), Some(then)) => {
+                let cut = now.cut(then, m.turned);
+                m.turned = now.step(then).1;
+                !cut
+            }
+            _ => true,
+        });
         let words = [k.render.0, k.render.1, pair(self.picture, COLOR)?, pair(s.depth, DEPTH)?, pair(s.motion, MOTION)?, p.place, 1.0f32.to_bits()];
         // SAFETY: the card adds to it, nobody else writes.
         let points = unsafe { p.wrong.ptr().cast::<u32>().read_volatile() };
