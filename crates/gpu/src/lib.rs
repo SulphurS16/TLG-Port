@@ -12,7 +12,7 @@ mod vk;
 pub use format::{Format, FormatClass};
 pub use rest::{Counts, Due, Rest};
 pub use vk::{
-    BESIDE, Barriers, Buffer, Build, Commands, Extras, Gpu, Image, LagStep, Latency, Mark, MappedRange, Memory, Module, Next, Part, Pass, Pipeline, Present, Presented, Query, Raw, Semaphore, Sleep, Submission, Surface, Swapchain, Texels, Timing, Tree, TreeBuild, TreeSize, Triangles, View, set_again,
+    BESIDE, Barriers, Buffer, Build, Census, Commands, Extras, Gpu, Image, LagStep, Latency, Mark, MappedRange, Memory, Module, Next, Part, Pass, Pipeline, Present, Presented, Query, Raw, Semaphore, Sleep, Submission, Surface, Swapchain, Texels, Timing, Tree, TreeBuild, TreeSize, Triangles, View, set_again,
 };
 
 /// What a device can do beyond the base path.
@@ -78,6 +78,12 @@ pub struct Caps {
     /// The device's clock can be read together with the processor's (`Gpu::when`).
     pub clocks: bool,
 }
+
+/// Places for samplers in the table. A sampler's number may lie beyond: from bit 10 on it says by how many eighths of a level it reads finer levels
+/// (`Gpu::finer`). Programs that say the level themselves go by the place alone.
+pub const SAMPLER_PLACES: u32 = 1024;
+/// In what `Gpu::sampler` returns: it may be one that reads finer levels.
+pub const CAN_BE_FINER: u32 = 1 << 31;
 
 /// What a file holds; none: there is no such file. One that is there and can't be read for a moment (a virus scanner has it, the system is out of
 /// memory) is tried again for a third of a second before that is an error: whoever took it for a missing one would begin it anew, and all it

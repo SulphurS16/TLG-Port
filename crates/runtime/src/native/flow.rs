@@ -3,7 +3,7 @@
 
 use super::layer::{self, Counts};
 use super::patch::{base, rd, wr};
-use super::{device, frames, look, screen, things};
+use super::{device, frames, look, screen, things, watching};
 use crate::pacing::{self, FRAMES};
 use gpu::Access;
 use parking_lot::{Condvar, Mutex};
@@ -133,6 +133,9 @@ fn due(f: &mut Flow, now: Instant) -> Instant {
     at
 }
 
+/// The camera of the frame before, whose picture this one shows (for the watch over the pictures).
+static VIEW: Mutex<Option<watching::View>> = Mutex::new(None);
+
 /// The engine's frame is recorded (on its render thread).
 pub fn present(renderer: u64, scene: u64) {
     // SAFETY: the renderer keeps its swap chain there, which counts what it shows.
@@ -145,6 +148,7 @@ pub fn present(renderer: u64, scene: u64) {
     part(2);
     look::note(|| format!("present, scene {scene:x}"));
     let hdr = screen::is_hdr(renderer);
+    let view = if watching::on() { std::mem::replace(&mut *VIEW.lock(), watching::View::now()) } else { None };
     let t0 = Instant::now();
     let mut f = FLOW.lock();
     let at = due(&mut f, t0);
@@ -153,15 +157,19 @@ pub fn present(renderer: u64, scene: u64) {
     let handed: Option<(u64, (usize, usize, usize, usize), Counts)> = layer::with(|l| {
         let shots = picture.map_or(Vec::new(), |r| screen::shots(l, r, hdr));
         let taken = dump.map(|(name, ..)| (look::take(l), name));
+        // (For the watch over the pictures: how the points of this one moved.)
+        let motion = if watching::on() { super::upscaling::motion(l) } else { None };
         if let Some(r) = picture {
-            l.rec.other(&[(r, Access::CopyFrom)], |_| {});
+            let mut uses = vec![(r, Access::CopyFrom)];
+            uses.extend(motion.map(|m| (m, Access::Read)));
+            l.rec.other(&uses, |_| {});
         }
         let (counts, mut lines, frame) = (l.counts.and(&beside.0), l.next_trace(), l.frame);
         if let (Some(l), Some(b)) = (&mut lines, beside.1) {
             l.extend(b.into_iter().map(|x| format!("{x} [beside]")));
         }
         l.frame += 1;
-        super::upscaling::next_frame(l);
+        super::upscaling::next_frame(l, hdr);
         let steps = l.rec.counts();
         let n = l.hand_over(Some(Box::new(move |submission| {
             screen::write(shots, submission);
@@ -171,6 +179,9 @@ pub fn present(renderer: u64, scene: u64) {
             if let Some((shots, name)) = taken {
                 device().gpu.wait(submission);
                 look::write(shots, &name);
+            }
+            if let Some(p) = picture {
+                watching::shown(p, motion, None, view);
             }
             shown(picture, hdr, at, t0);
         })));

@@ -173,7 +173,7 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
             0,
             &format!(
                 "{:.1} frames a second; per frame {:.0} draws, {:.0} dispatches, {:.0} copies, {:.0} maps ({:.0} KiB); the last: {} draws in {} passes, {} pieces of work, {} steps; made in {:.2} ms, handed over in {:.2}, the device {:.2}; \
-                 {} of {} programs compiled, {} pipelines (slowest {:.1} ms), {} draws refused; objects met late {}; memory {} of {} MiB, frames' {} MiB",
+                 {} of {} programs compiled, {} pipelines (slowest {:.1} ms), {} draws refused; objects met late {}; memory {} of {} MiB, frames' {} MiB; this program may have {} MiB",
                 n / l.at.elapsed().as_secs_f64(),
                 (c.draws - l.counts.draws) as f64 / n,
                 (c.dispatches - l.counts.dispatches) as f64 / n,
@@ -196,6 +196,7 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
                 used >> 20,
                 reserved >> 20,
                 d.frame_memory() >> 20,
+                d.gpu.card_budget().map_or(0, |b| b.0 >> 20),
             ),
         );
     }

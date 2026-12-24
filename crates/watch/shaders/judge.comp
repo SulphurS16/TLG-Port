@@ -1,0 +1,173 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// A picture (`mid`) between the one before it and the one after: what only it shows, and what it alone lacks. A point counts as shown by another picture when
+// its colour lies within those around the place it moved from or to: of its own cell's way, of the next cells', or of none (what lies over the scene stands still).
+// And the mean colour of each cell's points in all three, along its way: a light that is out for one picture is faint and wide.
+#include "look.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+const uint EACH = 28u, SUMS = 23u, WAY = 23u, OLD = 24u, MOVES = 27u;
+layout(push_constant, scalar) uniform Constants {
+    uvec2 size, grid;
+    uint late;      // from the one after to `mid`
+    uint early;     // from `mid` to the one before
+    uint cells;
+    uint before, mid, after;
+    uint how;       // 1: linear light, 2: `mid` was made between two others
+    float near;     // as far off is no difference
+    float far;      // as far off is a plain one
+    uint own;       // how much of each cell of `mid` moves by itself (`moving.comp`)
+};
+const int REACH = 2;
+
+shared uint sums[SUMS];
+// How much of the one before still stands at its old place: the sums for a fit (signed, of 255ths), and over how many points.
+shared uint old[3];
+
+vec3 look(uint picture, ivec2 p) {
+    return seen(texelFetch(images[picture], clamp(p, ivec2(0), ivec2(size) - 1), 0).rgb, (how & 1u) != 0u);
+}
+float most(vec3 c) {
+    return max(c.r, max(c.g, c.b));
+}
+// How far the colour lies outside those of the picture around `p`.
+float outside(uint picture, ivec2 p, vec3 c) {
+    vec3 lo = look(picture, p) - near, hi = lo + 2.0 * near;
+    float e = most(max(lo - c, c - hi));
+    for (int r = 1; r <= REACH && e > 0.0; r++) {
+        for (int k = -r; k < r; k++) {
+            vec3 a = look(picture, p + ivec2(k, -r)), b = look(picture, p + ivec2(r, k)), d = look(picture, p + ivec2(-k, r)), f = look(picture, p + ivec2(-r, -k));
+            lo = min(lo, min(min(a, b), min(d, f)) - near);
+            hi = max(hi, max(max(a, b), max(d, f)) + near);
+        }
+        e = most(max(lo - c, c - hi));
+    }
+    return max(e, 0.0);
+}
+// The colours of the picture around `p`.
+void around_it(uint picture, ivec2 p, inout vec3 lo, inout vec3 hi) {
+    for (int y = -REACH; y <= REACH; y++) {
+        for (int x = -REACH; x <= REACH; x++) {
+            vec3 c = look(picture, p + ivec2(x, y));
+            lo = min(lo, c - near);
+            hi = max(hi, c + near);
+        }
+    }
+}
+bool there(ivec2 p) {
+    return all(greaterThanEqual(p, ivec2(0))) && all(lessThan(p, ivec2(size)));
+}
+ivec2 way(uint w, ivec2 cell) {
+    ivec2 c = clamp(cell, ivec2(0), ivec2(grid) - 1);
+    return all_ways[w].v[c.y * int(grid.x) + c.x];
+}
+
+void main() {
+    if (gl_LocalInvocationIndex == 0u) {
+        for (uint k = 0u; k < SUMS; k++) sums[k] = 0u;
+        old[0] = old[1] = old[2] = 0u;
+    }
+    barrier();
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), cell = p / CELL;
+    if (all(lessThan(p, ivec2(size)))) {
+        // (The next cells: those the point is nearer to.)
+        ivec2 side = ivec2(greaterThanEqual(p & (CELL - 1), ivec2(CELL / 2))) * 2 - 1;
+        ivec2 around[4] = ivec2[4](cell, cell + ivec2(side.x, 0), cell + ivec2(0, side.y), cell + side);
+        vec3 b = look(after, p), m = look(mid, p);
+        // From the one after: is it in `mid`, and if not, was it in the one before? (What came in at the edge since says nothing.)
+        float e = outside(mid, p, b);
+        for (int k = 0; k < 4 && e > 0.0; k++) {
+            ivec2 o = p + way(late, around[k]);
+            e = min(e, there(o) ? outside(mid, o, b) : 0.0);
+        }
+        uint new_ = uint(255.0 * e + 0.5);
+        if (new_ > 0u) {
+            atomicAdd(sums[4], 1u);
+            atomicAdd(sums[5], new_);
+            float f = outside(before, p, b);
+            for (int k = 0; k < 4 && f > 0.0; k++) {
+                ivec2 w = way(late, around[k]);
+                ivec2 o = p + w + way(early, (p + w) / CELL);
+                if (there(o)) f = min(f, outside(before, o, b));
+            }
+            if (f <= 0.25 * e) {
+                atomicAdd(sums[2], 1u);
+                atomicAdd(sums[3], new_);
+                if (e > far) atomicAdd(sums[12], 1u);
+            }
+        }
+        // From `mid`: is it in the one before, or in the one after?
+        float g = outside(before, p, m);
+        for (int k = 0; k < 4 && g > 0.0; k++) {
+            ivec2 o = p + way(early, around[k]);
+            if (there(o)) g = min(g, outside(before, o, m));
+        }
+        if (g > 0.0) {
+            g = min(g, outside(after, p, m));
+            for (int k = 0; k < 4 && g > 0.0; k++) {
+                // (The way back from a cell of `mid`: that of the cell of the one after it leads to.)
+                ivec2 w = way(late, around[k]);
+                ivec2 o = p - way(late, (p - w) / CELL);
+                g = min(g, there(o) ? outside(after, o, m) : 0.0);
+            }
+            if (g > 0.0) {
+                // (On its way from the one to the other, as in a fade: no fault.)
+                vec3 lo = vec3(1e9), hi = vec3(-1e9);
+                ivec2 w = way(late, cell);
+                around_it(before, p + way(early, cell), lo, hi);
+                around_it(after, p - way(late, (p - w) / CELL), lo, hi);
+                g = min(g, max(most(max(lo - m, m - hi)), 0.0));
+            }
+            uint v = uint(255.0 * g + 0.5);
+            if (v > 0u) {
+                atomicAdd(sums[0], 1u);
+                atomicAdd(sums[1], v);
+                if (g > far) atomicAdd(sums[11], 1u);
+            }
+        }
+        // The same points in all three, those that lie in each.
+        ivec2 w = way(late, cell), o = p + way(early, cell), n = p - way(late, (p - w) / CELL);
+        if (there(o) && there(n)) {
+            atomicAdd(sums[6], 1u);
+            uvec3 x[3] = uvec3[3](uvec3(1023.0 * look(before, o) + 0.5), uvec3(1023.0 * m + 0.5), uvec3(1023.0 * look(after, n) + 0.5));
+            for (int k = 0; k < 9; k++) atomicAdd(sums[13 + k], x[k / 3][k % 3]);
+        }
+        // Where things move: what should stand here comes from where the picture is by its own ways: the game's steps aren't all as long and don't follow a line, and a
+        // camera that shakes comes back. (One made between two others is half way, whatever way it went, where its own is next to one of the two.) What of the one before
+        // at this very place is in it all the same? (Only where both ends of the way show the same, and something else than the old one here. What stands here in the one
+        // after too is a sign on the picture, not in the scene.)
+        ivec2 back = way(early, (p + w) / CELL), whole = w + back;
+        if (dot(vec2(whole), vec2(whole)) >= 36.0) {
+            float at = dot(vec2(back), vec2(whole)) / dot(vec2(whole), vec2(whole));
+            bool self = (how & 2u) == 0u || at > 0.15 && at < 0.85;
+            ivec2 from = p + (self ? back : whole / 2), to = self ? p - w : from - whole;
+            if (there(from) && there(to)) {
+                float x = bright(look(before, from)), y = bright(look(after, to)), was = bright(look(before, p)), r = 0.5 * (x + y);
+                if (abs(x - y) <= 2.0 * near && abs(was - r) >= 3.0 * near && abs(bright(b) - was) >= 3.0 * near) {
+                    float d = 255.0 * (was - r);
+                    atomicAdd(old[0], uint(int(255.0 * (bright(m) - r) * d / 16.0)));
+                    atomicAdd(old[1], uint(d * d / 16.0 + 0.5));
+                    atomicAdd(old[2], 1u);
+                }
+            }
+        }
+        // How bright the place itself is in all three.
+        float l = bright(b);
+        atomicAdd(sums[7], uint(255.0 * bright(look(before, p)) + 0.5));
+        atomicAdd(sums[8], uint(255.0 * bright(m) + 0.5));
+        atomicAdd(sums[22], uint(255.0 * l + 0.5));
+        // Of the one after: how much detail it has, how far each point is from the one before it at the same place.
+        atomicAdd(sums[9], uint(255.0 * (abs(l - bright(look(after, p + ivec2(1, 0)))) + abs(l - bright(look(after, p + ivec2(0, 1))))) + 0.5));
+        atomicAdd(sums[10], uint(255.0 * most(abs(b - m)) + 0.5));
+    }
+    barrier();
+    if (gl_LocalInvocationIndex == 0u && all(lessThan(cell, ivec2(grid)))) {
+        uint o = (uint(cell.y) * grid.x + uint(cell.x)) * EACH;
+        for (uint k = 0u; k < SUMS; k++) if (sums[k] != 0u) atomicAdd(all_cells[cells].n[o + k], sums[k]);
+        for (uint k = 0u; k < 3u; k++) if (old[k] != 0u) atomicAdd(all_cells[cells].n[o + OLD + k], old[k]);
+        if (all(equal(p & (CELL - 1), ivec2(0)))) {
+            ivec2 w = way(late, cell);
+            all_cells[cells].n[o + WAY] = (uint(w.x) & 0xFFFFu) | uint(w.y) << 16;
+            all_cells[cells].n[o + MOVES] = all_cells[own].n[uint(cell.y) * grid.x + uint(cell.x)];
+        }
+    }
+}

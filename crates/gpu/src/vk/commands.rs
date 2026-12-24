@@ -292,7 +292,9 @@ impl Gpu {
 
     /// Submits recordings in order as one; waits for what `wait` names first (an image to draw on), signals what `signal`
     /// names after. Returns the submission's number.
+    #[track_caller]
     pub fn submit(&self, l: Vec<Submission>, wait: &[vk::Semaphore], signal: Option<vk::Semaphore>) -> Result<u64, String> {
+        let (by, recordings) = (std::panic::Location::caller(), l.len());
         let infos: Vec<_> = l.iter().map(|s| vk::CommandBufferSubmitInfo::default().command_buffer(s.0.r.as_ref().unwrap().raw)).collect();
         let mut waits: Vec<_> = wait.iter().map(|&s| vk::SemaphoreSubmitInfo::default().semaphore(s).stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)).collect();
         let q = self.queue.lock();
@@ -314,6 +316,7 @@ impl Gpu {
             self.lost();
         }
         err("submit", r)?;
+        self.fault.handed(n, by, recordings);
         self.submitted.store(n, Release);
         drop(q);
         l.iter().for_each(|s| s.submitted(n));

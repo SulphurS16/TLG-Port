@@ -98,16 +98,8 @@ pub const REV_DB: usize = 16;
 /// windows of N seconds of rendered audio, each window's start logged with
 /// its frame in the audio dump (`TLG_REV_AB`, 0).
 pub const REV_AB: usize = 17;
-/// The signs of the jitter handed to an upscaler (`crate::upscale`;
-/// `TLG_UP_JITTER`, 0): 0 as rendered, 1 both negated, 2 y negated, 3 x
-/// negated - an in-session A/B of the convention.
-pub const UP_JITTER: usize = 18;
-/// A constant jitter in thousandths of a pixel on both axes instead of the
-/// Halton sequence (`TLG_UP_JITTER_FIXED`, 0 = the sequence): the output of
-/// an upscaler told the right jitter lines up with the unjittered picture.
-pub const UP_JITTER_FIXED: usize = 19;
 
-const TABLE: [(&str, &str, i64); 20] = [
+const TABLE: [(&str, &str, i64); 18] = [
     ("sema_wake", "TLG_SEMA_WAKE", 1),
     ("mutex_spins", "TLG_MUTEX_SPINS", 4000),
     ("kick_wait", "TLG_KICK_WAIT", 100),
@@ -126,8 +118,6 @@ const TABLE: [(&str, &str, i64); 20] = [
     ("ngs2_rev8", "TLG_NGS2_REV8", 3),
     ("rev_db", "TLG_REV_DB", 0),
     ("rev_ab", "TLG_REV_AB", 0),
-    ("up_jitter", "TLG_UP_JITTER", 0),
-    ("up_jitter_fixed", "TLG_UP_JITTER_FIXED", 0),
 ];
 const UNSET: i64 = i64::MIN;
 static VALUES: [AtomicI64; TABLE.len()] = [const { AtomicI64::new(UNSET) }; TABLE.len()];

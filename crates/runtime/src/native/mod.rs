@@ -6,7 +6,7 @@
 //! * `things` keeps the native half of each object; `pixels` and `tiling` read the game's textures.
 //! * `layer` is the table and what its functions do.
 //! * `frames` runs what is recorded, on a thread of its own; `flow` is what a frame needs around it; `screen` shows the picture.
-//! * `look` is for development: pictures of the targets, traces, numbers.
+//! * `look` is for development: pictures of the targets, traces, numbers. `watching` looks at every picture of a test run.
 
 pub mod flow;
 pub mod frames;
@@ -19,6 +19,7 @@ pub mod screen;
 pub mod things;
 pub mod tiling;
 pub mod upscaling;
+pub mod watching;
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::*};
@@ -152,13 +153,14 @@ pub fn start() -> Result<(), String> {
     let cache = kept_cache();
     let validate = std::env::var("TLG_NATIVE_VALIDATE").is_ok_and(|v| v == "1");
     crate::layers::prepare(crate::config::settings().overlays);
-    let wishes = upscaling::Wishes::default();
+    upscaling::find_libraries();
     let card = std::env::var("TLG_GPU").unwrap_or_else(|_| crate::config::settings().gpu.clone());
     let card = if card.trim().eq_ignore_ascii_case("auto") { "" } else { card.trim() };
-    let g = gpu::Gpu::new(&cache, validate, card, Some(&wishes as &dyn gpu::Extras))?;
+    let g = gpu::Gpu::new(&cache, validate, card, Some(&upscale::Wishes))?;
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     let d = frame::Device::new(g, frame::Helpers { count: (cores / 2).clamp(1, 12), begin: helper_begins, save: keep_cache }, (cores / 4).clamp(1, 6))?;
     DEVICE.set(d).map_err(|_| "started twice")?;
+    upscale::attach(g);
     layer::begin(0, frame::Recorder::new(d, false));
     layer::begin(1, frame::Recorder::new(d, true));
     frames::start(broken)?;
@@ -190,10 +192,18 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["dump", name, rest @ ..] => *look::DUMP.lock() = Some((name.to_string(), 0, rest.first().and_then(|v| v.parse().ok()).unwrap_or(1))),
         ["trace", rest @ ..] => look::TRACE.store(rest.first().and_then(|v| v.parse().ok()).unwrap_or(1), Relaxed),
         ["report"] => look::REPORT.store(true, Relaxed),
+        ["memory"] => {
+            for c in device().gpu.census() {
+                log(0, &format!("memory type {} ({}{}{}): {} blocks of {} MiB, {} MiB of them used, the largest hole {} KiB, {} more than half empty", c.ty, if c.card { "the card's" } else { "the processor's" }, if c.linear { ", plain data" } else { ", pictures" }, if c.whole { ", one piece each" } else { "" }, c.blocks, c.held >> 20, c.used >> 20, c.largest_hole >> 10, c.emptier));
+            }
+        }
+        ["watch", v @ ("on" | "off")] => watching::set(*v == "on"),
+        ["watch", "rest", v] => watching::REST.store(*v == "on", Relaxed),
+        ["watch", "busy", ms] => watching::busy(ms.parse().map_err(|_| "milliseconds")?),
         ["follow", text] => *look::FOLLOW.lock() = (*text != "off").then(|| (text.to_string(), Vec::new())),
         ["made"] => drop(look::MADE.fetch_xor(true, Relaxed)),
         ["words", a, rest @ ..] => look::words(a, rest.first().and_then(|v| v.parse().ok()).unwrap_or(4))?,
-        _ => return Err("native dump <name> [frames] | trace [frames] | report | made | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
+        _ => return Err("native dump <name> [frames] | trace [frames] | report | memory | made | watch on|off | watch rest on|off | watch busy <ms> | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
     }
     Ok(())
 }

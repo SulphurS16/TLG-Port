@@ -1,0 +1,54 @@
+#version 460
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_shader_image_load_formatted : require
+// What upscalers want: the picture without points that are no numbers (an upscaler takes such a point into its memory and spreads it from picture
+// to picture: DLSS black for good after one bad frame, in another port), where each point was the frame before, in pixels from
+// where it is now, and its depth the other way round (1 near, 0 far).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform texture2D images[];
+layout(set = 0, binding = 2) uniform writeonly image2D stores[];
+layout(set = 0, binding = 3, std430) buffer Wrong { uint points; } wrong[]; // how many points weren't, counted on and on
+layout(push_constant) uniform Constants {
+    uvec2 size;
+    uint color;      // the picture; from bit 16: where it goes
+    uint depth;      // 0 near, 1 far; likewise
+    uint motion;     // now less before, in shares of the picture; likewise
+    uint count;      // where `points` is
+    float part;      // how much of the frame's motion there was since the picture given last
+};
+// (By the bits: a compiler may take it for granted that there is none.)
+bool number(float x) {
+    return (floatBitsToUint(x) & 0x7F800000u) != 0x7F800000u;
+}
+bool number(vec3 c) {
+    return number(c.r) && number(c.g) && number(c.b);
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, ivec2(size)))) return;
+    vec2 moved = texelFetch(images[motion & 0xFFFFu], p, 0).rg * -part * vec2(size);
+    if (!number(moved.x) || !number(moved.y)) moved = vec2(0.0);
+    imageStore(stores[motion >> 16], p, vec4(moved, 0.0, 0.0));
+    float d = texelFetch(images[depth & 0xFFFFu], p, 0).r;
+    imageStore(stores[depth >> 16], p, vec4(number(d) ? 1.0 - d : 0.0));
+    uint from = color & 0xFFFFu;
+    vec4 c = texelFetch(images[from], p, 0);
+    if (!number(c.rgb)) {
+        // What is around it.
+        vec3 sum = vec3(0.0);
+        float n = 0.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                vec3 v = texelFetch(images[from], clamp(p + ivec2(x, y), ivec2(0), ivec2(size) - 1), 0).rgb;
+                if (number(v)) {
+                    sum += v;
+                    n += 1.0;
+                }
+            }
+        }
+        c.rgb = n > 0.0 ? sum / n : vec3(0.0);
+        atomicAdd(wrong[count].points, 1u);
+    }
+    imageStore(stores[color >> 16], p, vec4(c.rgb, number(c.a) ? c.a : 1.0));
+}

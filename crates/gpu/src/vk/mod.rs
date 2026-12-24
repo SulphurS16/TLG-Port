@@ -15,7 +15,7 @@ mod swapchain;
 pub use anti_lag::Step as LagStep;
 pub use latency::{Latency, Mark, Sleep, Timing};
 pub use commands::{Barriers, Commands, Pass, Submission, set_again};
-pub use memory::{MappedRange, Memory};
+pub use memory::{Census, MappedRange, Memory};
 pub use pipeline::{Module, Part, Pipeline};
 pub use query::Query;
 pub use rays::{Build, Tree, TreeBuild, TreeSize, Triangles};
@@ -107,6 +107,8 @@ pub struct Raw<'a> {
 }
 
 pub(crate) enum Garbage {
+    /// Something of others that the device may still be at work on (`Gpu::let_go`).
+    Other(Box<dyn std::any::Any + Send>),
     Image(vk::Image, Memory),
     View(vk::ImageView, u32, u32),
     /// With its address.
@@ -378,7 +380,8 @@ impl Gpu {
             let mut p_lanes = vk::PhysicalDeviceSubgroupProperties::default();
             let mut p_sizes = vk::PhysicalDeviceSubgroupSizeControlProperties::default();
             let mut p_13 = vk::PhysicalDeviceVulkan13Properties::default();
-            let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut p_float).push_next(&mut p_driver).push_next(&mut p_lanes).push_next(&mut p_sizes);
+            let mut p_table = vk::PhysicalDeviceDescriptorIndexingProperties::default();
+            let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut p_float).push_next(&mut p_driver).push_next(&mut p_lanes).push_next(&mut p_sizes).push_next(&mut p_table);
             if rays {
                 p2 = p2.push_next(&mut p_trees);
             }
@@ -610,7 +613,7 @@ impl Gpu {
             let fault = fault::Fault::new(&instance, &dev, faults);
             let mut ty = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
             let timeline = err("timeline", dev.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut ty), None))?;
-            let table = resources::Table::new(&dev)?;
+            let table = resources::Table::new(&dev, p_table.max_per_stage_descriptor_update_after_bind_samplers.min(p_table.max_descriptor_set_update_after_bind_samplers), f12.descriptor_binding_update_unused_while_pending != 0)?;
             let queries = query::Queries::new(&dev, caps.rays)?;
             let set1 = pipeline::constants_layout(&dev)?;
             let sets = [table.layout, set1];
@@ -643,7 +646,7 @@ impl Gpu {
                 surface: khr::surface::Instance::new(&entry, &instance),
                 debug_dev: debug.as_ref().map(|_| ash::ext::debug_utils::Device::new(&instance, &dev)),
                 debug,
-                memory: memory::Allocator::new(mem_props, f12.buffer_device_address != 0, caps.direct_memory),
+                memory: memory::Allocator::new(mem_props, f12.buffer_device_address != 0, caps.direct_memory, caps.budget.then(|| (instance.clone(), pdev))),
                 _entry: entry,
                 instance,
                 pdev,
@@ -737,6 +740,12 @@ impl Gpu {
         true
     }
 
+    /// Something that frees what it has on the device by itself as it is dropped (another maker's library): it is once nothing recorded so far names it
+    /// and the device is through with it.
+    pub fn let_go<T: Send + 'static>(&self, x: T) {
+        self.retire(Garbage::Other(Box::new(x)));
+    }
+
     /// Submissions from now on belong to the frame presented with this number (Reflex; 0 for none).
     pub fn set_frame(&self, id: u64) {
         self.frame.store(id, Relaxed);
@@ -759,9 +768,13 @@ impl Gpu {
         done.recv_timeout(most).unwrap_or(false)
     }
 
-    /// For a library that uses the device's first queue by itself: `f` runs while nobody else does.
-    pub fn alone<T>(&self, f: impl FnOnce() -> T) -> T {
-        let _held = self.queue.lock();
+    /// For a library that uses one of the device's queues by itself: `f` runs while nobody else does. (`q` null: all of them.)
+    pub fn alone<T>(&self, q: vk::Queue, f: impl FnOnce() -> T) -> T {
+        // (Held in this order by all who hold both.)
+        let first = self.queue.lock();
+        let first = (q == vk::Queue::null() || *first == q).then_some(first);
+        let _side = self.side.as_ref().map(|s| s.queue.lock()).filter(|g| q == vk::Queue::null() || **g == q);
+        let _first = first;
         f()
     }
 
@@ -828,6 +841,7 @@ impl Gpu {
                         drop(parts);
                     }
                     Garbage::Tree(t) => self.trees.destroy_acceleration_structure(t, None),
+                    Garbage::Other(x) => drop(x),
                     Garbage::Swapchain(s, sems) => {
                         let _l = self.swap_calls.lock();
                         self.swap.destroy_swapchain(s, None);
@@ -840,19 +854,13 @@ impl Gpu {
         }
     }
 
-    /// Video memory this program has and what it may have, as the system says now (or `GPU_BUDGET_MIB`), in bytes.
-    pub fn video_memory(&self) -> (u64, u64) {
-        let mut b = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
-        let used = self.memory.video_used();
-        let mut limit = self.caps.video_memory;
-        if self.caps.budget {
-            let mut p = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut b);
-            // SAFETY: plain query.
-            unsafe { self.instance.get_physical_device_memory_properties2(self.pdev, &mut p) };
-            let p = p.memory_properties;
-            limit = (0..p.memory_heap_count as usize).filter(|&i| p.memory_heaps[i].flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL)).map(|i| b.heap_budget[i]).max().unwrap_or(limit);
-        }
-        (used, limit.min(self.memory.most()))
+    /// The card's own memory: what the system leaves this program of it and how much it uses (asked at most four times a second), in bytes. None: it doesn't say.
+    pub fn card_budget(&self) -> Option<(u64, u64)> {
+        self.memory.card_budget()
+    }
+    /// What the blocks of memory hold, by type and kind.
+    pub fn census(&self) -> Vec<memory::Census> {
+        self.memory.census()
     }
 
     /// Video memory in use by this layer and reserved from the device, in bytes.

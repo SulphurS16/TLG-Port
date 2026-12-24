@@ -1,0 +1,17 @@
+[package]
+name = "upscale"
+version = "0.1.0"
+description = "NVIDIA DLSS, AMD FSR and Intel XeSS behind one interface, as their own libraries offer them"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpu = { path = "../gpu" }
+ash = { version = "0.38", default-features = false, features = ["std", "loaded", "debug"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Registry"] }
+
+[target.'cfg(not(windows))'.dependencies]
+libloading = "0.8"

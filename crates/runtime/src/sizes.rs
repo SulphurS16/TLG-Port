@@ -27,7 +27,7 @@ pub static UI_NOT_16_9: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 pub static RENDER_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The size the game renders its scene at (width << 32 | height): the render
-/// size, or below it while upscaling (`upscale::render_scale`); 0 before the
+/// size, or below it while upscaling (`native::upscaling::render_scale`); 0 before the
 /// game's display mode is set (then RENDER_SIZE).
 pub static SCENE_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -64,7 +64,7 @@ pub fn scene_jitter(vp_w: f32, vp_h: f32, depth_test: bool) -> Option<(f32, f32)
     let (jx, jy) = match test {
         Some(t) => t,
         // (No upscaler now: no jitter, whatever the last one left.)
-        None if bits == 0 || (!crate::upscale::active() && !JITTER_DEBUG.load(Relaxed)) => return None,
+        None if bits == 0 || (!crate::native::upscaling::active() && !JITTER_DEBUG.load(Relaxed)) => return None,
         None => (f32::from_bits((bits >> 32) as u32), f32::from_bits(bits as u32)),
     };
     if !depth_test {

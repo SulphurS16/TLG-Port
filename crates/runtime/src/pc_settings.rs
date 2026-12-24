@@ -230,7 +230,7 @@ fn dynamic_choices(key: &str) -> Option<Vec<(String, String)>> {
             Some(v)
         }
         "upscaler" => {
-            let mut v = crate::upscale::choices();
+            let mut v = crate::native::upscaling::choices();
             let cur = get(key);
             if !v.iter().any(|(k, _)| *k == cur) {
                 v.push((cur.clone(), format!("{} (not available)", cur.to_uppercase())));
@@ -489,7 +489,7 @@ fn apply(key: &str, value: &str, old: &str) -> Option<String> {
         "mouse_sensitivity" => crate::input::set_mouse_sensitivity(value.parse::<f32>().unwrap_or(100.0) / 100.0),
         "button_prompts" => crate::pc_prompts::changed(),
         "hud_size" => crate::sizes::set_ui_scale(value.parse().unwrap_or(100)),
-        "upscaler" => crate::upscale::set_choice(value),
+        "upscaler" => crate::native::upscaling::choose(value),
         "save_folder" => {
             if let Err(e) = crate::hle::libs::savedata::move_saves(old, value) {
                 crate::warn!("pc settings: save folder: {e}");

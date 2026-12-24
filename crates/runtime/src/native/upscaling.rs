@@ -1,20 +1,24 @@
-//! Where DLSS, FSR and XeSS come into the engine's frame. (What they are and how they are called: `crate::upscale`.)
+//! Where DLSS, FSR and XeSS come into the engine's frame. (What they are and how they are called: the crate `upscale`.)
 //!
 //! The engine finishes each picture a frame late: exposure, bloom, depth of field and all else that is done to the picture of one
 //! frame stand at the beginning of the next one's list, which shows it at its end. Motion and depth exist twice, so those of the
 //! picture are still there. An upscaler at the game's own size takes the scene right there, before the first of these effects, as its
 //! makers want it: light as it is, with the motion, the depth and the jitter of its own frame. The game's smoothing is left out then.
 //! While the game draws smaller than it shows, the finished picture is scaled in the place of the game's own last draw.
+//!
+//! An upscaler is made on a thread of its own: its library started and its context made take seconds the first time, and the game goes on
+//! with its own smoothing meanwhile. What it gets goes through a program of ours first (`upscale::INPUTS`): the motion in pixels, the depth
+//! the other way round, and no point that is no number.
 
 use super::layer::Layer;
 use super::{device, log, things};
-use crate::upscale::{self, Inputs, Tex};
 use frame::{Bound, Resource, TextureDesc, bind};
-use gpu::{Access, Extras, Format, FormatClass, ImageKind, Raw, Region, ViewKind};
+use gpu::{Access, Format, ImageKind, Pipeline, Region, SAMPLER_PLACES, ViewKind};
 use parking_lot::Mutex;
-use std::ffi::{CString, c_void};
-use std::sync::Arc;
-use std::sync::atomic::Ordering::*;
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::*};
+use std::sync::{Arc, OnceLock, mpsc};
+use std::time::Instant;
+use upscale::{Backend, Frame, Img, Key, Method};
 
 /// What some of the game's programs are to us. They are known by the sum of their file (`things::name_of`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,6 +41,106 @@ pub fn role(sum: u64) -> Role {
     }
 }
 
+// --- What is asked for -------------------------------------------------------------------------------------------------------------
+
+/// The method chosen (as `Method`; u8::MAX until read from the settings), the one in use, those that have failed (one bit each).
+static CHOICE: AtomicU8 = AtomicU8::new(u8::MAX);
+static ACTIVE: AtomicU8 = AtomicU8::new(0);
+static FAILED: AtomicU8 = AtomicU8::new(0);
+/// What programs whose card picks the level add to a sampler's number that can be finer.
+static FINER: AtomicU32 = AtomicU32::new(0);
+
+fn method(v: u8) -> Method {
+    [Method::Off, Method::Dlss, Method::Fsr, Method::Xess].into_iter().find(|m| *m as u8 == v).unwrap_or(Method::Off)
+}
+
+/// The method chosen now: the setting `upscaler` (`TLG_UPSCALER` at start, for tests).
+fn chosen() -> Method {
+    let v = CHOICE.load(Relaxed);
+    if v != u8::MAX {
+        return method(v);
+    }
+    let m = Method::parse(std::env::var("TLG_UPSCALER").ok().or_else(|| crate::config::settings().pc.get("upscaler").cloned()).unwrap_or_default().trim()).unwrap_or(Method::Off);
+    CHOICE.store(m as u8, Relaxed);
+    m
+}
+
+/// Another one, from the settings: in use as soon as it is made. (One that failed before is tried again.)
+pub fn choose(v: &str) {
+    let m = Method::parse(v.trim()).unwrap_or(Method::Off);
+    FAILED.fetch_and(!(1 << m as u8), Relaxed);
+    CHOICE.store(m as u8, Relaxed);
+}
+
+/// Whether an upscaler does the smoothing now.
+pub fn active() -> bool {
+    ACTIVE.load(Relaxed) != 0
+}
+
+fn fail(m: Method, why: &str) {
+    if FAILED.fetch_or(1 << m as u8, Relaxed) & 1 << m as u8 == 0 {
+        log(1, &format!("{} isn't used: {why}", m.vendor_name()));
+    }
+}
+
+/// The choices the settings offer: the game's own and those there is a library for, named for what they do in this session: smoothing at the
+/// picture's size, or scaling up when the game started with an Upscaling mode (GitHub #27: "DLSS (DLAA)" read as DLAA forced at every mode).
+pub fn choices() -> Vec<(String, String)> {
+    let up = render_scale() < 1.0;
+    let mut v = vec![("off".to_string(), "SMAA (the game's)".to_string())];
+    for (m, key, scaling, own) in [(Method::Dlss, "dlss", "DLSS", "DLSS (DLAA)"), (Method::Xess, "xess", "XeSS", "XeSS Native AA"), (Method::Fsr, "fsr", "FSR", "FSR Native AA")] {
+        if upscale::available(m).is_ok() {
+            v.push((key.into(), if up { scaling } else { own }.into()));
+        }
+    }
+    v
+}
+
+/// The scene's size as a share of the picture's (setting `upscaling`, at start; `TLG_UPSCALING` for tests): 1 is off.
+pub fn render_scale() -> f32 {
+    static S: OnceLock<f32> = OnceLock::new();
+    *S.get_or_init(|| {
+        let v = std::env::var("TLG_UPSCALING").ok().or_else(|| crate::config::settings().pc.get("upscaling").cloned()).unwrap_or_default();
+        match v.trim() {
+            "quality" => 2.0 / 3.0,
+            "balanced" => 0.58,
+            "performance" => 0.5,
+            "ultra_performance" => 1.0 / 3.0,
+            _ => 1.0,
+        }
+    })
+}
+
+/// Where the makers' libraries lie: `upscalers` beside the program, or beside it. (`TLG_UPSCALERS=<folder>` for tests.)
+pub fn find_libraries() {
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).unwrap_or_default();
+    let folders = match std::env::var_os("TLG_UPSCALERS") {
+        Some(d) => vec![d.into()],
+        None => vec![beside.join("upscalers"), beside],
+    };
+    let files = crate::config::try_paths().map_or_else(std::env::temp_dir, |p| p.pipeline_cache().with_file_name("ngx"));
+    upscale::set_folders(folders, files);
+}
+
+/// What a program gets of a sampler: one that reads finer levels where the picture is put together from several.
+#[inline]
+pub fn numbered(n: u32) -> u32 {
+    if n & gpu::CAN_BE_FINER != 0 { n & (SAMPLER_PLACES - 1) | FINER.load(Relaxed) } else { n }
+}
+
+/// By the makers' guides: as many levels as the picture is smaller than its result, and one more for DLSS and FSR.
+fn finer(m: Method, render: (u32, u32), output: (u32, u32)) -> u32 {
+    let more = match m {
+        Method::Off => return 0,
+        Method::Xess => 0.0,
+        _ => 1.0,
+    };
+    let smaller = (output.1.max(1) as f32 / render.1.max(1) as f32).log2().max(0.0);
+    ((smaller + more) * 8.0).round() as u32
+}
+
+// --- Its state -----------------------------------------------------------------------------------------------------------------------
+
 /// What belongs to the scene of one frame.
 #[derive(Clone, Copy)]
 struct Scene {
@@ -44,7 +148,27 @@ struct Scene {
     motion: &'static Resource,
     depth: &'static Resource,
     jitter: (f32, f32),
+    at: Instant,
 }
+
+/// An upscaler with what it goes on from. (Used by the thread that makes the commands; the recording one only holds it.)
+struct Made {
+    method: Method,
+    key: Key,
+    backend: Option<Box<dyn Backend>>,
+    /// The frame it has evaluated last, and when that one's scene was begun.
+    last: Option<(u64, Instant)>,
+    told: bool,
+}
+
+/// Its makers' library frees at once what it has on the device, which may still be at work on the last picture: it goes when that is over.
+impl Drop for Made {
+    fn drop(&mut self) {
+        device().gpu.let_go(self.backend.take());
+    }
+}
+
+type Making = mpsc::Receiver<Result<Box<dyn Backend>, String>>;
 
 #[derive(Default)]
 pub struct State {
@@ -52,25 +176,131 @@ pub struct State {
     scenes: [Option<Scene>; 2],
     /// The picture this frame finishes has been smoothed already.
     smoothed: bool,
-    /// Where they write: the scene's light, or a finished picture.
-    out: [Option<Arc<Resource>>; 2],
+    made: Option<(Method, Key, Arc<Mutex<Made>>)>,
+    making: Option<(Method, Key, Making)>,
+    /// The upscaler's own images, by what they are for.
+    images: [Option<Arc<Resource>>; 4],
 }
-
-/// The jitter of the next frame's scene, decided before it is recorded.
-pub fn next_frame(l: &mut Layer) {
-    l.upscaling.smoothed = false;
-    if upscale::active() {
-        let (_, full) = sizes();
-        let ratio = full.0 as f32 / sizes().0.0.max(1) as f32;
-        upscale::advance_jitter(l.frame as u32, ratio);
-    }
-}
+const COLOR: usize = 0;
+const MOTION: usize = 1;
+const DEPTH: usize = 2;
+const RESULT: usize = 3;
 
 /// The scene's size and the picture's.
 fn sizes() -> ((u32, u32), (u32, u32)) {
     let full = crate::sizes::RENDER_SIZE.load(Relaxed);
     (crate::sizes::scene_size(), ((full >> 32) as u32, full as u32))
 }
+
+
+/// Decided before a frame is recorded: whether an upscaler works in it, and by what part of a texel its scene is shifted. `hdr`: the game's
+/// finished pictures are for an HDR display.
+pub fn next_frame(l: &mut Layer, hdr: bool) {
+    l.upscaling.smoothed = false;
+    let (render, output) = sizes();
+    let k = Key { render, output, ldr: render != output, pq: hdr && render != output };
+    let mut m = chosen();
+    if m != Method::Off && FAILED.load(Relaxed) & 1 << m as u8 == 0 && l.upscaling.made.as_ref().is_none_or(|x| x.0 != m) {
+        if let Err(e) = upscale::available(m) {
+            fail(m, &e);
+        }
+    }
+    if FAILED.load(Relaxed) & 1 << m as u8 != 0 {
+        m = Method::Off;
+    }
+    if m != Method::Off && !ready(&mut l.upscaling, m, k) {
+        m = Method::Off;
+    }
+    if m == Method::Off && l.upscaling.made.is_some() && l.upscaling.making.is_none() {
+        // (Its memory goes back. It may hold hundreds of megabytes.)
+        let old = l.upscaling.made.take();
+        device().bury(old);
+        for i in &mut l.upscaling.images {
+            device().bury(i.take());
+        }
+    }
+    let ratio = k.output.0 as f32 / k.render.0.max(1) as f32;
+    if ACTIVE.swap(m as u8, Relaxed) != m as u8 {
+        let e = device().gpu.finer(finer(m, k.render, k.output)).unwrap_or_else(|e| {
+            log(1, &format!("no finer samplers: {e}"));
+            0
+        });
+        FINER.store(e * SAMPLER_PLACES, Relaxed);
+        log(0, &format!("anti-aliasing: {}", if m == Method::Off { "the game's own".into() } else { m.name_for(k.render, k.output) }));
+    }
+    if m != Method::Off {
+        advance_jitter(l.frame as u32, ratio);
+    } else if !crate::sizes::JITTER_DEBUG.load(Relaxed) {
+        crate::sizes::JITTER.store(0, Relaxed);
+    }
+}
+
+/// Whether method `m`'s upscaler is there for the sizes as they are; if not, it is made on a thread of its own, once.
+fn ready(s: &mut State, m: Method, k: Key) -> bool {
+    if let Some((mm, kk, rx)) = &s.making {
+        let (mm, kk) = (*mm, *kk);
+        match rx.try_recv() {
+            Ok(Ok(backend)) => {
+                s.making = None;
+                let new = Arc::new(Mutex::new(Made { method: mm, key: kk, backend: Some(backend), last: None, told: false }));
+                // (Given back once the device is through with what it has recorded.)
+                let old = s.made.replace((mm, kk, new));
+                device().bury(old);
+            }
+            Ok(Err(e)) => {
+                fail(mm, &e);
+                s.making = None;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                fail(mm, "its making ended without an answer");
+                s.making = None;
+            }
+        }
+    }
+    if s.made.as_ref().is_some_and(|x| x.0 == m && x.1 == k) {
+        return true;
+    }
+    // (One after another: a second one is begun once the first is made, whoever wants it by then.)
+    if s.making.is_none() && FAILED.load(Relaxed) & 1 << m as u8 == 0 {
+        let (send, receive) = mpsc::channel();
+        let started = std::thread::Builder::new().name("upscaler".into()).spawn(move || {
+            crate::log::set_thread_name("upscaler");
+            let t = Instant::now();
+            log(0, &format!("{} is being made", m.vendor_name()));
+            let r = upscale::make(m, k);
+            log(0, &format!("{} {} in {:.2} s", m.vendor_name(), if r.is_ok() { "made" } else { "not made" }, t.elapsed().as_secs_f32()));
+            let _ = send.send(r);
+        });
+        match started {
+            Ok(_) => s.making = Some((m, k, receive)),
+            Err(e) => fail(m, &format!("no thread to make it on: {e}")),
+        }
+    }
+    false
+}
+
+/// The Halton(base) point `i` (from 1), around 0.
+fn halton(mut i: u32, base: u32) -> f32 {
+    let (mut f, mut r) = (1.0f32, 0.0f32);
+    while i > 0 {
+        f /= base as f32;
+        r += f * (i % base) as f32;
+        i /= base;
+    }
+    r - 0.5
+}
+
+/// Sets the scene's shift for the next frame, in texels. `ratio`: the picture's size over the scene's. There are 8 shifts at the same size,
+/// 8 times the ratio squared when scaling up (the makers' guides).
+fn advance_jitter(frame: u32, ratio: f32) {
+    let shifts = ((8.0 * ratio * ratio).ceil() as u32).clamp(8, 128);
+    let i = frame % shifts + 1;
+    let (x, y) = (halton(i, 2), halton(i, 3));
+    crate::sizes::JITTER.store(((x.to_bits() as u64) << 32 | y.to_bits() as u64).max(1), Relaxed);
+}
+
+// --- In the frame --------------------------------------------------------------------------------------------------------------------
 
 /// A draw into the scene's surfaces (five or more, the last one motion): whose motion and depth they are.
 pub fn surfaces(l: &mut Layer, motion: &'static Resource, depth: &'static Resource) {
@@ -79,17 +309,22 @@ pub fn surfaces(l: &mut Layer, motion: &'static Resource, depth: &'static Resour
     }
     let b = crate::sizes::JITTER.load(Relaxed);
     let jitter = if b == 0 { (0.0, 0.0) } else { (f32::from_bits((b >> 32) as u32), f32::from_bits(b as u32)) };
-    l.upscaling.scenes = [Some(Scene { frame: l.frame, motion, depth, jitter }), l.upscaling.scenes[0]];
+    l.upscaling.scenes = [Some(Scene { frame: l.frame, motion, depth, jitter, at: Instant::now() }), l.upscaling.scenes[0]];
+}
+
+/// The motion of the scene whose picture this frame finishes.
+pub fn motion(l: &Layer) -> Option<&'static Resource> {
+    l.upscaling.scenes.iter().flatten().find(|s| s.frame + 1 == l.frame).map(|s| s.motion)
 }
 
 /// The effects on the last frame's scene begin: an upscaler smooths it first.
 pub fn scene_done(l: &mut Layer, light: &'static Resource) {
     let (size, full) = sizes();
-    if !upscale::active() || size != full {
+    if !active() || size != full {
         return;
     }
     let Some(s) = l.upscaling.scenes[0].filter(|s| s.frame + 1 == l.frame) else { return };
-    match run(l, light, s, size, size, false) {
+    match run(l, light, s, Format::RGBA16F) {
         Ok(out) => {
             let g = Region { mip: 0, layer: 0, layers: 1, offset: [0; 3], size: [size.0, size.1, 1] };
             l.rec.copy_image(light, g, out, g);
@@ -107,11 +342,13 @@ pub fn leaves_out(l: &Layer, role: Role) -> bool {
 /// The game's last draw scales its picture to the size shown: an upscaler does it. True: it is done.
 pub fn scales(l: &mut Layer, picture: &'static Resource, to: &'static Resource) -> bool {
     let (size, full) = sizes();
-    if !upscale::active() || size == full || picture.texture.is_none_or(|t| (t.width, t.height) != size) || to.texture.is_none_or(|t| (t.width, t.height) != full) {
+    if !active() || size == full || picture.texture.is_none_or(|t| (t.width, t.height) != size) || to.texture.is_none_or(|t| (t.width, t.height) != full) {
         return false;
     }
     let Some(s) = l.upscaling.scenes.iter().flatten().find(|s| s.frame + 1 == l.frame).copied() else { return false };
-    match run(l, picture, s, size, full, true) {
+    // (Its result is copied: as many bits of each colour as there.)
+    let format = if to.texture.is_some_and(|t| t.format.0 == 24) { Format(24) } else { Format::RGBA8 };
+    match run(l, picture, s, format) {
         Ok(out) => {
             let g = Region { mip: 0, layer: 0, layers: 1, offset: [0; 3], size: [full.0, full.1, 1] };
             l.rec.copy_image(to, g, out, g);
@@ -124,135 +361,126 @@ pub fn scales(l: &mut Layer, picture: &'static Resource, to: &'static Resource) 
     }
 }
 
-/// An image as the vendors' libraries want it, in the layout the recording brings it into.
-fn tex(r: &'static Resource, stored: bool) -> Result<Tex, String> {
-    let (i, t) = (r.image().ok_or("a buffer")?, r.texture.ok_or("a buffer")?);
-    let format = if stored { t.format } else { t.format.color() };
-    let k = frame::ViewKey {
-        kind: ViewKind::D2,
-        format,
-        mip: 0,
-        mips: 1,
-        layer: 0,
-        layers: 1,
-        usage: if stored { gpu::usage::STORAGE } else { gpu::usage::SAMPLED } as u8,
-        swizzle: gpu::IDENTITY,
-    };
-    let v = r.view(device().gpu, &k)?;
-    let (image, format, usage) = i.raw();
-    let aspect_mask = if r.is_depth() { ash::vk::ImageAspectFlags::DEPTH } else { ash::vk::ImageAspectFlags::COLOR };
-    Ok(Tex {
-        image,
-        view: v.raw(),
-        range: ash::vk::ImageSubresourceRange { aspect_mask, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 },
-        format,
-        size: (t.width, t.height),
-        usage,
-        layout: if stored { ash::vk::ImageLayout::GENERAL } else { ash::vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL },
-    })
-}
-
-/// Records the chosen upscaler. Returns where it writes.
-fn run(l: &mut Layer, picture: &'static Resource, s: Scene, from: (u32, u32), to: (u32, u32), finished: bool) -> Result<&'static Resource, String> {
-    let i = finished as usize;
-    if l.upscaling.out[i].as_ref().is_none_or(|r| r.texture.is_none_or(|t| (t.width, t.height) != to)) {
-        let format = if finished { Format::RGBA8 } else { Format::RGBA16F };
-        let d = TextureDesc { kind: ImageKind::D2, format, width: to.0, height: to.1, depth: 1, layers: 1, mips: 1, samples: 1, bind: bind::UNORDERED | bind::SHADER, cube: false };
-        debug_assert!(format.class() == FormatClass::Color);
-        if let Some(old) = l.upscaling.out[i].replace(device().texture(d, None)?) {
-            device().bury(old);
-        }
+/// One of the upscaler's own images, of that size.
+fn own(l: &mut Layer, i: usize, format: Format, size: (u32, u32)) -> Result<&'static Resource, String> {
+    let d = TextureDesc { kind: ImageKind::D2, format, width: size.0, height: size.1, depth: 1, layers: 1, mips: 1, samples: 1, bind: bind::UNORDERED | bind::SHADER, cube: false };
+    let r = &mut l.upscaling.images[i];
+    if r.as_ref().is_none_or(|r| r.texture != Some(d)) {
+        let old = r.replace(device().texture(d, None)?);
+        device().bury(old);
     }
     // SAFETY: buried above before it goes.
-    let out: &'static Resource = unsafe { &*Arc::as_ptr(l.upscaling.out[i].as_ref().expect("an image")) };
-    let inputs = Inputs {
-        color: tex(picture, false)?,
-        depth: tex(s.depth, false)?,
-        velocity: tex(s.motion, false)?,
-        output: tex(out, true)?,
-        in_width: from.0,
-        in_height: from.1,
-        width: to.0,
-        height: to.1,
-        ldr: finished,
-        jitter: Some(s.jitter),
+    Ok(unsafe { &*Arc::as_ptr(r.as_ref().expect("an image")) })
+}
+
+fn view(r: &'static Resource, format: Format, usage: u32) -> Result<Arc<gpu::View>, String> {
+    r.view(device().gpu, &frame::ViewKey { kind: ViewKind::D2, format, mip: 0, mips: 1, layer: 0, layers: 1, usage: usage as u8, swizzle: gpu::IDENTITY })
+}
+
+/// What a picture's upscaling needs, for the thread that makes the commands.
+struct Work {
+    made: Arc<Mutex<Made>>,
+    scene: Scene,
+    picture: &'static Resource,
+    /// `COLOR`, `MOTION`, `DEPTH`, `RESULT`.
+    images: [&'static Resource; 4],
+    /// Near plane, field of view from top to bottom.
+    camera: (f32, f32),
+}
+
+/// Records the upscaler in use. Returns where it writes.
+fn run(l: &mut Layer, picture: &'static Resource, scene: Scene, result: Format) -> Result<&'static Resource, String> {
+    let (_, k, made) = l.upscaling.made.as_ref().ok_or("none is made")?;
+    let (k, made) = (*k, made.clone());
+    if k.render != sizes().0 || k.output != sizes().1 {
+        return Err("it is made for other sizes".into());
+    }
+    let images = [own(l, COLOR, Format::RGBA16F, k.render)?, own(l, MOTION, Format(34), k.render)?, own(l, DEPTH, Format(41), k.render)?, own(l, RESULT, result, k.output)?];
+    let (near, _, fov) = crate::title_patches::render_camera().unwrap_or((0.1, 2000.0, 1.0));
+    let w = Work { made, scene, picture, images, camera: (near, fov) };
+    let mut uses = vec![(picture, Access::Read), (scene.depth, Access::Read), (scene.motion, Access::Read)];
+    uses.extend(images.map(|i| (i, Access::Others)));
+    l.rec.other(&uses, move |c| w.run(c));
+    Ok(images[RESULT])
+}
+
+/// The program that makes the inputs, and where the card counts the points that were no numbers, with its place in the table.
+struct Inputs {
+    program: Pipeline,
+    wrong: gpu::Buffer,
+    place: u32,
+    /// How many were said, and when.
+    said: Mutex<(u32, Option<Instant>)>,
+}
+fn inputs() -> Result<&'static Inputs, String> {
+    static I: OnceLock<Result<Inputs, String>> = OnceLock::new();
+    let make = || {
+        let g = device().gpu;
+        let w: Vec<u32> = upscale::INPUTS.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let program = g.compute(&g.module(&w)?, 0)?;
+        let wrong = g.readback_buffer(16)?;
+        // SAFETY: a buffer of ours that nothing uses yet.
+        unsafe { wrong.ptr().cast::<u32>().write_volatile(0) };
+        let place = g.storage_place(&wrong, 0, 16)?;
+        Ok(Inputs { program, wrong, place, said: Mutex::new((0, None)) })
     };
-    l.rec.other(&[(picture, Access::Read), (s.depth, Access::Read), (s.motion, Access::Read), (out, Access::Others)], move |c| {
-        let mut done = false;
-        c.lend(|cmd| done = upscale::record(cmd, &inputs));
-        if !done {
-            // (It has said why, and isn't chosen any more: this one picture as it was.)
-            if let (Some(a), Some(b)) = (picture.image(), out.image()) {
-                let part = |size: (u32, u32)| Region { mip: 0, layer: 0, layers: 1, offset: [0; 3], size: [size.0, size.1, 1] };
-                c.image(a, Access::Read, Access::CopyFrom);
-                c.image(b, Access::Others, Access::CopyTo);
-                c.barriers();
-                c.blit(a, &part(from), b, &part(to), true);
-                c.image(a, Access::CopyFrom, Access::Read);
-                c.image(b, Access::CopyTo, Access::Others);
-                c.barriers();
+    I.get_or_init(make).as_ref().map_err(|e: &String| e.clone())
+}
+
+impl Work {
+    fn run(&self, c: &mut gpu::Commands) {
+        let mut m = self.made.lock();
+        let Err(e) = self.evaluate(&mut m, c) else { return };
+        fail(m.method, &e);
+        // (The picture as it is, then.)
+        let (Some(a), Some(b)) = (self.picture.image(), self.images[RESULT].image()) else { return };
+        let whole = |size: (u32, u32)| Region { mip: 0, layer: 0, layers: 1, offset: [0; 3], size: [size.0, size.1, 1] };
+        c.image(a, Access::Read, Access::CopyFrom);
+        c.image(b, Access::Others, Access::CopyTo);
+        c.barriers();
+        c.blit(a, &whole(m.key.render), b, &whole(m.key.output), true);
+        c.image(a, Access::CopyFrom, Access::Read);
+        c.image(b, Access::CopyTo, Access::Others);
+        c.barriers();
+    }
+
+    fn evaluate(&self, m: &mut Made, c: &mut gpu::Commands) -> Result<(), String> {
+        let (k, s, p) = (m.key, self.scene, inputs()?);
+        let from = |r: &'static Resource| -> Result<u32, String> { Ok(view(r, r.texture.ok_or("a buffer")?.format.color(), gpu::usage::SAMPLED)?.sampled) };
+        let to = |r: &'static Resource| -> Result<u32, String> { Ok(view(r, r.texture.ok_or("a buffer")?.format, gpu::usage::STORAGE)?.storage) };
+        let pair = |a: &'static Resource, b: usize| -> Result<u32, String> { Ok(from(a)? | to(self.images[b])? << 16) };
+        // (Its history is the frame before's: after a break it begins anew.)
+        let before = m.last.replace((s.frame, s.at)).filter(|l| l.0 + 1 == s.frame);
+        let words = [k.render.0, k.render.1, pair(self.picture, COLOR)?, pair(s.depth, DEPTH)?, pair(s.motion, MOTION)?, p.place, 1.0f32.to_bits()];
+        // SAFETY: the card adds to it, nobody else writes.
+        let points = unsafe { p.wrong.ptr().cast::<u32>().read_volatile() };
+        {
+            let mut said = p.said.lock();
+            if points != said.0 && said.1.is_none_or(|t| t.elapsed().as_secs() >= 10) {
+                log(1, &format!("{} points of the scene were no numbers, kept from the upscaler (frame {})", points.wrapping_sub(said.0), s.frame));
+                *said = (points, Some(Instant::now()));
             }
         }
-    });
-    Ok(out)
-}
-
-/// A sampler's level of detail while the game draws smaller than it shows: sharper, as the upscalers want it.
-pub fn bias() -> f32 {
-    upscale::mip_bias()
-}
-
-// --- What they want of the device ---------------------------------------------------------------------------------------------
-
-/// Features by their structures, kept for as long as the device is being opened.
-#[derive(Default)]
-struct Wanted {
-    f10: ash::vk::PhysicalDeviceFeatures2<'static>,
-    f11: ash::vk::PhysicalDeviceVulkan11Features<'static>,
-    f12: ash::vk::PhysicalDeviceVulkan12Features<'static>,
-    f13: ash::vk::PhysicalDeviceVulkan13Features<'static>,
-    extensions: Vec<CString>,
-}
-
-#[derive(Default)]
-pub struct Wishes(Mutex<Option<Box<Wanted>>>);
-// SAFETY: structures of numbers; their pointers are null.
-unsafe impl Sync for Wishes {}
-
-impl Wishes {
-    fn with<R>(&self, i: &ash::Instance, p: ash::vk::PhysicalDevice, f: impl FnOnce(&Wanted) -> R) -> R {
-        let mut g = self.0.lock();
-        let w = g.get_or_insert_with(|| {
-            let n = upscale::device_needs(i, p);
-            let mut w = Box::<Wanted>::default();
-            upscale::apply_features(&mut w.f10.features, &mut w.f11, &mut w.f12, &mut w.f13, &n);
-            w.extensions = n.extensions;
-            w
-        });
-        f(w)
-    }
-}
-
-impl Extras for Wishes {
-    fn instance(&self, have: &[ash::vk::ExtensionProperties]) -> Vec<CString> {
-        upscale::instance_extensions(have)
-    }
-    fn device(&self, i: &ash::Instance, p: ash::vk::PhysicalDevice) -> Vec<CString> {
-        self.with(i, p, |w| w.extensions.clone())
-    }
-    fn features(&self, i: &ash::Instance, p: ash::vk::PhysicalDevice) -> Vec<(ash::vk::StructureType, *const c_void)> {
-        self.with(i, p, |w| {
-            vec![
-                (w.f10.s_type, &raw const w.f10 as *const c_void),
-                (w.f11.s_type, &raw const w.f11 as *const c_void),
-                (w.f12.s_type, &raw const w.f12 as *const c_void),
-                (w.f13.s_type, &raw const w.f13 as *const c_void),
-            ]
-        })
-    }
-    fn opened(&self, raw: &Raw, family: u32) {
-        upscale::device_created(raw.instance, raw.physical, raw.device, family, 1);
-        log(0, "the upscalers know the device");
+        c.compute(&p.program, &words, k.render.0.div_ceil(8), k.render.1.div_ceil(8), 1);
+        for i in [COLOR, MOTION, DEPTH] {
+            c.image(self.images[i].image().ok_or("a buffer")?, Access::Storage, Access::Others);
+        }
+        let img = |i: usize, usage: u32| -> Result<Img, String> {
+            let r = self.images[i];
+            Ok(Img::of(r.image().ok_or("a buffer")?, &*view(r, r.texture.ok_or("a buffer")?.format, usage)?))
+        };
+        let (color, mv, depth, output) = (img(COLOR, gpu::usage::SAMPLED)?, img(MOTION, gpu::usage::SAMPLED)?, img(DEPTH, gpu::usage::SAMPLED)?, img(RESULT, gpu::usage::STORAGE)?);
+        let dt = before.map_or(16.7, |l| s.at.saturating_duration_since(l.1).as_secs_f32() * 1e3);
+        let f = Frame { color: &color, mv: &mv, depth: &depth, mask: None, output: &output, size: k.render, out_size: k.output, jitter: s.jitter, mv_scale: (1.0, 1.0), reset: before.is_none(), dt_ms: dt.clamp(0.5, 100.0), near: self.camera.0, fov_y: self.camera.1 };
+        let mut done = Ok(());
+        let backend = m.backend.as_mut().ok_or("it is gone")?;
+        c.lend(|cb| done = backend.evaluate(cb, &f));
+        done?;
+        if !m.told {
+            m.told = true;
+            log(0, &format!("{} works from {}x{} to {}x{}{}", m.method.name_for(k.render, k.output), k.render.0, k.render.1, k.output.0, k.output.1, if k.ldr { " on the finished picture" } else { "" }));
+        }
+        Ok(())
     }
 }
 

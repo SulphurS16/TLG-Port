@@ -80,6 +80,18 @@ fn loaded(tr: &mut T, k: usize) -> (Word, Word) {
     (tr.load_once(ty, at), ty)
 }
 
+/// The sampler of entry `k`; `picks`: the card picks the level, so it may be one that reads finer ones.
+fn sampler(tr: &mut T, k: usize, picks: bool) -> Word {
+    let (var, ty) = table(tr, tr.map.table[k].kind);
+    let mut index = tr.memory.entries[k];
+    if !picks {
+        let own = tr.u(crate::SAMPLER_PLACES - 1);
+        index = tr.make(tr.t.u, Op::BitwiseAnd, &[index, own]);
+    }
+    let at = tr.at(ty, StorageClass::UniformConstant, var, &[index]);
+    tr.load_once(ty, at)
+}
+
 pub fn image(tr: &mut T, i: &Inst) -> R<()> {
     let &(r, s) = tr.plan.inst_res.get(&i.pc).ok_or_else(|| format!("{:#x}: {} of an unknown image", i.pc, i.name()))?;
     let k = entry_of(tr, i, r)?;
@@ -101,7 +113,9 @@ pub fn image(tr: &mut T, i: &Inst) -> R<()> {
         32..=96 => {
             let s = s.ok_or_else(|| format!("{:#x}: {} without a sampler", i.pc, i.name()))?;
             let s = entry_of(tr, i, s)?;
-            let (sampler, _) = loaded(tr, s);
+            // (Whether the card picks the level: from the neighbours' coordinates, or from steps the program gives.)
+            let picks = tr.p.stage == crate::Stage::Pixel && i.op < 64 && matches!((i.op - 32) & 7, 0..=3 | 5 | 6);
+            let sampler = sampler(tr, s, picks);
             // (Made anew each time: it may only be used in the block that makes it.)
             let both = tr.b.type_sampled_image(ty);
             let both = tr.push(Op::SampledImage, Some(both), vec![Operand::IdRef(v), Operand::IdRef(sampler)]);

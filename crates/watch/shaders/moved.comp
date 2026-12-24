@@ -1,0 +1,119 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Where each part of a picture was in an earlier one: looked for sixteen times smaller over 192 points to each side, then four times smaller around the best
+// of what was found nearby, then point by point. Every step takes the way with the least difference, the shorter one where they are alike. One group a part:
+// its threads share the ways to try. What a way leads out of the picture isn't compared (scenery comes in at the edge a camera turns to).
+// The last step asks once more: where the light changes, the place itself is less like it was than some other place is. Of the ways found around it (and none)
+// it takes the one whose pattern is the same, however bright.
+#include "look.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant, scalar) uniform Constants {
+    uint before;    // the step's before this one
+    uint ways;      // this one's, in points of the picture
+    uvec2 grid, coarse;
+    uint now, then; // the two pictures at this step's size
+    uint what;      // 0: sixteen times smaller, 1: four times, 2: the picture itself, 3: once more, by the pattern alone
+    uint linear;
+};
+const int N = 16;
+shared float mine[N * N];
+// (How far off, in 1/64 of a step of brightness, then which way.)
+shared uint least, first_least;
+
+float at(uint picture, ivec2 p, ivec2 last) {
+    vec4 c = texelFetch(images[picture], clamp(p, ivec2(0), last), 0);
+    return what >= 2u ? bright(seen(c.rgb, linear != 0u)) : c.r;
+}
+
+// The mean difference along `way`, of a quarter of the points at least, no further than `most`.
+float off(ivec2 first, int apart, int n, ivec2 way, ivec2 last, float most) {
+    // (The columns and rows that lie in both pictures.)
+    ivec2 a = first, b = first + way;
+    ivec2 lo = clamp((max(-a, -b) + apart - 1) / apart, ivec2(0), ivec2(n)), hi = clamp((last - max(a, b)) / apart + 1, ivec2(0), ivec2(n));
+    if (any(lessThan(last, max(a, b)))) return 1.0;
+    int count = max(hi.x - lo.x, 0) * max(hi.y - lo.y, 0);
+    if (4 * count < n * n) return 1.0;
+    float sum = 0.0, stop = most * float(count);
+    for (int y = lo.y; y < hi.y; y++) {
+        for (int x = lo.x; x < hi.x; x++) sum += abs(mine[y * N + x] - at(then, b + apart * ivec2(x, y), last));
+        if (sum > stop) return 1.0;
+    }
+    return sum / float(count);
+}
+// The same of the pattern: what is left of it once both are as bright.
+float unlike(ivec2 first, int apart, int n, ivec2 way, ivec2 last) {
+    ivec2 b = first + way;
+    if (any(lessThan(b, ivec2(0))) || any(greaterThan(b + apart * (n - 1), last))) {
+        // (Partly outside: as it is.)
+        return off(first, apart, n, way, last, 1.0);
+    }
+    float theirs = 0.0, own = 0.0, sum = 0.0;
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) theirs += at(then, b + apart * ivec2(x, y), last);
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) own += mine[y * N + x];
+    float by = (own - theirs) / float(n * n);
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) sum += abs(mine[y * N + x] - at(then, b + apart * ivec2(x, y), last) - by);
+    return sum / float(n * n);
+}
+uint key(float d, uint k) {
+    return min(uint(d * 255.0 * 64.0), 0x3FFFFFu) << 10 | k;
+}
+
+void main() {
+    ivec2 id = ivec2(gl_WorkGroupID.xy);
+    uint me = gl_LocalInvocationIndex;
+    ivec2 last = textureSize(images[now], 0) - 1;
+    // (How much smaller the picture is here, how far apart the parts lie in it, how many points are compared, how far apart.)
+    int scale = what == 0u ? 16 : what == 1u ? 4 : 1, block = (what == 0u ? 2 : 1) * CELL / scale, n = what == 0u ? 8 : N, apart = what >= 2u ? 2 : 1;
+    ivec2 first = id * block + (block - n * apart) / 2;
+    if (me == 0u) {
+        least = 0xFFFFFFFFu;
+        first_least = 0xFFFFFFFFu;
+    }
+    for (int k = int(me); k < n * n; k += 64) mine[k / n * N + k % n] = at(now, first + apart * ivec2(k % n, k / n), last);
+    barrier();
+    // (A tenth of a step of brightness for sixteen points of way: only where all is alike does it decide.)
+    const float LONG = 0.1 / 255.0 / 16.0;
+    if (what == 3u) {
+        // Its own first, then none, then those beside it and those four parts away.
+        const ivec2 AROUND[12] = ivec2[12](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1), ivec2(-4, 0), ivec2(4, 0), ivec2(0, -4), ivec2(0, 4), ivec2(-4, -4), ivec2(4, -4), ivec2(-4, 4), ivec2(4, 4));
+        ivec2 w = ivec2(0);
+        if (me != 1u) {
+            ivec2 c = id + (me < 2u ? ivec2(0) : AROUND[(me - 2u) % 12u]);
+            c = clamp(c, ivec2(0), ivec2(grid) - 1);
+            w = all_ways[before].v[c.y * int(grid.x) + c.x];
+        }
+        // (Its own stays unless another is plainly more alike.)
+        if (me < 14u) atomicMin(least, key(unlike(first, apart, n, w, last) * (me == 0u ? 0.8 : 1.0) + LONG * length(vec2(w)), me));
+        barrier();
+        if (key(0.0, me) == (least & 1023u)) all_ways[ways].v[id.y * int(grid.x) + id.x] = w;
+        return;
+    }
+    // Where to begin: standing still, or where the step before found this part or one of the three nearest.
+    ivec2 starts[5];
+    starts[0] = ivec2(0);
+    int ns = what == 0u ? 1 : what == 1u ? 5 : 2;
+    for (int k = 1; k < ns; k++) {
+        ivec2 c = what == 1u ? clamp(id / 2 + ivec2((k - 1) & 1, (k - 1) >> 1) * ((id & 1) * 2 - 1), ivec2(0), ivec2(coarse) - 1) : id;
+        starts[k] = all_ways[before].v[c.y * int(coarse.x) + c.x] / scale;
+    }
+    if (what != 0u && me < uint(ns)) atomicMin(first_least, key(off(first, apart, n, starts[me], last, 1.0) + LONG * float(scale) * length(vec2(starts[me])), me));
+    barrier();
+    ivec2 start = what == 0u ? ivec2(0) : starts[first_least & 1023u];
+    ivec2 reach = what == 0u ? ivec2(12, 8) : what == 1u ? ivec2(4) : ivec2(3), wide = 2 * reach + 1;
+    float best = 1.0;
+    uint found = 0xFFFFFFFFu;
+    for (int k = int(me); k < wide.x * wide.y; k += 64) {
+        ivec2 w = start + ivec2(k % wide.x, k / wide.x) - reach;
+        float d = off(first, apart, n, w, last, best) + LONG * float(scale) * length(vec2(w));
+        if (d < best) {
+            best = d;
+            found = key(d, uint(k));
+        }
+    }
+    atomicMin(least, found);
+    barrier();
+    if (me == 0u) {
+        uint k = least == 0xFFFFFFFFu ? uint(wide.x * reach.y + reach.x) : least & 1023u;
+        all_ways[ways].v[id.y * int(grid.x) + id.x] = (start + ivec2(int(k) % wide.x, int(k) / wide.x) - reach) * scale;
+    }
+}

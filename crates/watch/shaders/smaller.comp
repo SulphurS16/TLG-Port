@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// A picture's brightness four times smaller, and that four times smaller again: each point the mean of the sixteen it covers.
+#include "look.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Constants {
+    uvec2 size;     // of what is written
+    uint from, to;
+    uint whole;     // from a picture (1), from its brightness (0)
+    uint linear;
+};
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, ivec2(size)))) return;
+    ivec2 last = textureSize(images[from], 0) - 1;
+    float sum = 0.0;
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 4; x++) {
+            vec4 c = texelFetch(images[from], min(4 * p + ivec2(x, y), last), 0);
+            sum += whole != 0u ? bright(seen(c.rgb, linear != 0u)) : c.r;
+        }
+    }
+    imageStore(stores[to], p, vec4(sum / 16.0));
+}

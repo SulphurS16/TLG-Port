@@ -44,7 +44,6 @@ mod sse4a;
 mod thread;
 mod title_patches;
 mod tls;
-mod upscale;
 mod window;
 
 use std::path::{Path, PathBuf};
@@ -751,6 +750,7 @@ pub fn shutdown(code: i32) -> ! {
             let _ = std::fs::remove_file(p.running_marker());
         }
     }
+    native::watching::finish();
     pacing::finish();
     if let Some(n) = title_patches::foot_pin_misses().filter(|&n| n > 0) {
         info!("foot pins: {n} lookups of Trico's skeleton found none yet (the game's crash at +0xe19214 avoided)");

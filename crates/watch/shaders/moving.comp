@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// How much of each cell moves by itself, by the game's own picture of motion (how far each point went since the frame before, as a share of the picture): of 64 points
+// spread over the cell those that went more than a third of a point. (From another port.)
+#include "look.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform Constants {
+    uvec2 size, grid;
+    uint counts;
+    uint motion;
+};
+void main() {
+    uvec2 c = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(c, grid))) return;
+    vec2 there = vec2(textureSize(images[motion], 0));
+    uint n = 0u;
+    for (uint k = 0u; k < 64u; k++) {
+        vec2 p = (vec2(c * uint(CELL)) + vec2(k % 8u, k / 8u) * float(CELL / 8) + float(CELL / 16)) / vec2(size);
+        if (any(greaterThanEqual(p, vec2(1.0)))) continue;
+        vec2 way = texelFetch(images[motion], ivec2(p * there), 0).rg * vec2(size);
+        if (dot(way, way) > 0.11) n++;
+    }
+    all_cells[counts].n[c.y * grid.x + c.x] = n;
+}

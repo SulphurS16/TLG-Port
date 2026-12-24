@@ -286,9 +286,9 @@ impl Layer {
         for (i, e) in shader.table.iter().enumerate() {
             let wrong = |x: String| format!("{}, slot {}: {x}", p.name, e.slot);
             let n = match e.kind {
-                EntryKind::Sampler if e.slot >= FIXED_SAMPLERS => coded.fixed_sampler((e.slot - FIXED_SAMPLERS) as usize, &shader.samplers).map_err(wrong)?,
+                EntryKind::Sampler if e.slot >= FIXED_SAMPLERS => upscaling::numbered(coded.fixed_sampler((e.slot - FIXED_SAMPLERS) as usize, &shader.samplers).map_err(wrong)?),
                 EntryKind::Sampler => match bound(s.samplers, e.slot).map(|o| &things::of(o).what) {
-                    Some(What::Sampler(n)) => *n,
+                    Some(What::Sampler(n)) => upscaling::numbered(*n),
                     _ => return Err(wrong("no sampler".into())),
                 },
                 _ => {

@@ -1,12 +1,12 @@
 //! Images, buffers, views, samplers, and the one table of descriptors every program indexes.
 
-use super::memory::{Kind, Memory};
+use super::memory::{Kind, Memory, Thing};
 use super::{Garbage, Gpu, err};
 use crate::gpu_log;
-use crate::{Compare, Filter, Format, FormatClass, ImageDesc, ImageKind, SamplerDesc, ViewDesc, ViewKind, Wrap, usage};
+use crate::{Compare, Filter, Format, FormatClass, ImageDesc, ImageKind, SAMPLER_PLACES, SamplerDesc, ViewDesc, ViewKind, Wrap, usage};
 use ash::vk;
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Vulkan's format of each DXGI number.
 #[rustfmt::skip]
@@ -143,7 +143,8 @@ impl Buffer {
 /// Places in the table: images by number, the first ones standing for nothing.
 pub(crate) const NULLS: u32 = 4;
 const MAX_IMAGES: u32 = 65535;
-const MAX_SAMPLERS: u32 = 1024;
+/// How many steps finer a sampler can be, where the device has room for as many.
+const FINER: u32 = 31;
 const MAX_STORAGE: u32 = 16384;
 const MAX_BUFFERS: u32 = 65535;
 const MAX_TEXELS: u32 = 65535;
@@ -174,14 +175,27 @@ pub(crate) struct Table {
     buffers: Mutex<Places>,
     texels: Mutex<Places>,
     written_texels: Mutex<Places>,
-    samplers: Mutex<(u32, HashMap<SamplerDesc, u32>)>,
+    samplers: Mutex<Samplers>,
+    /// How many steps finer there is room for.
+    steps: u32,
+}
+
+#[derive(Default)]
+struct Samplers {
+    next: u32,
+    known: HashMap<SamplerDesc, u32>,
+    /// The finer ones that are made, by their numbers, and by how much new ones are to be had finer as well.
+    finer: HashSet<u32>,
+    now: u32,
 }
 
 impl Table {
-    pub fn new(dev: &ash::Device) -> Result<Table, String> {
-        let kinds = [(vk::DescriptorType::SAMPLED_IMAGE, MAX_IMAGES), (vk::DescriptorType::SAMPLER, MAX_SAMPLERS), (vk::DescriptorType::STORAGE_IMAGE, MAX_STORAGE), (vk::DescriptorType::STORAGE_BUFFER, MAX_BUFFERS), (vk::DescriptorType::UNIFORM_TEXEL_BUFFER, MAX_TEXELS), (vk::DescriptorType::STORAGE_TEXEL_BUFFER, MAX_WRITTEN_TEXELS)];
+    /// `samplers`: how many a set may have. `unused`: places nobody uses may be written while the device works with others.
+    pub fn new(dev: &ash::Device, samplers: u32, unused: bool) -> Result<Table, String> {
+        let steps = (samplers / SAMPLER_PLACES).saturating_sub(1).min(FINER);
+        let kinds = [(vk::DescriptorType::SAMPLED_IMAGE, MAX_IMAGES), (vk::DescriptorType::SAMPLER, SAMPLER_PLACES * (steps + 1)), (vk::DescriptorType::STORAGE_IMAGE, MAX_STORAGE), (vk::DescriptorType::STORAGE_BUFFER, MAX_BUFFERS), (vk::DescriptorType::UNIFORM_TEXEL_BUFFER, MAX_TEXELS), (vk::DescriptorType::STORAGE_TEXEL_BUFFER, MAX_WRITTEN_TEXELS)];
         let binds: Vec<_> = kinds.iter().enumerate().map(|(i, k)| vk::DescriptorSetLayoutBinding::default().binding(i as u32).descriptor_type(k.0).descriptor_count(k.1).stage_flags(vk::ShaderStageFlags::ALL)).collect();
-        let f = vk::DescriptorBindingFlags::PARTIALLY_BOUND | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND;
+        let f = vk::DescriptorBindingFlags::PARTIALLY_BOUND | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND | if unused { vk::DescriptorBindingFlags::UPDATE_UNUSED_WHILE_PENDING } else { vk::DescriptorBindingFlags::empty() };
         let flags = [f; 6];
         let mut bf = vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&flags);
         // SAFETY: plain object creation.
@@ -192,7 +206,7 @@ impl Table {
             let layouts = [layout];
             let set = err("table", dev.allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(pool).set_layouts(&layouts)))?[0];
             let places = |max: u32| Mutex::new(Places { next: 0, max, free: Vec::new() });
-            Ok(Table { layout, set, images: places(MAX_IMAGES), storage: places(MAX_STORAGE), buffers: places(MAX_BUFFERS), texels: places(MAX_TEXELS), written_texels: places(MAX_WRITTEN_TEXELS), samplers: Mutex::new((0, HashMap::new())) })
+            Ok(Table { layout, set, images: places(MAX_IMAGES), storage: places(MAX_STORAGE), buffers: places(MAX_BUFFERS), texels: places(MAX_TEXELS), written_texels: places(MAX_WRITTEN_TEXELS), samplers: Mutex::default(), steps })
         }
     }
 
@@ -310,7 +324,9 @@ impl Gpu {
         unsafe {
             let raw = self.dev.create_image(&info, None).map_err(|e| format!("image {d:?}: {e}"))?;
             let req = self.dev.get_image_memory_requirements(raw);
-            let memory = match self.memory.alloc(&self.dev, req, Kind::Device, false) {
+            // (What is only read from may lie in the processor's memory once the system leaves no more of the card's.)
+            let spill = d.usage & (usage::STORAGE | usage::COLOR | usage::DEPTH) == 0;
+            let memory = match self.memory.alloc(&self.dev, req, Kind::Device, false, spill, Thing::Image(d.width, d.height, d.mips, d.layers, d.format.0 as u32, d.usage as u8)) {
                 Ok(m) => m,
                 Err(e) => {
                     self.dev.destroy_image(raw, None);
@@ -422,7 +438,9 @@ impl Gpu {
             }
             let raw = err("buffer", self.dev.create_buffer(&info, None))?;
             let req = self.dev.get_buffer_memory_requirements(raw);
-            let memory = match self.memory.alloc(&self.dev, req, kind, true) {
+            let tree = usage.contains(vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR);
+            let name = if tree { "tree" } else { ["device", "upload", "staging", "readback"][kind as usize] };
+            let memory = match self.memory.alloc(&self.dev, req, kind, true, false, Thing::Buffer(size, name)) {
                 Ok(m) => m,
                 Err(e) => {
                     self.dev.destroy_buffer(raw, None);
@@ -431,8 +449,7 @@ impl Gpu {
             };
             err("bind buffer", self.dev.bind_buffer_memory(raw, memory.raw, memory.offset))?;
             let address = if usage.contains(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS) { self.dev.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(raw)) } else { 0 };
-            let tree = usage.contains(vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR);
-            self.fault.made(address, size, if tree { "tree" } else { ["device", "upload", "staging", "readback"][kind as usize] });
+            self.fault.made(address, size, name);
             let mut b = Buffer { gpu: self, raw, memory, size, index: u32::MAX, address };
             if storage {
                 b.index = self.storage_place(&b, 0, size)?;
@@ -498,15 +515,47 @@ impl Gpu {
         self.retire(Garbage::Buffer(vk::Buffer::null(), Memory::NONE, at, 0));
     }
 
-    /// The table's place of a sampler, made on first use and kept.
+    /// A sampler's number, made on first use and kept; with `CAN_BE_FINER` where it has finer ones beside it (`finer`).
     pub fn sampler(&self, d: &SamplerDesc) -> Result<u32, String> {
+        // (Where near and far are filtered differently a level more would change the filter, too.)
+        let can = d.compare.is_none() && d.min == d.mag && self.table.steps != 0;
+        let mark = if can { crate::CAN_BE_FINER } else { 0 };
         let mut g = self.table.samplers.lock();
-        if let Some(&i) = g.1.get(d) {
-            return Ok(i);
+        if let Some(&i) = g.known.get(d) {
+            return Ok(i | mark);
         }
-        if g.0 == MAX_SAMPLERS {
+        if g.next == SAMPLER_PLACES {
             return Err("the table of samplers is full".into());
         }
+        let at = g.next;
+        self.put_sampler(at, d, 0.0)?;
+        g.next += 1;
+        g.known.insert(*d, at);
+        if can && g.now != 0 {
+            let n = at | g.now * SAMPLER_PLACES;
+            self.put_sampler(n, d, g.now as f32 / -8.0)?;
+            g.finer.insert(n);
+        }
+        Ok(at | mark)
+    }
+
+    /// From now on every sampler that can be has one beside it so many eighths of a level finer, at its number + `SAMPLER_PLACES` times that: for a
+    /// picture that is brought up to a larger one or put together from several. Returns by how much there is room for.
+    pub fn finer(&self, eighths: u32) -> Result<u32, String> {
+        let e = eighths.min(self.table.steps);
+        let mut g = self.table.samplers.lock();
+        if g.now != e && e != 0 {
+            let l: Vec<(SamplerDesc, u32)> = g.known.iter().filter(|(d, _)| d.compare.is_none() && d.min == d.mag).map(|(d, i)| (*d, i | e * SAMPLER_PLACES)).filter(|x| !g.finer.contains(&x.1)).collect();
+            for (d, n) in l {
+                self.put_sampler(n, &d, e as f32 / -8.0)?;
+                g.finer.insert(n);
+            }
+        }
+        g.now = e;
+        Ok(e)
+    }
+
+    fn put_sampler(&self, at: u32, d: &SamplerDesc, more: f32) -> Result<(), String> {
         let f = |x: Filter| if x == Filter::Linear { vk::Filter::LINEAR } else { vk::Filter::NEAREST };
         let w = |x: Wrap| match x {
             Wrap::Repeat => vk::SamplerAddressMode::REPEAT,
@@ -531,7 +580,7 @@ impl Gpu {
             .address_mode_u(w(d.wrap[0]))
             .address_mode_v(w(d.wrap[1]))
             .address_mode_w(w(d.wrap[2]))
-            .mip_lod_bias(f32::from_bits(d.bias).clamp(-15.0, 15.0))
+            .mip_lod_bias((f32::from_bits(d.bias) + more).clamp(-15.0, 15.0))
             .anisotropy_enable(an > 1.0)
             .max_anisotropy(an.max(1.0))
             .compare_enable(d.compare.is_some())
@@ -545,13 +594,10 @@ impl Gpu {
         // SAFETY: plain object creation; samplers live as long as the device.
         unsafe {
             let s = err("sampler", self.dev.create_sampler(&info, None))?;
-            let at = g.0;
-            g.0 += 1;
             let ii = [vk::DescriptorImageInfo { sampler: s, image_view: vk::ImageView::null(), image_layout: vk::ImageLayout::UNDEFINED }];
             let wr = [vk::WriteDescriptorSet::default().dst_set(self.table.set).dst_binding(1).dst_array_element(at).descriptor_type(vk::DescriptorType::SAMPLER).image_info(&ii)];
             self.dev.update_descriptor_sets(&wr, &[]);
-            g.1.insert(*d, at);
-            Ok(at)
+            Ok(())
         }
     }
 }

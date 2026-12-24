@@ -546,10 +546,9 @@ fn plain() -> RasterState {
     }
 }
 
-/// The number of a sampler.
+/// The number of a sampler. (What programs get of it: `upscaling::numbered`.)
 pub fn sampler(d: &SamplerDesc) -> Result<u32, String> {
-    let bias = f32::from_bits(d.bias) + super::upscaling::bias();
-    device().gpu.sampler(&SamplerDesc { bias: bias.to_bits(), ..*d })
+    device().gpu.sampler(d)
 }
 
 fn buffer(o: Obj) -> Result<Held, String> {

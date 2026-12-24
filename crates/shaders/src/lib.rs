@@ -53,6 +53,8 @@ pub const SET_TABLE: u32 = 0;
 pub const SET_CONSTANTS: u32 = 1;
 /// Words of push constants shared by the stages of a draw (or used by one dispatch).
 pub const PUSH_WORDS: u32 = 32;
+/// Samplers there can be; the same ones follow in finer steps. A program that says the level itself goes by the place alone.
+pub const SAMPLER_PLACES: u32 = 1024;
 /// Uniform buffer bindings of set 1.
 pub const CONSTANT_BINDINGS: u32 = 32;
 

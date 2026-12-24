@@ -408,10 +408,10 @@ fn patch_render_size(p: &mut Patcher, w: u32, h: u32) -> Result<Option<u64>, Str
         return Err("not the expected executable (graphics heap code differs)".into());
     }
     let v = (w | h << 16).to_le_bytes();
-    // The game's inner render size: upscaling (`upscale::render_scale`) or
+    // The game's inner render size: upscaling (`native::upscaling::render_scale`) or
     // TLG_INNER_SIZE=WxH; the game then scales its finished picture up to the
-    // output in one draw (the upscaler's place: render.rs `upscale_hook`).
-    let scale = crate::upscale::render_scale();
+    // output in one draw (the upscaler's place: `native::upscaling::scales`).
+    let scale = crate::native::upscaling::render_scale();
     let inner = std::env::var("TLG_INNER_SIZE")
         .ok()
         .and_then(|s| {
@@ -421,7 +421,7 @@ fn patch_render_size(p: &mut Patcher, w: u32, h: u32) -> Result<Option<u64>, Str
         .or_else(|| (scale < 1.0).then(|| (((w as f32 * scale / 2.0).round() as u32 * 2).max(64), ((h as f32 * scale / 2.0).round() as u32 * 2).max(64))));
     if let Some((iw, ih)) = inner {
         crate::sizes::SCENE_SIZE.store((iw as u64) << 32 | ih as u64, Ordering::Relaxed);
-        crate::info!("upscaling: the game renders {iw}x{ih} and scales it to {w}x{h} (render scale {:.2}, texture LOD bias {:.2})", iw as f32 / w as f32, crate::upscale::mip_bias());
+        crate::info!("upscaling: the game renders {iw}x{ih} and scales it to {w}x{h} (render scale {:.2})", iw as f32 / w as f32);
     }
     let r = inner.map_or(v, |(iw, ih)| (iw | ih << 16).to_le_bytes());
     p.image[MODE_TABLE..MODE_TABLE + 4].copy_from_slice(&r);

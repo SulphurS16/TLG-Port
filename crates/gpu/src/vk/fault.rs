@@ -5,6 +5,7 @@ use crate::gpu_log;
 use ash::vk;
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, VecDeque};
+use std::panic::Location;
 use std::sync::atomic::{AtomicBool, Ordering::*};
 
 #[derive(Default)]
@@ -14,6 +15,8 @@ pub(crate) struct Fault {
     there: Mutex<BTreeMap<u64, (u64, &'static str)>>,
     gone: Mutex<VecDeque<(u64, u64, &'static str)>>,
     said: AtomicBool,
+    /// The last submissions: their number, who handed them over, how many recordings.
+    handed: Mutex<VecDeque<(u64, &'static Location<'static>, usize)>>,
 }
 
 impl Fault {
@@ -23,6 +26,13 @@ impl Fault {
         let get = known.then(|| unsafe { instance.get_device_proc_addr(dev.handle(), c"vkGetDeviceFaultInfoEXT".as_ptr()) }).flatten();
         // SAFETY: the name's own type.
         Fault { get: get.map(|f| unsafe { std::mem::transmute::<unsafe extern "system" fn(), vk::PFN_vkGetDeviceFaultInfoEXT>(f) }), ..Default::default() }
+    }
+    pub fn handed(&self, n: u64, by: &'static Location<'static>, recordings: usize) {
+        let mut g = self.handed.lock();
+        g.push_back((n, by, recordings));
+        if g.len() > 256 {
+            g.pop_front();
+        }
     }
     pub fn made(&self, address: u64, size: u64, what: &'static str) {
         if address != 0 {
@@ -72,8 +82,12 @@ impl Gpu {
             let _ = get(self.dev.handle(), &mut n, &mut info);
             gpu_log!(2, "the device is lost: {}", std::ffi::CStr::from_ptr(info.description.as_ptr()).to_string_lossy());
             for a in at.iter().take(n.address_info_count as usize) {
-                gpu_log!(2, "  {:?} at {:#x} (to {:#x}): {}", a.address_type, a.reported_address, a.address_precision, self.fault.what(a.reported_address));
+                let what = self.memory.tell(a.reported_address).unwrap_or_else(|| self.fault.what(a.reported_address));
+                gpu_log!(2, "  {:?} at {:#x} (to {:#x}): {what}", a.address_type, a.reported_address, a.address_precision);
             }
+            let done = self.finished.load(Acquire);
+            let l: Vec<String> = self.fault.handed.lock().iter().filter(|h| h.0 + 3 > done).map(|h| format!("{} {}:{} ({})", h.0, h.1.file().rsplit(['/', '\\']).next().unwrap_or(""), h.1.line(), h.2)).collect();
+            gpu_log!(2, "  submissions, the last one done {done}: {}", l.join(", "));
             for v in own.iter().take(n.vendor_info_count as usize) {
                 gpu_log!(2, "  {} ({:#x}, {:#x})", std::ffi::CStr::from_ptr(v.description.as_ptr()).to_string_lossy(), v.vendor_fault_code, v.vendor_fault_data);
             }
