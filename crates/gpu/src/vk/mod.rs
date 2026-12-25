@@ -14,7 +14,7 @@ mod swapchain;
 
 pub use anti_lag::Step as LagStep;
 pub use latency::{Latency, Mark, Sleep, Timing};
-pub use commands::{Barriers, Commands, Pass, Submission, set_again};
+pub use commands::{Barriers, Commands, Pass, Submission};
 pub use memory::{Census, MappedRange, Memory};
 pub use pipeline::{Module, Part, Pipeline};
 pub use query::Query;

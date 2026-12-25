@@ -1,5 +1,5 @@
-//! The finished picture's way into the window, and pictures of it for tests. All of it runs on the thread for frames
-//! (`super::frames`), so that a window that takes no images holds up nothing but itself.
+//! The finished picture's way into the window, and pictures of it for tests. It is copied into one of the window's images on the thread for frames (`super::frames`), and shown on
+//! one of its own (`super::showing`), so that a window that takes no images holds up nothing but itself.
 
 use super::layer::Layer;
 use super::patch::{rd, wr};
@@ -22,6 +22,8 @@ struct Screen {
     trouble: Trouble,
     /// How many pictures it has been given.
     number: u64,
+    /// How often its images were made: one taken before that is gone.
+    made: u32,
 }
 /// How long a frame waits for an image of the window's before that is so.
 const PATIENCE: Duration = Duration::from_millis(150);
@@ -48,7 +50,7 @@ pub fn open(title: &str) -> Result<(), String> {
     g.alone_on_screen.store(window::current_mode() == DisplayMode::Fullscreen, Relaxed);
     let chain = g.swapchain(g.surface_of(w.hinstance, w.hwnd)?, size(), mode(), false, false)?;
     COULD.store(chain.wide, Relaxed);
-    *SCREEN.lock() = Some(Screen { chain, stale: false, asleep: false, trouble: Trouble::default(), number: 0 });
+    *SCREEN.lock() = Some(Screen { chain, stale: false, asleep: false, trouble: Trouble::default(), number: 0, made: 0 });
     if could_hdr() {
         // (Whether the display is set to HDR can change at any time, and asking takes a while.)
         let watch = || loop {
@@ -113,11 +115,51 @@ fn mode() -> Present {
     }
 }
 
-/// Shows a picture that lies ready to be copied from. False: the window didn't take it.
-pub fn show(picture: &'static Resource, hdr: bool) -> bool {
+/// A picture in one of the window's images.
+pub struct Ready {
+    image: Presented,
+    made: u32,
+}
+
+/// Copies a picture that lies ready for that into one of the window's images; `more` images than usual are wanted, for pictures that wait for their moments. None: the
+/// window gives none now.
+pub fn put(picture: &'static Resource, hdr: bool, more: u32) -> Option<Ready> {
+    let until = Instant::now() + PATIENCE;
+    loop {
+        // (Held only for each question: whoever shows the pictures that wait needs the window too.)
+        let mut g = SCREEN.lock();
+        let s = g.as_mut()?;
+        if s.chain.more != more && s.trouble.row == 0 {
+            (s.chain.more, s.stale) = (more, true);
+        }
+        match s.put(picture, hdr) {
+            Ok(Put::There(r)) => return Some(r),
+            Ok(Put::Busy) if !s.asleep && Instant::now() < until => {}
+            Ok(Put::Busy) => {
+                if !std::mem::replace(&mut s.asleep, true) {
+                    log(0, "the display takes no pictures now: the game goes on unseen");
+                }
+                return None;
+            }
+            Ok(Put::Nothing) => return None,
+            Err(e) => super::gone(&e),
+        }
+        drop(g);
+        std::thread::sleep(Duration::from_micros(100));
+    }
+}
+enum Put {
+    There(Ready),
+    /// The window has all its images still.
+    Busy,
+    Nothing,
+}
+
+/// Shows it. False: the window didn't take it.
+pub fn show(r: Ready) -> bool {
     let mut g = SCREEN.lock();
-    let Some(s) = g.as_mut() else { return false };
-    match s.show(picture, hdr) {
+    let Some(s) = g.as_mut().filter(|s| s.made == r.made) else { return false };
+    match s.show(r.image) {
         Ok(shown) => shown,
         Err(e) => super::gone(&e),
     }
@@ -154,42 +196,34 @@ impl Screen {
         g.alone_on_screen.store(window::current_mode() == DisplayMode::Fullscreen, Relaxed);
         let there = self.chain.resize(size(), mode(), hdr)?;
         self.stale = !there;
+        self.made += there as u32;
         Ok(there)
     }
 
-    /// The window's next image. None: it gives none now.
-    fn next_image(&mut self, hdr: bool) -> Result<Option<Presented>, String> {
+    fn put(&mut self, picture: &'static Resource, hdr: bool) -> Result<Put, String> {
+        let mut free = None;
         for _ in 0..2 {
             if window::RESIZED.swap(false, SeqCst) || self.stale || hdr != self.chain.hdr && (self.chain.wide || !hdr) {
-                if !self.anew(hdr)? {
-                    return Ok(None);
+                match self.anew(hdr) {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(Put::Nothing),
+                    Err(e) => return self.refused(&e).map(|_| Put::Nothing),
                 }
             }
-            match self.chain.acquire(if self.asleep { Duration::ZERO } else { PATIENCE })? {
-                Next::Free(p) => {
-                    if std::mem::take(&mut self.asleep) {
-                        log(0, "the display takes pictures again");
-                    }
-                    return Ok(Some(p));
+            match self.chain.acquire(Duration::ZERO) {
+                Ok(Next::Free(p)) => {
+                    free = Some(p);
+                    break;
                 }
-                Next::Changed => self.stale = true,
-                Next::Busy => {
-                    if !std::mem::replace(&mut self.asleep, true) {
-                        log(0, "the display takes no pictures now: the game goes on unseen");
-                    }
-                    return Ok(None);
-                }
+                Ok(Next::Changed) => self.stale = true,
+                Ok(Next::Busy) => return Ok(Put::Busy),
+                Err(e) => return self.refused(&e).map(|_| Put::Nothing),
             }
         }
-        Ok(None)
-    }
-
-    fn show(&mut self, picture: &'static Resource, hdr: bool) -> Result<bool, String> {
-        let mut p = match self.next_image(hdr) {
-            Ok(Some(p)) => p,
-            Ok(None) => return Ok(false),
-            Err(e) => return self.refused(&e),
-        };
+        let Some(p) = free else { return Ok(Put::Nothing) };
+        if std::mem::take(&mut self.asleep) {
+            log(0, "the display takes pictures again");
+        }
         let (from, t) = (picture.image().ok_or("a buffer as the picture")?, picture.texture.ok_or("a buffer as the picture")?);
         let to = &self.chain.images[p.index];
         let (w, h) = (self.chain.width, self.chain.height);
@@ -207,6 +241,10 @@ impl Screen {
             c.blit(from, &part([0; 3], [t.width, t.height, 1]), to, &part([x0, y0, 0], [(x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32, 1]), smooth);
             c.image(to, Access::CopyTo, Access::Present);
         })?;
+        Ok(Put::There(Ready { image: p, made: self.made }))
+    }
+
+    fn show(&mut self, mut p: Presented) -> Result<bool, String> {
         self.number += 1;
         p.id = self.number;
         match self.chain.present(p) {
@@ -311,8 +349,8 @@ pub struct Shot {
     hdr: bool,
 }
 
-/// Has the pictures that were asked for (`shot`, `shots`) copied out of this frame's.
-pub fn shots(l: &mut Layer, picture: &'static Resource, hdr: bool) -> Vec<Shot> {
+/// The names of the pictures that are wanted of this one (`shot`, `shots`).
+fn wanted() -> Vec<String> {
     let mut names: Vec<String> = SHOT_REQUEST.lock().take().into_iter().collect();
     let mut series = SHOT_SERIES.lock();
     if let Some(s) = series.as_mut() {
@@ -326,17 +364,47 @@ pub fn shots(l: &mut Layer, picture: &'static Resource, hdr: bool) -> Vec<Shot> 
             *series = None;
         }
     }
-    let Some(t) = picture.texture else { return Vec::new() };
     names
-        .into_iter()
-        .filter_map(|name| {
-            let b = device().buffer(BufferDesc { size: t.width * t.height * 4, bind: 0, stride: 0, cpu: Cpu::Reads }, None, None).map_err(|e| log(1, &format!("no picture: {e}"))).ok()?;
-            // SAFETY: kept until the picture is written, after this frame has run.
-            let to: &'static Resource = unsafe { &*Arc::as_ptr(&b) };
-            l.rec.image_to_buffer(to, 0, picture, Region { mip: 0, layer: 0, layers: 1, offset: [0; 3], size: [t.width, t.height, 1] }, false);
-            Some(Shot { name, buffer: b, width: t.width, height: t.height, deep: t.format.0 == 24, hdr })
-        })
-        .collect()
+}
+/// Room for a copy of a picture under each of these names.
+fn room(names: Vec<String>, t: &frame::TextureDesc, hdr: bool) -> Vec<Shot> {
+    let one = |name| {
+        let b = device().buffer(BufferDesc { size: t.width * t.height * 4, bind: 0, stride: 0, cpu: Cpu::Reads }, None, None).map_err(|e| log(1, &format!("no picture: {e}"))).ok()?;
+        Some(Shot { name, buffer: b, width: t.width, height: t.height, deep: t.format.0 == 24, hdr })
+    };
+    names.into_iter().filter_map(one).collect()
+}
+
+/// Has the pictures that were asked for copied out of this frame's.
+pub fn shots(l: &mut Layer, picture: &'static Resource, hdr: bool) -> Vec<Shot> {
+    let (names, Some(t)) = (wanted(), picture.texture) else { return Vec::new() };
+    let l_ = room(names, &t, hdr);
+    for s in &l_ {
+        // SAFETY: kept until the picture is written, after this frame has run.
+        let to: &'static Resource = unsafe { &*Arc::as_ptr(&s.buffer) };
+        l.rec.image_to_buffer(to, 0, picture, Region { mip: 0, layer: 0, layers: 1, offset: [0; 3], size: [t.width, t.height, 1] }, false);
+    }
+    l_
+}
+
+/// The same for a picture that lies ready to be copied, behind all that was handed over so far.
+pub fn shots_of(picture: &'static Resource, hdr: bool) {
+    let (names, Some(t), Some(image)) = (wanted(), picture.texture, picture.image()) else { return };
+    if names.is_empty() {
+        return;
+    }
+    let l = room(names, &t, hdr);
+    let copied = device().run_for(&[], None, |c| {
+        for s in &l {
+            let Some(b) = s.buffer.raw_buffer() else { continue };
+            c.copy_from_image(image, &Region { mip: 0, layer: 0, layers: 1, offset: [0; 3], size: [t.width, t.height, 1] }, b, 0, false);
+        }
+        c.buffers(Access::CopyTo, Access::Host);
+    });
+    match copied {
+        Ok(n) => write(l, n),
+        Err(e) => log(1, &format!("no picture: {e}")),
+    }
 }
 
 /// Writes them once the device has been there, on a thread of their own.

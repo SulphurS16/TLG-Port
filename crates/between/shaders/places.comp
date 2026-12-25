@@ -1,0 +1,94 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "moment.glsl"
+// The places of things for another moment: a thing turns about its own axis on its way from where it was a frame before to where it is (`between` in lib.rs), and is seen by the
+// moment's camera. All of it is worked out from where that camera stands: far from the world's middle both are large numbers, whose difference has to stay exact.
+//
+// A thing in the table is `to` (where its numbers go), what it is, two words of nothing, and the 76 numbers a program is told of it: from the thing to the picture at 4, to the world at
+// 20, to the camera at 36, where it was at 56. Matrices are four rows, for points as rows in front of them.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Constants {
+    uint moment;
+    uint table;
+    uint told;
+    uint count;
+    uint first;     // the first of the table's things to be told
+};
+const uint STANDS = 1;      // it is where it was, or was put there from far away
+const uint STRAY = 2;       // the engine takes it as standing: it goes without motion
+const uint LIGHT = 4;       // it is seen by a light, which stands within the frame
+const uint SIZE = 80;
+
+struct Place { mat3 axes; vec3 at; };  // (axes[r]: a row)
+
+mat3 inverted(mat3 m) {
+    // (Rows as GLSL's columns: the inverse of what is turned over is turned over too.)
+    return inverse(m);
+}
+// First a, then b, for rows.
+mat3 after(mat3 a, mat3 b) {
+    return mat3(b * a[0], b * a[1], b * a[2]);
+}
+Place between(Place a, Place b, float part) {
+    Place p = Place(mat3(mix(a.axes[0], b.axes[0], part), mix(a.axes[1], b.axes[1], part), mix(a.axes[2], b.axes[2], part)), b.at + (a.at - b.at) * (1.0 - part));
+    if (part == 1.0) return b;
+    if (abs(determinant(a.axes)) < 1e-12) return p;
+    mat3 t = after(inverted(a.axes), b.axes);
+    vec3 off = vec3(dot(t[0], t[0]) - 1.0, dot(t[1], t[1]) - 1.0, dot(t[2], t[2]) - 1.0), skew = vec3(dot(t[0], t[1]), dot(t[1], t[2]), dot(t[2], t[0]));
+    if (any(greaterThan(abs(off), vec3(0.02))) || any(greaterThan(abs(skew), vec3(0.02)))) return p;
+    // The axis, as long as the angle's sine, twice.
+    vec3 w = vec3(t[1].z - t[2].y, t[2].x - t[0].z, t[0].y - t[1].x);
+    float l = length(w), angle = atan(l, t[0].x + t[1].y + t[2].z - 1.0);
+    if (l < 1e-6 || angle > 2.8) return p;
+    vec3 u = w / l;
+    float s = sin(angle * part), c = cos(angle * part);
+    // (For rows: a direction v becomes v c + (v x u)(-s) + u (u . v)(1 - c).)
+    for (uint r = 0; r < 3; r++) {
+        vec3 v = a.axes[r];
+        p.axes[r] = v * c + cross(u, v) * s + u * dot(u, v) * (1.0 - c);
+    }
+    return p;
+}
+void put(uint i, vec4 v) {
+    for (uint k = 0; k < 4; k++) buffers[told].w[i + k] = floatBitsToUint(v[k]);
+}
+void put(uint i, Place p) {
+    for (uint r = 0; r < 3; r++) put(i + 4 * r, vec4(p.axes[r], 0.0));
+    put(i + 12, vec4(p.at, 1.0));
+}
+void main() {
+    uint n = gl_GlobalInvocationID.x;
+    if (n >= count) return;
+    uint i = (first + n) * SIZE, to = buffers[table].w[i], what = buffers[table].w[i + 1];
+    i += 4;
+    // (What isn't told anew stays.)
+    for (uint k = 0; k < 76; k++) buffers[told].w[to + k] = buffers[table].w[i + k];
+    Place now = Place(mat3(row(table, i + 20).xyz, row(table, i + 24).xyz, row(table, i + 28).xyz), row(table, i + 32).xyz);
+    Place was = Place(mat3(row(table, i + 56).xyz, row(table, i + 60).xyz, row(table, i + 64).xyz), row(table, i + 68).xyz);
+    float part = number(moment, PART);
+    bool stands = (what & STANDS) != 0;
+    Place at = stands ? now : between(was, now, part);
+    if (!stands) put(to + 20, at);
+    if ((what & LIGHT) != 0) {
+        // From the world to the light's picture is what the engine told, without the place it has there.
+        if (stands) return;
+        mat3 back = inverted(now.axes);
+        for (uint m = 4; m <= 36; m += 32) {
+            mat3x4 told_ = mat3x4(row(table, i + m), row(table, i + m + 4), row(table, i + m + 8)), l;
+            for (uint r = 0; r < 3; r++) l[r] = told_ * vec3(back[r]);
+            for (uint r = 0; r < 3; r++) put(to + m + 4 * r, l * at.axes[r]);
+            put(to + m + 12, row(table, i + m + 12) + l * (at.at - now.at));
+        }
+        return;
+    }
+    if (!stands) put(to + 56, (what & STRAY) != 0 ? at : between(was, now, number(moment, OLD)));
+    precise vec3 seen = at.at - row(moment, EYE).xyz;
+    seen -= row(moment, EYE + 4).xyz;
+    for (uint m = 0; m < 2; m++) {
+        uint from = m == 0 ? WHOLE : VIEW, into = to + (m == 0 ? 4 : 36);
+        mat3x4 l = mat3x4(row(moment, from), row(moment, from + 4), row(moment, from + 8));
+        for (uint r = 0; r < 3; r++) put(into + 4 * r, l * at.axes[r]);
+        put(into + 12, l * seen + row(moment, from + 12));
+    }
+}

@@ -46,6 +46,14 @@ pub fn frame_interval() -> Duration {
     }
 }
 
+/// The most pictures a second there are to be; None: as many as can be.
+pub fn limit() -> Option<f64> {
+    match frame_cap() {
+        FrameCap::Off if std::env::var_os("TLG_FPS_LIMIT").is_none() => None,
+        _ => Some(1.0 / frame_interval().as_secs_f64()),
+    }
+}
+
 // --- What was delivered ---------------------------------------------------------------------------------------------------------
 
 /// A frame's way to the window.

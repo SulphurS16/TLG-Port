@@ -17,7 +17,9 @@ pub mod layer;
 pub mod look;
 pub mod patch;
 pub mod pixels;
+mod room;
 pub mod screen;
+mod showing;
 pub mod things;
 pub mod tiling;
 pub mod told;
@@ -169,6 +171,7 @@ pub fn start() -> Result<(), String> {
     layer::begin(1, frame::Recorder::new(d, true));
     frames::start(broken)?;
     flow::start()?;
+    showing::start()?;
     ON.store(true, Release);
     log(0, &format!("open: {} ({}), pipeline cache {} KiB{}", g.caps.name, g.caps.driver, cache.len() >> 10, if g.validating() { ", with the validation layer" } else { "" }));
     Ok(())
@@ -206,6 +209,8 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["watch", v @ ("on" | "off")] => watching::set(*v == "on"),
         ["finish", v] => finishing::switch(v)?,
         ["between", v] => between::switch(v)?,
+        ["gpu", n] => device().profile(n.parse().map_err(|_| "how many runs")?),
+        ["blind", v] => layer::BLIND.store(*v == "on", Relaxed),
         ["watch", "rest", v] => watching::REST.store(*v == "on", Relaxed),
         ["watch", "busy", ms] => watching::busy(ms.parse().map_err(|_| "milliseconds")?),
         ["follow", text] => *look::FOLLOW.lock() = (*text != "off").then(|| (text.to_string(), Vec::new())),

@@ -214,6 +214,17 @@ impl Layer {
     pub fn hand_over(&mut self, after: Option<frames::After>) -> u64 {
         self.hand_over_as(after, |_| {})
     }
+    /// Hands over what is recorded so far, to be run several times (`frames::send_often`). Returns its number.
+    pub fn hand_over_often(&mut self, often: frames::Often, change: impl FnOnce(&mut frame::Tape)) -> u64 {
+        self.rec.close();
+        let mut tape = self.rec.finish();
+        change(&mut tape);
+        let n = frames::send_often(tape, often);
+        debug_assert_eq!(n, self.number);
+        self.number = n + 1;
+        self.read_back = false;
+        n
+    }
     /// The same; `change` has the recording before it goes.
     pub fn hand_over_as(&mut self, after: Option<frames::After>, change: impl FnOnce(&mut frame::Tape)) -> u64 {
         let mut tape = self.rec.finish();
@@ -281,18 +292,22 @@ impl Layer {
                 }
             }
             .ok_or("no memory for constants")?;
-            (c.frame, c.version, c.noted) = (self.number, version, false);
+            (c.frame, c.version, c.noted) = (self.number, version, 0);
         }
-        if let Some(k) = knows.filter(|_| self.between.on() && !c.noted) {
-            c.noted = true;
-            let from = if c.mapped.0 != 0 && c.mapped.1 == version { c.mapped.0 } else { js::contents(o) };
-            let size = h.desc.width.min(65536) as usize;
-            // SAFETY: as above.
-            unsafe {
-                match told.and_then(|t| t.told(from as *const u8, size)) {
-                    Some(b) => self.between.told(c.at, k, b.as_ptr() as *const u8, size),
-                    None => self.between.told(c.at, k, from as *const u8, size),
-                }
+        if let Some(k) = knows.filter(|_| self.between.on()) {
+            if c.noted == 0 {
+                let from = if c.mapped.0 != 0 && c.mapped.1 == version { c.mapped.0 } else { js::contents(o) };
+                let size = h.desc.width.min(65536) as usize;
+                // SAFETY: as above.
+                c.noted = unsafe {
+                    match told.and_then(|t| t.told(from as *const u8, size)) {
+                        Some(b) => self.between.told(c.at, k, b.as_ptr() as *const u8, size),
+                        None => self.between.told(c.at, k, from as *const u8, size),
+                    }
+                };
+            }
+            if self.between.writing() {
+                self.between.uses(c.noted);
             }
         }
         Ok(c.at)
@@ -960,11 +975,17 @@ pub fn reread(address: u64) {
 
 // --- The functions ----------------------------------------------------------------------------------------------------------
 
+/// Nothing is drawn or worked out on the card (`native blind on`): how fast the game is without that.
+pub static BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Records, if this run draws natively and the engine isn't within one of its own functions already.
 fn record(what: &str, f: impl FnOnce(&mut Layer) -> Result<(), String>) {
     record_in(0, what, f);
 }
 fn record_in(lane: usize, what: &str, f: impl FnOnce(&mut Layer) -> Result<(), String>) {
+    if BLIND.load(Relaxed) && lane == 0 && matches!(what, "left out" | "a batch" | "a dispatch" | "a clear") {
+        return;
+    }
     if usable() {
         if let Some(l) = LAYERS[lane].lock().as_mut() {
             if let Err(e) = f(l) {

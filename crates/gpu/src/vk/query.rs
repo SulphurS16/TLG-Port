@@ -81,6 +81,16 @@ impl Commands {
         }
     }
 
+    /// The same in a recording that may run again: the question is begun anew each time (`reset_time`, before it, outside a pass), and has the answer of the last run.
+    pub fn note_time_again(&mut self, at: u32) {
+        // SAFETY: recording.
+        unsafe { self.gpu().dev.cmd_write_timestamp2(self.raw(), vk::PipelineStageFlags2::ALL_COMMANDS, self.gpu().queries.pools[1], at) };
+    }
+    pub fn reset_time(&mut self, at: u32) {
+        // SAFETY: recording, outside a pass.
+        unsafe { self.gpu().dev.cmd_reset_query_pool(self.raw(), self.gpu().queries.pools[1], at, 1) };
+    }
+
     /// Notes when the device has finished all that comes before. A recording that does can't be submitted more than once: the question
     /// takes one answer.
     pub fn note_time(&mut self, at: u32) {

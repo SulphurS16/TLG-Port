@@ -4,8 +4,19 @@
 //! is the place. So `mul(a, b)` does a first, then b. They are worked with in twice the precision a game keeps them in: far from the world's middle the places of a thing
 //! and of the camera are large numbers that nearly cancel out.
 
-/// `corners.comp`, compiled.
+/// The card's programs, compiled: corners, rows and particles for another moment; the places of things.
 pub const CORNERS: &[u8] = include_bytes!("../shaders/corners.comp.spv");
+pub const PLACES: &[u8] = include_bytes!("../shaders/places.comp.spv");
+/// What a thing in the table of `places.comp` is: where it was, told as standing though it moves, seen by a light.
+pub const STANDS: u32 = 1;
+pub const STRAY: u32 = 2;
+pub const LIGHT: u32 = 4;
+/// Words of a thing in that table, and how many of them are its numbers (the last ones).
+pub const THING: usize = 80;
+pub const NUMBERS: usize = 76;
+/// Where `corners.comp` finds the share for the picture itself and for the one before it.
+pub const PART: u32 = 0;
+pub const OLD: u32 = 1;
 
 pub type M4 = [[f64; 4]; 4];
 type M3 = [[f64; 3]; 3];
@@ -119,6 +130,29 @@ impl Camera {
         let to_picture = std::array::from_fn(|r| std::array::from_fn(|c| before.to_picture[r][c] + (now.to_picture[r][c] - before.to_picture[r][c]) * part));
         Some(Camera { to_view, to_picture })
     }
+}
+
+/// What the card's programs are told of a moment (`moment.glsl`): where it is between the frame before and this one, where the picture before it was, how far something may go in
+/// a frame, its camera.
+pub fn numbers(part: f64, old: f64, far: f64, eye: &Camera) -> Option<[f32; 64]> {
+    let from = inverse(&eye.to_view)?;
+    let mut view = eye.to_view;
+    view[3] = [0.0, 0.0, 0.0, 1.0];
+    let whole = mul(&view, &eye.to_picture);
+    let mut n = [0f32; 64];
+    (n[0], n[1], n[2]) = (part as f32, old as f32, (far * far) as f32);
+    for c in 0..3 {
+        let at = from[3][c] as f32;
+        (n[4 + c], n[8 + c]) = (at, (from[3][c] - at as f64) as f32);
+    }
+    for (to, m) in [(12, &whole), (28, &view)] {
+        for r in 0..4 {
+            for c in 0..4 {
+                n[to + 4 * r + c] = m[r][c] as f32;
+            }
+        }
+    }
+    Some(n)
 }
 
 #[cfg(test)]

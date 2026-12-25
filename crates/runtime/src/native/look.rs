@@ -157,6 +157,9 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
     }
     static LAST: Mutex<Option<Last>> = Mutex::new(None);
     let d = device();
+    if let Some(l) = d.profiled() {
+        l.iter().for_each(|l| log(0, &format!("card: {l}")));
+    }
     let s = &d.stats;
     let mut g = LAST.lock();
     if !REPORT.swap(false, Relaxed) && g.as_ref().is_some_and(|l| l.at.elapsed().as_secs() < 10) {
@@ -206,6 +209,10 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
     }
     if let Some(b) = super::between::status() {
         log(0, &b);
+        log(0, &super::showing::status());
+    }
+    if super::between::wanted() > 0 {
+        log(0, &super::flow::status());
     }
     *g = Some(Last { at: std::time::Instant::now(), frames, counts: c, ns });
 }

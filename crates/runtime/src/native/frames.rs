@@ -13,8 +13,12 @@ pub const BESIDE: u64 = 1 << 62;
 /// What is to happen once a recording has been handed to the device, with the number of its submission.
 pub type After = Box<dyn FnOnce(u64) + Send>;
 
+/// Runs the commands of a recording several times, each time with something else before them. Returns the last submission's number.
+pub type Often = Box<dyn FnOnce(&mut frame::Made) -> Result<u64, String> + Send>;
+
 struct Job {
     tape: frame::Tape,
+    often: Option<Often>,
     after: Option<After>,
     /// How many recordings beside the drawing have been handed over before this: it may use what they write.
     comes_after: u64,
@@ -70,7 +74,14 @@ impl Lane {
         if j.comes_after != 0 {
             ran(j.comes_after | BESIDE);
         }
-        let ran = device().run(j.tape);
+        let ran = match j.often {
+            None => device().run(j.tape),
+            Some(f) => device().make(j.tape).and_then(|mut m| {
+                let r = f(&mut m);
+                device().forget(m);
+                r
+            }),
+        };
         let n = {
             let mut s = self.state.lock();
             s.ran += 1;
@@ -99,6 +110,13 @@ impl Lane {
 
 /// Hands a recording over, of work beside the drawing or of drawing. Returns its number.
 pub fn send(beside: bool, tape: frame::Tape, after: Option<After>) -> u64 {
+    give(beside, tape, None, after)
+}
+/// The same for one of drawing that is run several times.
+pub fn send_often(tape: frame::Tape, often: Often) -> u64 {
+    give(false, tape, Some(often), None)
+}
+fn give(beside: bool, tape: frame::Tape, often: Option<Often>, after: Option<After>) -> u64 {
     let l = &LANES[beside as usize];
     let comes_after = if beside { 0 } else { LANES[1].state.lock().sent };
     // (The numbers are in the order the thread gets them.)
@@ -108,7 +126,7 @@ pub fn send(beside: bool, tape: frame::Tape, after: Option<After>) -> u64 {
         s.sent += 1;
         s.sent
     };
-    if !g.as_ref().is_some_and(|t| t.send(Job { tape, after, comes_after }).is_ok()) {
+    if !g.as_ref().is_some_and(|t| t.send(Job { tape, often, after, comes_after }).is_ok()) {
         log(2, "the thread for frames is gone");
         l.state.lock().failed = true;
     }

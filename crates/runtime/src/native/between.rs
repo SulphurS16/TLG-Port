@@ -1,14 +1,16 @@
 //! Pictures between two of the engine's frames.
 //!
-//! The engine's frame is recorded as ever up to where its scene begins: what is simulated, skinned and culled, the shadow maps. From there on it is only written down
-//! (`frame::Log`): the scene, its finishing (`finishing`), smoothing, the interface. When the engine is done with the frame, that is recorded for each of its pictures anew,
-//! for a moment between the last frame and this one: `part` 1/n, 2/n ... 1. Both ends are known, so nothing is guessed. The last picture is the engine's own.
+//! The engine's frame is recorded as ever up to where its scene begins: what is simulated, skinned and culled. From there on it is only written down (`frame::Log`): the scene,
+//! its finishing (`finishing`), smoothing, the interface. When the engine is done with the frame, that is recorded once more, for any moment between the last frame and this one:
+//! its commands are made once and run for each of the frame's pictures (`frame::Device::make`), at `part` 1/n, 2/n ... 1 of the way. Both ends are known, so nothing is guessed. The
+//! last picture is the engine's own.
 //!
 //! What is told anew:
-//! - The camera, and all that is worked out from it, by the names the programs have for their constants (`BLOCKS`, `retell`).
-//! - The places of things, by where they were and are (`PrevObjectToWorld`).
+//! - The camera, and all that is worked out from it, by the names the programs have for their constants (`BLOCKS`, `retell`): the processor writes that for each picture just before it
+//!   goes to the card (`Many::tell`).
+//! - The places of things, by where they were and are (`PrevObjectToWorld`): the card works them out, a thousand at once (`crates/between`: `places.comp`).
 //! - What the card moved: skins and trees in the wind, by the corners of the last frame, of which copies are kept (`Skin`); leaves, grass and feathers, whose places the
-//!   engine keeps for two frames; particles, which know where they were (`Moved`, `crates/between`: `corners.comp`).
+//!   engine keeps for two frames; particles, which know where they were (`Moved`, `corners.comp`).
 //! - Where something was before, for its motion: in the picture before this one. How long the motion blur is goes up by as much.
 //!
 //! What goes on once a frame (particles, wetness) is done in the engine's part, before all pictures. Steps that go on from the last frame's results (light in the air,
@@ -17,7 +19,7 @@
 //! Shadow maps (`Shade`) are written down as well: what stands is drawn into them once and kept, what moves (characters, feathers, things) for each picture on top of that.
 //! Leaves and grass count as standing there. What the engine picks for its camera (`see`) is picked for the last frame's too: it is still seen in the pictures between.
 //!
-//! `native between <n>|off` (`TLG_BETWEEN=<n>`): n pictures more for each frame. `native between check`: tells how well the numbers told anew for the engine's own
+//! `native between <n>|auto|off` (`TLG_BETWEEN=<n>|auto`): n pictures more for each frame, or as many as there is room for (`room`). `native between check`: tells how well the numbers told anew for the engine's own
 //! moment fit the engine's. `native between zero`: one picture more, for the moment of the last frame: it has to look like that frame's own. What doesn't isn't told anew.
 
 use super::js;
@@ -27,7 +29,7 @@ use super::things::Shown;
 use super::view::View;
 use super::{device, upscaling};
 use between::{Camera, M4, between, inverse, mul, went, wide};
-use frame::{Again, Bound, BufferDesc, Call, Cpu, Keep, Log, Memory, Resource, Uses, bind};
+use frame::{Again, Bound, BufferDesc, Call, Cpu, Keep, Log, Memory, Piece, Resource, Uses, bind};
 use gpu::{Access, Pipeline, Region};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -35,13 +37,16 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-/// Pictures between two frames. (u32::MAX: not asked yet.)
+/// Pictures between two frames: so many, or as many as there is room for (`AUTO`). (u32::MAX: not asked yet.)
 static WANTED: AtomicU32 = AtomicU32::new(u32::MAX);
+pub const AUTO: u32 = 1000;
 pub const MOST: u32 = 15;
+/// How many the frame under way gets.
+static NOW: AtomicU32 = AtomicU32::new(0);
 static CHECK: AtomicBool = AtomicBool::new(false);
 static ZERO: AtomicBool = AtomicBool::new(false);
 
-/// Frames with pictures between, frames without though there were to be, pictures, nanoseconds to record them, places of things told anew, things drawn by another camera, things that moved
+/// Frames with pictures between, frames without though there were to be, pictures, nanoseconds to record them (once a frame), places of things told anew, things drawn by another camera, things that moved
 /// untold.
 pub static COUNTS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
@@ -50,9 +55,13 @@ pub fn wanted() -> u32 {
     if n != u32::MAX {
         return n;
     }
-    let n = std::env::var("TLG_BETWEEN").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0).min(MOST);
+    let n = std::env::var("TLG_BETWEEN").ok().map_or(0, |v| if v == "auto" { AUTO } else { v.parse::<u32>().unwrap_or(0).min(MOST) });
     WANTED.store(n, Relaxed);
     n
+}
+/// The next frame gets so many (`flow` says, by what there is room for).
+pub fn next(n: u32) {
+    NOW.store(n.min(MOST), Relaxed);
 }
 pub fn switch(s: &str) -> Result<(), String> {
     if s == "check" {
@@ -61,12 +70,13 @@ pub fn switch(s: &str) -> Result<(), String> {
     }
     let n = match s {
         "off" => 0,
+        "auto" => AUTO,
         "zero" => 1,
-        _ => s.parse::<u32>().map_err(|_| "native between <n>|off|check|zero")?.min(MOST),
+        _ => s.parse::<u32>().map_err(|_| "native between <n>|auto|off|check|zero")?.min(MOST),
     };
     ZERO.store(s == "zero", Relaxed);
     WANTED.store(n, Relaxed);
-    crate::info!("native: {n} pictures between two frames");
+    crate::info!("native: {} between two frames", if n == AUTO { "as many pictures as there is room for".into() } else { format!("{n} pictures") });
     Ok(())
 }
 
@@ -173,6 +183,8 @@ const OLD_ROWS: u8 = 82;
 struct Block {
     at: Bound,
     knows: Knows,
+    /// The scene is drawn with it.
+    used: bool,
     /// Of a thing that moved though the engine tells it as standing: where it was (in `State::strays`).
     stray: Option<u32>,
     /// Its numbers, in `State::numbers`.
@@ -229,8 +241,17 @@ struct Moved {
     now: Place,
     /// It is read for the moment itself, for the picture before.
     wants: [bool; 2],
-    /// What stands for these in the picture at hand.
+    /// What stands for these.
     stands: [Option<Place>; 2],
+}
+
+/// Buffers on the card: the numbers of the moment at hand (`moment.glsl`), the frame's things (`places.comp`), and what programs are told in place of the engine's constants: first the
+/// blocks the processor tells, then the places of things.
+#[derive(Default)]
+struct Told {
+    moment: Option<Arc<Resource>>,
+    table: Option<Arc<Resource>>,
+    told: Option<Arc<Resource>>,
 }
 
 /// A number among a draw's words that names something that may have moved.
@@ -300,6 +321,7 @@ pub struct State {
     /// Numbers of dispatches in the log that go on from the last frame.
     history: Vec<u32>,
     own: HashMap<(u64, Kind), Own>,
+    told: Told,
     spare: Log,
     lists: Vec<Uses>,
     /// When the last frame was handed over, and how long the last ones took from one to the next, in seconds.
@@ -310,7 +332,7 @@ pub struct State {
 /// A frame begins to be recorded.
 pub fn frame_begins(l: &mut Layer) {
     // (Upscalers need calls of their own in every picture: not yet.)
-    let n = if upscaling::active() { 0 } else { wanted() };
+    let n = if upscaling::active() { 0 } else { NOW.load(Relaxed) };
     let hold = if n > 0 { Some(l.rec.hold()) } else { None };
     let b = &mut l.between;
     b.n = n;
@@ -343,15 +365,15 @@ impl State {
     pub fn writing(&self) -> bool {
         self.writing
     }
-    /// How many recordings on from the one under way the frame's last one is.
+    /// How many recordings on from the one under way that of the scene is.
     pub fn ahead(&self) -> u64 {
-        if self.writing { self.n as u64 + 1 } else { 0 }
+        self.writing as u64
     }
-    /// A block of constants was copied for the card, its numbers `size` bytes at `from`.
+    /// A block of constants was copied for the card, its numbers `size` bytes at `from`. Returns its number, from 1 on.
     ///
     /// # Safety
     /// They can be read.
-    pub unsafe fn told(&mut self, at: Bound, knows: Knows, from: *const u8, size: usize) {
+    pub unsafe fn told(&mut self, at: Bound, knows: Knows, from: *const u8, size: usize) -> u32 {
         let (n, first) = (size / 4, self.numbers.len());
         self.numbers.reserve(n);
         // SAFETY: the caller's promise, and room for as many.
@@ -359,7 +381,12 @@ impl State {
             std::ptr::copy_nonoverlapping(from, self.numbers.as_mut_ptr().add(first) as *mut u8, n * 4);
             self.numbers.set_len(first + n);
         }
-        self.blocks.push(Block { at, knows, stray: None, from: first, size: n });
+        self.blocks.push(Block { at, knows, used: false, stray: None, from: first, size: n });
+        self.blocks.len() as u32
+    }
+    /// The scene is drawn with block `number`.
+    pub fn uses(&mut self, number: u32) {
+        self.blocks[number as usize - 1].used = true;
     }
     /// A dispatch writes the corners of a mesh.
     pub fn wrote(&mut self, now: &'static Resource, world: Option<&'static Resource>, frame: u64) {
@@ -511,10 +538,10 @@ pub fn shadows_now(l: &mut Layer) {
     l.rec.keep(keep);
 }
 
-/// The shadow maps with what stands, kept for all pictures of the frame; what moves is drawn for each (`shadows`).
-fn shadows_stand(l: &mut Layer, far: f64) {
+/// Finds out which draws of the shadow maps move.
+fn shadows_mark(l: &mut Layer, far: f64) {
     let b = &mut l.between;
-    let (mut shade, frame) = (std::mem::take(&mut b.shade), l.frame);
+    let mut shade = std::mem::take(&mut b.shade);
     shade.moving.clear();
     shade.blocks.clear();
     // Which draws move: those that read something that moved, those of things that are elsewhere now.
@@ -554,7 +581,14 @@ fn shadows_stand(l: &mut Layer, far: f64) {
     }
     if twice {
         shade.moving.clear();
+        shade.blocks.clear();
     }
+    l.between.shade = shade;
+}
+
+/// The shadow maps with what stands, kept for all pictures of the frame; what moves is drawn for each (`shadows`).
+fn shadows_stand(l: &mut Layer) {
+    let (mut shade, frame) = (std::mem::take(&mut l.between.shade), l.frame);
     let moving: HashSet<u32> = shade.moving.iter().copied().collect();
     let mut lists = std::mem::take(&mut l.between.lists);
     for c in &shade.log.calls {
@@ -587,46 +621,22 @@ fn shadows_stand(l: &mut Layer, far: f64) {
     l.between.shade = shade;
 }
 
-/// What moves, into the shadow maps, for picture `i`.
-fn shadows(l: &mut Layer, m: &Moment, i: u32) {
+/// What moves, into the shadow maps, on top of what stands there. `anew`: the places of these things, as the light sees them.
+fn shadows(l: &mut Layer, anew: &Anew, told: &'static Resource) {
     let shade = std::mem::take(&mut l.between.shade);
-    if i > 1 {
-        for map in &shade.maps {
-            let (Some(d), Some(own)) = (map.texture, l.between.stands.get(&map.serial)) else { continue };
-            // SAFETY: buried before it goes.
-            let from: &'static Resource = unsafe { &*Arc::as_ptr(&own.0) };
-            let g = Region { mip: 0, layer: 0, layers: d.layers, offset: [0; 3], size: d.size(0) };
-            l.rec.copy_image(map, g, from, g);
-        }
-    }
-    // (Seen from the light, which stands within a frame.)
-    let mut anew = HashMap::with_capacity_and_hasher(shade.blocks.len(), frame::Plain);
-    let mut b = [0f32; 1104];
-    for k in shade.blocks.iter().map(|k| &l.between.blocks[*k as usize]) {
-        let n = k.size.min(b.len());
-        b[..n].copy_from_slice(&l.between.numbers[k.from..k.from + n]);
-        let (now, was) = (m4(&b, 0x50), m4(&b, 0xe0));
-        let at = between(&was, &now, m.part);
-        let Some(on) = inverse(&now).map(|i| mul(&at, &i)) else { continue };
-        let (screen, view) = (mul(&on, &m4(&b, 0x10)), mul(&on, &m4(&b, 0x90)));
-        put(&mut b, 0x10, &screen);
-        put(&mut b, 0x50, &at);
-        put(&mut b, 0x90, &view);
-        // SAFETY: as many numbers as were just put there.
-        if let Some(at) = unsafe { l.rec.constants(b.as_ptr() as *const u8, n as u32 * 4) } {
-            anew.insert(k.at.key(), at);
-        }
+    for map in &shade.maps {
+        let (Some(d), Some(own)) = (map.texture, l.between.stands.get(&map.serial)) else { continue };
+        // SAFETY: buried before it goes.
+        let from: &'static Resource = unsafe { &*Arc::as_ptr(&own.0) };
+        let g = Region { mip: 0, layer: 0, layers: d.layers, offset: [0; 3], size: d.size(0) };
+        l.rec.copy_image(map, g, from, g);
     }
     let (moved, mut lists) = (std::mem::take(&mut l.between.moved), std::mem::take(&mut l.between.lists));
     let mut said = None;
     let mut next = shade.patches.iter().peekable();
     for d in &shade.moving {
         l.rec.again(&shade.log, &Call::Draw(*d), &mut lists, &mut |_, mut a: Again| {
-            for k in a.constants.iter_mut() {
-                if let Some(n) = anew.get(&k.key()) {
-                    *k = n.sized(k.size);
-                }
-            }
+            anew.put(&mut a, false, told);
             while let Some(p) = next.next_if(|p| p.draw <= *d) {
                 if p.draw == *d {
                     said = moved[p.moved as usize].name(p, &mut a).err().or(said.take());
@@ -667,7 +677,7 @@ own! {
 /// The engine picks what a view sees: `kind` 0 a camera, others light. The scene's view is the first of the frame (`task` holds them one after another); its six planes, that face
 /// outward, lie at +0xd0, near, far, left, right, above, below, from the world to its screen at +0x10.
 extern "sysv64" fn see(task: u64, view: u64, kind: i32, a: u64, b: u32) {
-    if kind == 0 && view == task + 800 && wanted() > 0 {
+    if kind == 0 && view == task + 800 && NOW.load(Relaxed) > 0 {
         // SAFETY: the engine's view, which this thread is about to use.
         unsafe { wr(view + 0xd0, open(rd(view + 0xd0), &wide(&rd(view + 0x10)))) };
     }
@@ -730,6 +740,7 @@ struct Moment {
     old: f64,
     /// How many pictures the frame has.
     pictures: f32,
+    is_eye: Camera,
     /// The engine's camera of this frame, the moment's, that of the picture before: from the world to the view, from there to the picture, both in one, and back.
     now: Eye,
     is: Eye,
@@ -740,7 +751,6 @@ struct Moment {
     /// How directions that go with the camera turned from this frame to the moment, and to the picture before.
     turn: M4,
     old_turn: M4,
-    far: f64,
 }
 
 struct Eye {
@@ -758,18 +768,19 @@ impl Eye {
 }
 
 impl Moment {
-    fn new(before: &Camera, now: &Camera, i: u32, n: u32, seconds: f64) -> Option<Moment> {
+    fn new(before: &Camera, now: &Camera, i: u32, n: u32) -> Option<Moment> {
         let (part, old) = if ZERO.load(Relaxed) { ((i - 1) as f64, 0.0) } else { (i as f64 / n as f64, (i - 1) as f64 / n as f64) };
-        let (is, was, end) = (Eye::of(&Camera::between(before, now, part)?)?, Eye::of(&Camera::between(before, now, old)?)?, Eye::of(now)?);
+        let is_eye = Camera::between(before, now, part)?;
+        let (is, was, end) = (Eye::of(&is_eye)?, Eye::of(&Camera::between(before, now, old)?)?, Eye::of(now)?);
         Some(Moment {
             part,
             old,
             pictures: n as f32,
+            is_eye,
             under: mul(&is.back, &end.whole),
             over: mul(&end.back, &is.whole),
             turn: mul(&end.to_view, &is.from_view),
             old_turn: mul(&end.to_view, &was.from_view),
-            far: far(seconds),
             now: end,
             is,
             was,
@@ -795,8 +806,8 @@ fn place(b: &mut [f32], byte: usize, m: &M4) {
     }
 }
 
-/// A block's numbers for a moment. `stray`: where the thing was, if the engine doesn't know. `before`: the eye before the moment. False: they are right as they are.
-fn retell(k: Knows, stray: Option<&M4>, b: &mut [f32], m: &Moment, before: &Eye) -> bool {
+/// A block's numbers for a moment. `before`: the eye before the moment. False: they are right as they are. (Things' places are the card's: here they are only for `check`.)
+fn retell(k: Knows, b: &mut [f32], m: &Moment, before: &Eye) -> bool {
     match k {
         Knows::Node => {
             // (Other cameras than the scene's: maps of light, the interface.)
@@ -821,19 +832,9 @@ fn retell(k: Knows, stray: Option<&M4>, b: &mut [f32], m: &Moment, before: &Eye)
         Knows::Primitive => {
             let (now, was) = (m4(b, 0x50), m4(b, 0xe0));
             if !close(&m4(b, 0x10), &mul(&now, &m.now.whole)) {
-                COUNTS[5].fetch_add(1, Relaxed);
                 return false;
             }
-            COUNTS[4].fetch_add(1, Relaxed);
-            let (at, old) = match stray {
-                // (Without motion, as the engine has it.)
-                Some(s) => {
-                    let at = between(s, &now, m.part);
-                    (at, at)
-                }
-                None if was == now || went(&was, &now) > m.far => (now, now),
-                None => (between(&was, &now, m.part), between(&was, &now, m.old)),
-            };
+            let (at, old) = (between(&was, &now, m.part), between(&was, &now, m.old));
             put(b, 0x50, &at);
             put(b, 0xe0, &old);
             put(b, 0x10, &mul(&at, &m.is.whole));
@@ -883,14 +884,14 @@ fn retell(k: Knows, stray: Option<&M4>, b: &mut [f32], m: &Moment, before: &Eye)
 
 /// The numbers a block has where they can be checked: what is told anew for the engine's own moment has to be what the engine told.
 fn check(l: &mut Layer, before: &Camera, now: &Camera) {
-    let Some(m) = Moment::new(before, now, 1, 1, 1.0 / 60.0) else { return };
+    let Some(m) = Moment::new(before, now, 1, 1) else { return };
     let mut worst: std::collections::BTreeMap<(String, usize), (f64, f32, f32, u32)> = Default::default();
     let mut b = [0f32; 1104];
     for k in &l.between.blocks {
         let n = k.size.min(b.len());
         let from = &l.between.numbers[k.from..k.from + n];
         b[..n].copy_from_slice(from);
-        if !retell(k.knows, None, &mut b[..n], &m, &m.was) {
+        if !retell(k.knows, &mut b[..n], &m, &m.was) {
             continue;
         }
         for (i, (x, y)) in from.iter().zip(&b[..n]).enumerate() {
@@ -965,7 +966,7 @@ fn strays(l: &mut Layer, log: &Log, now: &Camera, far: f64) {
 
 /// Names what of the scene is drawn with nothing told anew but the camera's own numbers, or not even those.
 fn untold(l: &mut Layer, log: &Log, before: &Camera, now: &Camera) {
-    let Some(m) = Moment::new(before, now, 1, 2, 1.0 / 60.0) else { return };
+    let Some(m) = Moment::new(before, now, 1, 2) else { return };
     let b = &l.between;
     let mut b1 = [0f32; 1104];
     let mut kinds: HashMap<(usize, u32), (Knows, bool, bool)> = HashMap::new();
@@ -973,7 +974,7 @@ fn untold(l: &mut Layer, log: &Log, before: &Camera, now: &Camera) {
         let n = k.size.min(b1.len());
         b1[..n].copy_from_slice(&b.numbers[k.from..k.from + n]);
         let moves = k.knows == Knows::Primitive && m4(&b1, 0x50) != m4(&b1, 0xe0);
-        kinds.insert(k.at.key(), (k.knows, retell(k.knows, None, &mut b1[..n], &m, &m.was), moves));
+        kinds.insert(k.at.key(), (k.knows, retell(k.knows, &mut b1[..n], &m, &m.was), moves));
     }
     let moved: std::collections::HashSet<u32> = b.patches.iter().map(|p| p.draw).collect();
     let mut found: std::collections::BTreeMap<String, u32> = Default::default();
@@ -1005,28 +1006,106 @@ fn camera(v: &View) -> Camera {
 
 // --- The pictures --------------------------------------------------------------------------------------------------------------------
 
-fn mixer() -> Result<&'static Pipeline, String> {
-    static P: OnceLock<Result<Pipeline, String>> = OnceLock::new();
+/// The card's programs: for the places of things, for corners, rows and particles.
+fn programs() -> Result<&'static [Pipeline; 2], String> {
+    static P: OnceLock<Result<[Pipeline; 2], String>> = OnceLock::new();
     P.get_or_init(|| {
         let g = device().gpu;
-        let w: Vec<u32> = between::CORNERS.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-        g.compute(&g.module(&w)?, 0)
+        let make = |b: &[u8]| -> Result<Pipeline, String> {
+            let w: Vec<u32> = b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            g.compute(&g.module(&w)?, 0)
+        };
+        Ok([make(between::PLACES)?, make(between::CORNERS)?])
     })
     .as_ref()
     .map_err(|e| e.clone())
 }
 
-/// A frame that was written down: its pictures, to be recorded one after another.
+/// One of ours, of so many bytes at least.
+fn room(of: &mut Option<Arc<Resource>>, size: u32) -> Result<&'static Resource, String> {
+    if of.as_ref().is_none_or(|b| b.buffer.is_none_or(|b| b.size < size)) {
+        let d = BufferDesc { size: (size + size / 4).next_multiple_of(65536), bind: bind::UNORDERED | bind::SHADER, stride: 4, cpu: Cpu::Nothing };
+        device().bury(of.replace(device().buffer(d, None, None)?));
+    }
+    // SAFETY: buried before it goes.
+    Ok(unsafe { &*Arc::as_ptr(of.as_ref().expect("just made")) })
+}
+
+/// Where programs find what stands for the engine's constants, by where those lie: for the scene (and for steps that go on from the last frame), for the light.
+#[derive(Default)]
+struct Anew {
+    scene: HashMap<(usize, u32), (Bound, Option<Bound>), frame::Plain>,
+    light: HashMap<(usize, u32), Bound, frame::Plain>,
+}
+impl Anew {
+    /// Has a call read what stands for its constants.
+    fn put(&self, a: &mut Again, goes_on: bool, told: &'static Resource) {
+        let mut any = false;
+        for k in a.constants.iter_mut() {
+            let n = match self.light.is_empty() {
+                true => self.scene.get(&k.key()).map(|n| if goes_on { n.1.unwrap_or(n.0) } else { n.0 }),
+                false => self.light.get(&k.key()).copied(),
+            };
+            if let Some(n) = n {
+                *k = n.sized(k.size.min(n.size));
+                any = true;
+            }
+        }
+        if any {
+            a.uses.push(Uses { resource: told, mip: 0, mips: 1, writes: false });
+        }
+    }
+}
+
+/// A block the processor tells for each picture: what it knows, whether the camera before is the last frame's, its numbers, where it goes (bytes).
+struct Teller {
+    knows: Knows,
+    goes_on: bool,
+    from: usize,
+    size: usize,
+    at: u32,
+}
+
+/// A frame that was written down: its pictures, to be recorded once for all.
 pub struct Pictures {
     log: Log,
     before: Camera,
     now: Camera,
     /// How many, the engine's own included.
     pub n: u32,
-    /// From one to the next, and from frame to frame, in seconds.
-    pub apart: f64,
-    each: f64,
+    /// How far something may go in a frame.
+    far: f64,
+    scene: Anew,
+    light: Anew,
+    blocks: Vec<Teller>,
+    /// Bytes of these, and how many things there are.
+    bytes: u32,
+    things: u32,
+    moment: &'static Resource,
+    table: &'static Resource,
+    told: &'static Resource,
 }
+
+/// What is told of a frame's pictures one after another (`Pictures::record`), on the way to the card.
+pub struct Many {
+    before: Camera,
+    now: Camera,
+    pub n: u32,
+    far: f64,
+    blocks: Vec<Teller>,
+    numbers: Vec<f32>,
+    bytes: u32,
+    /// Memory for each picture's numbers, one behind the other.
+    piece: Piece,
+    each: u32,
+    moment: &'static Resource,
+    told: &'static Resource,
+}
+// SAFETY: the memory is the recording's, which is run by whoever has this.
+unsafe impl Send for Many {}
+
+/// Bytes of the moment's own numbers.
+const MOMENT: u32 = 256;
 
 /// The engine is done with its frame. `None`: it is recorded whole (nothing was written down, or nothing lies between the last frame and this one).
 pub fn frame_ends(l: &mut Layer) -> Option<Pictures> {
@@ -1038,35 +1117,46 @@ pub fn frame_ends(l: &mut Layer) -> Option<Pictures> {
         shadows_now(l);
         return None;
     }
-    let (each, n) = (b.each, b.n + 1);
+    let (far, n) = (far(b.each), b.n + 1);
     l.rec.keep(None);
     let spare = std::mem::take(&mut l.between.spare);
     let log = l.rec.take_log(spare);
     let two = upscaling::views(l).filter(|_| l.finishing.at_once).filter(|(now, before)| !now.cut(before, 0.0)).map(|(now, before)| (camera(&before), camera(&now)));
-    let Some((before, now)) = two else {
-        COUNTS[1].fetch_add(1, Relaxed);
-        shadows_now(l);
+    let mut wrong = None;
+    if let Some((before, now)) = two {
+        let frame = l.frame;
         l.between.writing = false;
-        let mut lists = std::mem::take(&mut l.between.lists);
-        for c in &log.calls {
-            l.rec.again(&log, c, &mut lists, &mut |_, _| true);
+        l.between.resolve(frame);
+        strays(l, &log, &now, far);
+        if CHECK.swap(false, Relaxed) {
+            check(l, &before, &now);
+            untold(l, &log, &before, &now);
         }
-        l.between.lists = lists;
-        copies(l);
-        put_back(l, log);
-        return None;
-    };
-    let frame = l.frame;
-    l.between.writing = false;
-    l.between.resolve(frame);
-    shadows_stand(l, far(each));
-    strays(l, &log, &now, far(each));
-    if CHECK.swap(false, Relaxed) {
-        check(l, &before, &now);
-        untold(l, &log, &before, &now);
+        shadows_mark(l, far);
+        match layout(l, &now, far) {
+            Ok((scene, light, blocks, bytes, things, [moment, table, told])) => {
+                shadows_stand(l);
+                COUNTS[0].fetch_add(1, Relaxed);
+                return Some(Pictures { log, before, now, n, far, scene, light, blocks, bytes, things, moment, table, told });
+            }
+            Err(e) => wrong = Some(e),
+        }
     }
-    COUNTS[0].fetch_add(1, Relaxed);
-    Some(Pictures { log, before, now, n, apart: each * 0.97 / n as f64, each })
+    if let Some(e) = wrong {
+        l.say(format!("no pictures between: {e}"));
+    }
+    COUNTS[1].fetch_add(1, Relaxed);
+    l.between.writing = true;
+    shadows_now(l);
+    l.between.writing = false;
+    let mut lists = std::mem::take(&mut l.between.lists);
+    for c in &log.calls {
+        l.rec.again(&log, c, &mut lists, &mut |_, _| true);
+    }
+    l.between.lists = lists;
+    copies(l);
+    put_back(l, log);
+    None
 }
 
 /// What holds everything the frame named, for the last of its tapes.
@@ -1079,7 +1169,205 @@ fn put_back(l: &mut Layer, mut log: Log) {
     l.between.spare = log;
 }
 
+type Laid = (Anew, Anew, Vec<Teller>, u32, u32, [&'static Resource; 3]);
+
+/// Where what stands for the frame's constants goes, and the table of its things, which is filled in the engine's part.
+fn layout(l: &mut Layer, now: &Camera, far: f64) -> Result<Laid, String> {
+    programs()?;
+    let align = device().gpu.caps.uniform_align.max(16) as u32;
+    let whole = now.whole();
+    let (blocks, numbers) = (std::mem::take(&mut l.between.blocks), std::mem::take(&mut l.between.numbers));
+    let r = (|| {
+        let (mut scene, mut light) = (Anew::default(), Anew::default());
+        // First what the processor tells.
+        let goes_on = !l.between.history.is_empty();
+        let (mut mine, mut at) = (Vec::new(), 0u32);
+        let mut spots: Vec<((usize, u32), u32, u32, Option<u32>)> = Vec::new();
+        for k in blocks.iter().filter(|k| k.used && k.knows != Knows::Primitive) {
+            let size = k.size as u32 * 4;
+            let mut also = None;
+            for old in [false, true] {
+                if old && !(goes_on && k.knows == Knows::Node) {
+                    continue;
+                }
+                if old {
+                    also = Some(at);
+                } else {
+                    spots.push((k.at.key(), at, size, None));
+                }
+                mine.push(Teller { knows: k.knows, goes_on: old, from: k.from, size: k.size, at });
+                at += size.next_multiple_of(align);
+            }
+            spots.last_mut().expect("just put").3 = also;
+        }
+        let bytes = at;
+        // Then the things: those of the scene, those that move in the shadows.
+        let step = (between::NUMBERS as u32 * 4).next_multiple_of(align);
+        let mut things: Vec<(u32, u32, usize, Option<u32>)> = Vec::new();
+        for k in blocks.iter().filter(|k| k.used && k.knows == Knows::Primitive && k.size >= between::NUMBERS) {
+            let x = &numbers[k.from..k.from + between::NUMBERS];
+            let place = m4(x, 0x50);
+            // (Others are seen by another camera than the scene's.)
+            if !close(&m4(x, 0x10), &mul(&place, &whole)) {
+                COUNTS[5].fetch_add(1, Relaxed);
+                continue;
+            }
+            let was = m4(x, 0xe0);
+            let what = if k.stray.is_some() { between::STRAY } else if was == place || went(&was, &place) > far { between::STANDS } else { 0 };
+            things.push((at, what, k.from, k.stray));
+            spots.push((k.at.key(), at, between::NUMBERS as u32 * 4, None));
+            at += step;
+        }
+        let of_scene = spots.len();
+        for &i in &l.between.shade.blocks {
+            let k = &blocks[i as usize];
+            things.push((at, between::LIGHT, k.from, None));
+            spots.push((k.at.key(), at, between::NUMBERS as u32 * 4, None));
+            at += step;
+        }
+        let words = between::THING;
+        let told = room(&mut l.between.told.told, at.max(align))?;
+        let table = room(&mut l.between.told.table, (things.len().max(1) * words * 4) as u32)?;
+        let moment = room(&mut l.between.told.moment, MOMENT)?;
+        let there = told.raw_buffer().ok_or("no buffer")?;
+        for (i, (key, at, size, also)) in spots.into_iter().enumerate() {
+            let b = |at: u32| Bound::new(there, at, size);
+            if i < of_scene {
+                scene.scene.insert(key, (b(at), also.map(b)));
+            } else {
+                light.light.insert(key, b(at));
+            }
+        }
+        if !things.is_empty() {
+            let p = l.rec.memory((things.len() * words * 4) as u32, 16).ok_or("no memory for the frame's things")?;
+            // SAFETY: as many bytes as were just asked for.
+            let out = unsafe { std::slice::from_raw_parts_mut(p.ptr as *mut u32, things.len() * words) };
+            let mut one = [0u32; between::THING];
+            for ((to, what, from, stray), out) in things.iter().zip(out.chunks_exact_mut(words)) {
+                (one[0], one[1]) = (to / 4, *what);
+                for (o, x) in one[4..].iter_mut().zip(&numbers[*from..from + between::NUMBERS]) {
+                    *o = x.to_bits();
+                }
+                if let Some(s) = stray {
+                    let s = &l.between.strays[*s as usize];
+                    for r in 0..4 {
+                        for c in 0..4 {
+                            one[4 + 56 + 4 * r + c] = (s[r][c] as f32).to_bits();
+                        }
+                    }
+                }
+                out.copy_from_slice(&one);
+            }
+            l.rec.fill_buffer(table, 0, p.at);
+        }
+        COUNTS[4].fetch_add(things.len() as u64, Relaxed);
+        Ok((scene, light, mine, bytes, things.len() as u32, [moment, table, told]))
+    })();
+    (l.between.blocks, l.between.numbers) = (blocks, numbers);
+    r
+}
+
 impl Pictures {
+    /// Records the frame's picture for any moment, once. What is told of each: `Many`, for whoever runs the recording.
+    pub fn record(&mut self, l: &mut Layer) -> Result<Many, String> {
+        let t = Instant::now();
+        let [places, _] = programs()?;
+        let each = MOMENT + self.bytes.next_multiple_of(256);
+        let piece = l.rec.memory(each * self.n, 256).ok_or("no memory for the pictures' numbers")?;
+        let (moment, table, told) = (self.moment, self.table, self.told);
+        let words = |r: &Resource| r.words(device().gpu, 0, r.buffer.map_or(0, |b| b.size as u64));
+        if self.things > 0 {
+            let w = [words(moment)?, words(table)?, words(told)?, self.things, 0];
+            let groups = self.things.div_ceil(64);
+            l.rec.other(&[(table, table.read_access()), (told, Access::Storage)], move |c| c.compute(places, &w, groups, 1, 1));
+        }
+        make_moved(l, words(moment)?);
+        shadows(l, &self.light, told);
+        let b = &mut l.between;
+        let (moved, patches, history, mut lists) = (std::mem::take(&mut b.moved), std::mem::take(&mut b.patches), std::mem::take(&mut b.history), std::mem::take(&mut b.lists));
+        let mut next = patches.iter().peekable();
+        let mut said = None;
+        for c in &self.log.calls {
+            l.rec.again(&self.log, c, &mut lists, &mut |c, mut a: Again| {
+                self.scene.put(&mut a, matches!(c, Call::Dispatch(d) if history.contains(d)), told);
+                let Call::Draw(d) = c else { return true };
+                while let Some(p) = next.next_if(|p| p.draw <= *d) {
+                    if p.draw == *d {
+                        said = moved[p.moved as usize].name(p, &mut a).err().or(said.take());
+                    }
+                }
+                true
+            });
+        }
+        let b = &mut l.between;
+        (b.moved, b.patches, b.history, b.lists) = (moved, patches, history, lists);
+        let numbers = std::mem::take(&mut b.numbers);
+        if let Some(e) = said {
+            l.say(format!("something that moved stays as it is between: {e}"));
+        }
+        let ns = t.elapsed().as_nanos() as u64;
+        COUNTS[2].fetch_add(self.n as u64, Relaxed);
+        COUNTS[3].fetch_add(ns, Relaxed);
+        let old = RECORDING.load(Relaxed);
+        RECORDING.store(if old == 0 { ns } else { (old * 31 + ns) / 32 }, Relaxed);
+        Ok(Many { before: self.before, now: self.now, n: self.n, far: self.far, blocks: std::mem::take(&mut self.blocks), numbers, bytes: self.bytes, piece, each, moment, told })
+    }
+
+    /// Records it as it was written down.
+    pub fn record_whole(&self, l: &mut Layer) {
+        let (shade, mut lists) = (std::mem::take(&mut l.between.shade), std::mem::take(&mut l.between.lists));
+        for d in &shade.moving {
+            l.rec.again(&shade.log, &Call::Draw(*d), &mut lists, &mut |_, _| true);
+        }
+        for c in &self.log.calls {
+            l.rec.again(&self.log, c, &mut lists, &mut |_, _| true);
+        }
+        (l.between.shade, l.between.lists) = (shade, lists);
+    }
+
+    /// It has been recorded, and handed over: what the next frame needs of this one is kept.
+    pub fn done(self, l: &mut Layer) {
+        copies(l);
+        put_back(l, self.log);
+    }
+}
+
+impl Many {
+    /// Picture `i` (from 1 on) goes to the card next: its numbers, and what brings them to where the programs read them.
+    pub fn tell(&self, i: u32, c: &mut gpu::Commands) -> Result<(), String> {
+        let m = Moment::new(&self.before, &self.now, i, self.n).ok_or("a camera nobody can look through")?;
+        let numbers = between::numbers(m.part, m.old, self.far, &m.is_eye).ok_or("a camera nobody can look through")?;
+        let first = (i - 1) * self.each;
+        // SAFETY: a picture's part of the memory asked for in `record`, which nobody else writes.
+        let out = unsafe { std::slice::from_raw_parts_mut(self.piece.ptr.add(first as usize) as *mut f32, (MOMENT + self.bytes) as usize / 4) };
+        out[..64].copy_from_slice(&numbers);
+        let mut b = [0f32; 1104];
+        for k in &self.blocks {
+            let n = k.size.min(b.len());
+            let old = &self.numbers[k.from..k.from + n];
+            b[..n].copy_from_slice(old);
+            retell(k.knows, &mut b[..n], &m, &m.was);
+            if k.goes_on {
+                // (The camera before is the last frame's, as the engine has it.)
+                for r in [0x1b0..0x1f0, 0x210..0x230, 0x270..0x2b0usize] {
+                    b[r.start / 4..r.end / 4].copy_from_slice(&old[r.start / 4..r.end / 4]);
+                }
+            }
+            let to = (MOMENT + k.at) as usize / 4;
+            out[to..to + n].copy_from_slice(&b[..n]);
+        }
+        let (from, moment, told) = (self.piece.at.get().ok_or("no memory")?, self.moment.raw_buffer().ok_or("no buffer")?, self.told.raw_buffer().ok_or("no buffer")?);
+        let at = (self.piece.at.offset + first) as u64;
+        // (The picture before still reads them.)
+        c.everything();
+        c.copy_buffer(from, at, moment, 0, MOMENT as u64);
+        if self.bytes > 0 {
+            c.copy_buffer(from, at + MOMENT as u64, told, 0, self.bytes as u64);
+        }
+        c.everything();
+        Ok(())
+    }
+
     /// The camera of picture `i`.
     pub fn view(&self, i: u32) -> Option<View> {
         let c = Camera::between(&self.before, &self.now, i as f64 / self.n as f64)?;
@@ -1088,107 +1376,15 @@ impl Pictures {
         let row = |r: usize| std::array::from_fn(|c| from[r][c] as f32);
         Some(View { to_screen: f(&c.whole()), to_camera: f(&c.to_view), to_picture: f(&c.to_picture), at: row(3), direction: row(2) })
     }
-
-    /// Records picture `i` (from 1 on).
-    pub fn record(&self, l: &mut Layer, i: u32) {
-        let t = Instant::now();
-        COUNTS[2].fetch_add(1, Relaxed);
-        let mut lists = std::mem::take(&mut l.between.lists);
-        let last = i == self.n;
-        if let Some(m) = Moment::new(&self.before, &self.now, i, self.n, self.each) {
-            let anew = tell(l, &m);
-            make_moved(l, &m, i, self.n);
-            shadows(l, &m, i);
-            let b = &mut l.between;
-            let (moved, patches, history) = (std::mem::take(&mut b.moved), std::mem::take(&mut b.patches), std::mem::take(&mut b.history));
-            let mut next = patches.iter().peekable();
-            let mut said = None;
-            for c in &self.log.calls {
-                // (What the processor reads back is this frame's own.)
-                if !last && matches!(c, Call::ImageToBuffer { to, .. } | Call::CopyBuffer { to, .. } | Call::FillBuffer { to, .. } if to.read_back()) {
-                    continue;
-                }
-                l.rec.again(&self.log, c, &mut lists, &mut |c, mut a: Again| {
-                    let goes_on = matches!(c, Call::Dispatch(d) if history.contains(d));
-                    for k in a.constants.iter_mut() {
-                        if let Some(n) = anew.get(&k.key()) {
-                            *k = if goes_on { n.1.unwrap_or(n.0) } else { n.0 }.sized(k.size);
-                        }
-                    }
-                    let Call::Draw(d) = c else { return true };
-                    while let Some(p) = next.next_if(|p| p.draw <= *d) {
-                        if p.draw == *d {
-                            said = moved[p.moved as usize].name(p, &mut a).err().or(said.take());
-                        }
-                    }
-                    true
-                });
-            }
-            (l.between.moved, l.between.patches, l.between.history) = (moved, patches, history);
-            if let Some(e) = said {
-                l.say(format!("something that moved stays as it is between: {e}"));
-            }
-        }
-        l.between.lists = lists;
-        if last {
-            copies(l);
-        }
-        COUNTS[3].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
-    }
-
-    /// The last one has been recorded.
-    pub fn done(self, l: &mut Layer) {
-        put_back(l, self.log);
-    }
 }
 
-/// The frame's constants for a moment, by where the frame's own lie; the second for steps that go on from the last frame.
-fn tell(l: &mut Layer, m: &Moment) -> HashMap<(usize, u32), (Bound, Option<Bound>), frame::Plain> {
-    let mut out = HashMap::with_capacity_and_hasher(l.between.blocks.len(), frame::Plain);
-    let blocks = std::mem::take(&mut l.between.blocks);
-    let numbers = std::mem::take(&mut l.between.numbers);
-    let mut b = [0f32; 1104];
-    let goes_on = !l.between.history.is_empty();
-    for k in &blocks {
-        let n = k.size.min(b.len());
-        b[..n].copy_from_slice(&numbers[k.from..k.from + n]);
-        if !retell(k.knows, k.stray.map(|s| &l.between.strays[s as usize]), &mut b[..n], m, &m.was) {
-            continue;
-        }
-        // SAFETY: as many numbers as were just put there.
-        let Some(at) = (unsafe { l.rec.constants(b.as_ptr() as *const u8, n as u32 * 4) }) else { continue };
-        let mut also = None;
-        if goes_on && k.knows == Knows::Node {
-            // (The camera before is the last frame's, as the engine has it.)
-            let old = &numbers[k.from..k.from + n];
-            for r in [0x1b0..0x1f0, 0x210..0x230, 0x270..0x2b0usize] {
-                b[r.start / 4..r.end / 4].copy_from_slice(&old[r.start / 4..r.end / 4]);
-            }
-            // SAFETY: as above.
-            also = unsafe { l.rec.constants(b.as_ptr() as *const u8, n as u32 * 4) };
-        }
-        out.insert(k.at.key(), (at, also));
-    }
-    (l.between.blocks, l.between.numbers) = (blocks, numbers);
-    out
-}
-
-/// What the card moved, for a moment and for the picture before it.
-fn make_moved(l: &mut Layer, m: &Moment, i: u32, n: u32) {
-    let p = match mixer() {
-        Ok(p) => p,
-        Err(e) => return l.say(format!("nothing that moved between: {e}")),
-    };
+/// What the card moved, for the moment and for the picture before it. `moment`: the number of that buffer in the table.
+fn make_moved(l: &mut Layer, moment: u32) {
+    let Ok([_, p]) = programs() else { return };
     let mut list = std::mem::take(&mut l.between.moved);
     let frame = l.frame;
     for x in &mut list {
-        // As it is: in the last picture the engine's own. As it was: in the first one the engine's, later what was made for the picture before.
-        let old = x.stands[0];
-        x.stands = [None; 2];
-        if i > 1 && x.wants[1] && x.kind == Kind::Rows {
-            x.stands[1] = old;
-        }
-        let mut make = |to: usize, part: f64| -> Result<Place, String> {
+        let mut make = |which: usize| -> Result<Place, String> {
             let (count, kind) = (x.now.size / x.kind.bytes(), if x.kind == Kind::World { Kind::Corners } else { x.kind });
             let key = (x.now.resource.serial, x.kind);
             let o = l.between.own.get(&key);
@@ -1200,9 +1396,9 @@ fn make_moved(l: &mut Layer, m: &Moment, i: u32, n: u32) {
             let o = l.between.own.get_mut(&key).expect("just made");
             o.used = frame;
             // SAFETY: buried before it goes.
-            let r: &'static Resource = unsafe { &*Arc::as_ptr(&o.buffers[to]) };
+            let r: &'static Resource = unsafe { &*Arc::as_ptr(&o.buffers[which]) };
             let s = Place { resource: r, offset: 0, size: x.now.size };
-            let words = [x.before.words()?, x.now.words()?, s.words()?, count | (kind as u32) << 30, (part as f32).to_bits(), ((m.far * m.far) as f32).to_bits()];
+            let words = [x.before.words()?, x.now.words()?, s.words()?, count | (kind as u32) << 30, moment, [between::PART, between::OLD][which]];
             let mut uses = vec![(x.now.resource, x.now.resource.read_access()), (r, Access::Storage)];
             if !std::ptr::eq(x.before.resource, x.now.resource) {
                 uses.push((x.before.resource, x.before.resource.read_access()));
@@ -1211,17 +1407,13 @@ fn make_moved(l: &mut Layer, m: &Moment, i: u32, n: u32) {
             Ok(s)
         };
         let mut wrong = None;
-        // (For the next picture's sake too.)
-        if i < n && (x.wants[0] || x.kind == Kind::Rows) {
-            match make((i & 1) as usize, m.part) {
-                Ok(s) => x.stands[0] = Some(s),
-                Err(e) => wrong = Some(e),
-            }
-        }
-        if i > 1 && x.wants[1] && x.stands[1].is_none() {
-            match make(((i + 1) & 1) as usize, m.old) {
-                Ok(s) => x.stands[1] = Some(s),
-                Err(e) => wrong = Some(e),
+        for which in 0..2 {
+            x.stands[which] = None;
+            if x.wants[which] {
+                match make(which) {
+                    Ok(s) => x.stands[which] = Some(s),
+                    Err(e) => wrong = Some(e),
+                }
             }
         }
         if let Some(e) = wrong {
@@ -1282,10 +1474,16 @@ fn copies(l: &mut Layer) {
     }
 }
 
+/// Milliseconds it takes to record a frame's pictures, smoothed (0: none was yet).
+pub fn recording() -> f64 {
+    RECORDING.load(Relaxed) as f64 / 1e6
+}
+static RECORDING: AtomicU64 = AtomicU64::new(0);
+
 pub fn status() -> Option<String> {
     let c = COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
-    let each = |x: u64| x as f64 / c[2].max(1) as f64;
-    (c[0] + c[1] > 0).then(|| format!("{} frames with pictures between, {} without, {} pictures, {:.2} ms to record one, {:.0} places in one ({:.0} by other cameras), {} things moved untold", c[0], c[1], c[2], each(c[3]) / 1e6, each(c[4]), each(c[5]), c[6]))
+    let each = |x: u64| x as f64 / c[0].max(1) as f64;
+    (c[0] + c[1] > 0).then(|| format!("{} frames with pictures between, {} without, {} pictures, {:.2} ms to record a frame's, {:.0} places in it ({:.0} by other cameras), {} things moved untold", c[0], c[1], c[2], each(c[3]) / 1e6, each(c[4]), each(c[5]), c[6]))
 }
 
 #[cfg(test)]

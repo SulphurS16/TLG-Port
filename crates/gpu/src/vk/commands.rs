@@ -7,13 +7,7 @@ use crate::{Access, Load, RasterState, Rect, Region, Topology, Use, Viewport, st
 use ash::vk;
 use std::mem::MaybeUninit;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
-
-/// Recordings begun from now on may be submitted more than once (`Submission::again`).
-static AGAIN: AtomicBool = AtomicBool::new(false);
-pub fn set_again(on: bool) {
-    AGAIN.store(on, Relaxed);
-}
+use std::sync::atomic::{AtomicU64, Ordering::*};
 
 /// While there is one, every barrier is noted with the recording it is in (`Gpu::stops`).
 static STOPS: parking_lot::Mutex<Option<Vec<(vk::CommandBuffer, String)>>> = parking_lot::Mutex::new(None);
@@ -219,9 +213,20 @@ impl Gpu {
                     let mut g = self.free_commands.lock();
                     g.iter().position(|x| x.0 <= done).map(|i| g.swap_remove(i).1)
                 };
-                self.begin(free, None)?
+                self.begin(free, None, false)?
             }
         };
+        Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: false, begun: Begun::new(self) })
+    }
+
+    /// A new recording that may be submitted more than once (`Submission::again`).
+    pub fn commands_again(&'static self) -> Result<Commands, String> {
+        let done = self.finished();
+        let free = {
+            let mut g = self.free_commands.lock();
+            g.iter().position(|x| x.0 <= done).map(|i| g.swap_remove(i).1)
+        };
+        let r = self.begin(free, None, true)?;
         Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: false, begun: Begun::new(self) })
     }
 
@@ -237,7 +242,7 @@ impl Gpu {
                     let mut g = s.free.lock();
                     g.iter().position(|x| x.0 <= done).map(|i| g.swap_remove(i).1)
                 };
-                self.begin(free, Some(s.family))?
+                self.begin(free, Some(s.family), false)?
             }
         };
         Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: true, begun: Begun::new(self) })
@@ -254,7 +259,7 @@ impl Gpu {
                 }
                 !over
             });
-            let l: Vec<_> = free.into_iter().filter_map(|r| self.begin(Some(r), family).map_err(|e| crate::say(2, &e)).ok()).collect();
+            let l: Vec<_> = free.into_iter().filter_map(|r| self.begin(Some(r), family, false).map_err(|e| crate::say(2, &e)).ok()).collect();
             to.lock().extend(l);
         };
         again(&self.free_commands, self.finished(), &self.ready_commands, None);
@@ -263,11 +268,10 @@ impl Gpu {
         }
     }
 
-    /// A recording begun: one the device is done with, or a new one. `beside`: the family of the queue that only computes.
-    fn begin(&self, free: Option<Recorder>, beside: Option<u32>) -> Result<Recorder, String> {
+    /// A recording begun: one the device is done with, or a new one. `beside`: the family of the queue that only computes; `again`: it may be submitted more than once.
+    fn begin(&self, free: Option<Recorder>, beside: Option<u32>, again: bool) -> Result<Recorder, String> {
         // SAFETY: a pool is reset and used only once the device has finished its commands.
         unsafe {
-            let again = AGAIN.load(Relaxed);
             let mut r = match free {
                 Some(r) => {
                     err("reset commands", self.dev.reset_command_pool(r.pool, vk::CommandPoolResetFlags::empty()))?;

@@ -3,8 +3,9 @@
 
 use super::layer::{self, Counts};
 use super::patch::{base, rd, wr};
-use super::{between, device, frames, look, screen, things, watching};
-use crate::pacing::{self, FRAMES};
+use super::room::{Room, Work};
+use super::{between, device, frames, look, screen, showing, things, watching};
+use crate::pacing;
 use gpu::Access;
 use parking_lot::{Condvar, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering::*};
@@ -15,13 +16,24 @@ use std::time::{Duration, Instant};
 const UNDER_WAY: u64 = 0x11;
 const DONE: u64 = 0x10;
 
+#[derive(Default)]
 struct Flow {
-    /// The recordings of the last two frames.
+    /// The last recordings of the last two frames.
     frames: [u64; 2],
-    /// When the next frame may be shown at the earliest.
+    /// When the engine may go on with its next frame at the earliest.
     next: Option<Instant>,
+    /// When the next frame's first picture is to be shown, where frames have several, and the time from frame to frame, smoothed.
+    show: Option<Instant>,
+    each: Duration,
+    /// When the last frame was done, and how long the engine was held back after it.
+    done: Option<Instant>,
+    held: Duration,
+    /// How many pictures the frame under way gets, and the least time from it to the next.
+    room: Option<Room>,
+    pictures: u32,
+    step: Duration,
 }
-static FLOW: Mutex<Flow> = Mutex::new(Flow { frames: [0; 2], next: None });
+static FLOW: Mutex<Option<Flow>> = Mutex::new(None);
 
 /// Work whose results the processor wants, to the thread that says when it is done: the engine's word for it, its submission,
 /// when it was handed over.
@@ -117,25 +129,122 @@ fn part(i: usize) {
 /// The engine begins its frame with compute work.
 pub fn begins() {
     part(0);
+    *BEGAN.lock() = Some(Instant::now());
 }
+static BEGAN: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// How late a frame may be and still keep the limit's even steps (the next one then comes that much sooner).
 const LATE: Duration = Duration::from_millis(4);
 
-/// When the pictures of the frame that is finished now are to be shown, by the limit in force: the first one, and the time from one to the next. `apart`: that time without
-/// a limit, for so many pictures.
-fn due(f: &mut Flow, now: Instant, pictures: u32, apart: Duration) -> (Instant, Duration) {
-    let step = pacing::frame_interval();
-    let at = f.next.filter(|t| *t > now).unwrap_or(now);
-    let next = match f.next {
-        Some(t) if now < t + LATE => t + step,
-        _ => now + step,
-    };
-    let even = step / pictures;
-    let apart = if apart < even + even / 25 { even } else { apart };
-    f.next = Some(if pictures > 1 { next.max(at + apart * pictures) } else { next });
-    (at, apart)
+impl Flow {
+    /// The frame that is done now, at `now`, with so many pictures: when the engine may go on, when the first one is to be shown, and the time from one to the next.
+    fn moments(&mut self, now: Instant, pictures: u32) -> (Instant, Instant, Duration) {
+        let step = if pictures > 1 { self.step } else { pacing::frame_interval() };
+        let gate = self.next.filter(|t| *t > now).unwrap_or(now);
+        self.next = Some(match self.next {
+            Some(t) if now < t + LATE => t + step,
+            _ => now + step,
+        });
+        let gap = self.done.replace(now).map_or(Duration::ZERO, |t| now - t);
+        self.each = if gap > Duration::from_millis(100) || self.each.is_zero() { gap.min(Duration::from_millis(50)) } else { (self.each * 11 + gap) / 12 };
+        if pictures == 1 {
+            self.show = None;
+            return (gate, gate, Duration::ZERO);
+        }
+        // Even steps from frame to frame, as far behind the engine as they need: at once later where that is too little, only bit by bit sooner where it is more.
+        let each = if self.each < step + step / 25 { step.max(self.each) } else { self.each };
+        let soonest = now + showing::lead();
+        let first = match self.show {
+            Some(t) if t > soonest => t - (t - soonest).min(each / 14),
+            _ => soonest,
+        };
+        self.show = Some(first + each);
+        (gate, first, each / pictures)
+    }
+
+    /// How many pictures the next frame gets, by what there is room for.
+    fn plan(&mut self) {
+        let wanted = between::wanted();
+        let limit = pacing::limit();
+        (self.pictures, self.step) = match wanted {
+            0 => (1, Duration::ZERO),
+            between::AUTO => {
+                let mean = showing::mean;
+                // (What isn't known yet is guessed from the whole frame.)
+                let or = |v: f64, guess: f64| if v > 0.0 { v } else { guess };
+                let whole = (or(mean(WHOLE, 0), 4.0), or(mean(WHOLE, 1), 2.0));
+                let card = Work { once: or(mean(ENGINES, 0), whole.0 * 0.35), each: or(mean(PICTURE, 0), whole.0 * 0.75) };
+                let made = Work { once: or(mean(ENGINES, 1) + mean(PICTURE, 1), whole.1 * 1.2), each: or(RUNNING.load(Relaxed) as f64 / 1e6, 0.2) };
+                let recorded = Work { once: RECORDING.load(Relaxed) as f64 / 1e6 + or(between::recording(), 1.2), each: 0.0 };
+                let (gap, held) = (GAP.load(Relaxed) as f64 / 1e6, self.held.as_secs_f64() * 1e3);
+                self.room.get_or_insert_default().frame(gap, held, &[card, made, recorded], limit, between::MOST + 1)
+            }
+            n => (n + 1, limit.map_or(Duration::ZERO, |l| Duration::from_secs_f64((n + 1) as f64 / l))),
+        };
+        between::next(self.pictures - 1);
+    }
 }
+/// Kinds of recordings: a whole frame, what the engine does before its scene, a picture.
+const WHOLE: u8 = 0;
+const ENGINES: u8 = 1;
+const PICTURE: u8 = 2;
+/// Nanoseconds from the last frame's end to this one's, and the recording of the engine's own frame takes, smoothed.
+static GAP: AtomicU64 = AtomicU64::new(0);
+static RECORDING: AtomicU64 = AtomicU64::new(0);
+
+/// A frame's picture, and what it takes to show it.
+#[derive(Clone, Copy)]
+struct Shown {
+    picture: Option<&'static frame::Resource>,
+    motion: Option<&'static frame::Resource>,
+    hdr: bool,
+    /// When the engine was done with the frame.
+    recorded: Instant,
+}
+
+impl Shown {
+    /// At this place of the recording it lies ready to be copied, and the game's picture of its motion to be read.
+    fn lies_ready(&self, l: &mut layer::Layer) {
+        let uses: Vec<_> = self.picture.map(|r| (r, Access::CopyFrom)).into_iter().chain(self.motion.map(|m| (m, Access::Read))).collect();
+        l.rec.other(&uses, |_| {});
+    }
+    /// It has been handed to the device: on its way to the window. (On the thread for frames.) `between`: how far on from the last frame it is, if it isn't the engine's own.
+    fn send(&self, submission: u64, at: Option<(Instant, Duration)>, between: Option<Option<f32>>, view: Option<super::view::View>) {
+        if let Some(p) = self.picture {
+            watching::shown(p, self.motion, between.flatten(), view);
+        }
+        let ready = self.picture.and_then(|p| screen::put(p, self.hdr, if between.is_some() { 2 } else { 0 }));
+        showing::coming(showing::Coming { ready, submission, at, between: between.is_some(), recorded: self.recorded, handed: Instant::now() });
+    }
+}
+
+/// Runs a frame's recording for each of its pictures. (On the thread for frames.)
+fn run(m: &mut frame::Made, told: between::Many, shown: Shown, first: Instant, apart: Duration) -> Result<u64, String> {
+    let (mut before, mut last) = (0, 0);
+    for i in 1..=told.n {
+        // (One is on the card, one waits for it: more would only be told their camera too early.)
+        if before != 0 {
+            super::done(before);
+        }
+        let t = Instant::now();
+        let mut wrong = None;
+        let n = device().run_made(m, |c| wrong = told.tell(i, c).err())?;
+        if let Some(e) = wrong {
+            super::log(1, &format!("picture {i} between two frames: {e}"));
+        }
+        if let Some(p) = shown.picture {
+            screen::shots_of(p, shown.hdr);
+        }
+        let behind = apart * (i - 1);
+        shown.send(n, Some((first + behind, behind)), Some((i < told.n).then_some(i as f32 / told.n as f32)), told.view(i));
+        let old = RUNNING.load(Relaxed);
+        RUNNING.store((old * 31 + t.elapsed().as_nanos() as u64) / 32, Relaxed);
+        (before, last) = (last, n);
+    }
+    Ok(last)
+}
+/// Nanoseconds it takes to hand a picture over, smoothed.
+static RUNNING: AtomicU64 = AtomicU64::new(0);
 
 /// The engine's frame is recorded (on its render thread).
 pub fn present(renderer: u64, scene: u64) {
@@ -147,80 +256,87 @@ pub fn present(renderer: u64, scene: u64) {
         _ => None,
     });
     part(2);
+    if let Some(t) = BEGAN.lock().take() {
+        let old = RECORDING.load(Relaxed);
+        RECORDING.store((old * 15 + t.elapsed().as_nanos() as u64) / 16, Relaxed);
+    }
     look::note(|| format!("present, scene {scene:x}"));
     let hdr = screen::is_hdr(renderer);
     let t0 = Instant::now();
-    let mut f = FLOW.lock();
+    let mut flow = FLOW.lock();
+    let f = flow.get_or_insert_default();
+    if let Some(d) = f.done {
+        GAP.store((t0 - d).as_nanos() as u64, Relaxed);
+    }
     let dump = look::DUMP.lock().take();
     let beside = layer::with_beside(|l| (l.counts, l.trace.take())).unwrap_or_default();
-    // (When its first picture is due; the number of its last recording; what that was made of.)
+    // (When the engine may go on; the number of the frame's last recording; what that was made of.)
     let handed: Option<(Instant, u64, (usize, usize, usize, usize), Counts)> = layer::with(|l| {
         super::finishing::give(l);
-        let pictures = between::frame_ends(l);
-        let many = pictures.as_ref().map_or(1, |p| p.n);
-        let (first, apart) = due(&mut f, t0, many, Duration::from_secs_f64(pictures.as_ref().map_or(0.0, |p| p.apart)));
-        // What all of them name goes when the last one has run.
+        let mut pictures = between::frame_ends(l);
+        // (For the watch over the pictures: how the points of this one moved.)
+        let (motion, view) = if watching::on() { super::upscaling::motion(l).unzip() } else { (None, None) };
+        let shown = Shown { picture, motion, hdr, recorded: t0 };
+        // What all recordings of the frame name goes when the last one has run.
         let mut hold = between::hold(l);
-        if pictures.is_some() {
-            // (What the engine did before its scene.)
-            l.hand_over_as(None, |t| hold.iter_mut().for_each(|h| t.lend_memory(h)));
+        let mut many = 1;
+        let mut told = None;
+        if let Some(p) = &mut pictures {
+            // What the engine did before its scene goes first, and leaves the picture as each one finds it (`Recorder::close`).
+            shown.lies_ready(l);
+            l.hand_over_as(None, |t| {
+                t.kind = ENGINES;
+                hold.iter_mut().for_each(|h| t.lend_memory(h));
+            });
+            match p.record(l) {
+                Ok(t) => {
+                    many = p.n;
+                    told = Some(t);
+                }
+                Err(e) => {
+                    l.say(format!("no pictures between: {e}"));
+                    p.record_whole(l);
+                }
+            }
         }
-        let (mut n, mut steps) = (0, Default::default());
-        let mut counts = l.counts;
-        for i in 1..=many {
-            if let Some(p) = &pictures {
-                p.record(l, i);
-            }
-            let (last, at) = (i == many, first + apart * (i - 1));
-            let shots = picture.map_or(Vec::new(), |r| screen::shots(l, r, hdr));
-            // (For the watch over the pictures: how the points of this one moved.)
-            let (motion, mut view) = if watching::on() { super::upscaling::motion(l).unzip() } else { (None, None) };
-            if let Some(p) = pictures.as_ref().filter(|_| view.is_some()) {
-                view = Some(p.view(i));
-            }
-            let (view, between) = (view.flatten(), (!last).then_some(i as f32 / many as f32));
-            if let Some(r) = picture {
-                let mut uses = vec![(r, Access::CopyFrom)];
-                uses.extend(motion.map(|m| (m, Access::Read)));
-                l.rec.other(&uses, |_| {});
-            }
-            let mut told = None;
-            if last {
-                let taken = dump.as_ref().map(|(name, ..)| (look::take(l), name.clone()));
-                counts = l.counts.and(&beside.0);
-                let mut lines = l.next_trace();
-                if let (Some(l), Some(b)) = (&mut lines, &beside.1) {
-                    l.extend(b.iter().map(|x| format!("{x} [beside]")));
-                }
-                told = Some((taken, lines, l.frame));
-                l.frame += 1;
-                super::upscaling::next_frame(l, hdr);
-            }
-            steps = l.rec.counts();
-            let hold = if last { hold.take() } else { None };
-            let after = move |submission| {
-                screen::write(shots, submission);
-                if let Some((taken, lines, frame)) = told {
-                    if let Some(lines) = lines {
-                        look::trace(lines, frame, taken.as_ref().map(|t| t.1.as_str()));
-                    }
-                    if let Some((shots, name)) = taken {
-                        device().gpu.wait(submission);
-                        look::write(shots, &name);
-                    }
-                }
-                if let Some(p) = picture {
-                    watching::shown(p, motion, between, view);
-                }
-                shown(picture, hdr, at, t0);
-            };
-            n = l.hand_over_as(Some(Box::new(after)), |t| hold.into_iter().for_each(|h| t.give_memory(h)));
+        let (gate, first, apart) = f.moments(t0, many);
+        if let Some(told) = told {
+            shown.lies_ready(l);
+            l.hand_over_often(Box::new(move |m| run(m, told, shown, first, apart)), |t| t.kind = PICTURE);
         }
         if let Some(p) = pictures {
             p.done(l);
         }
+        let shots = if many == 1 { picture.map_or(Vec::new(), |r| screen::shots(l, r, hdr)) } else { Vec::new() };
+        if many == 1 {
+            shown.lies_ready(l);
+        }
+        let taken = dump.map(|(name, ..)| (look::take(l), name));
+        let (counts, mut lines, frame) = (l.counts.and(&beside.0), l.next_trace(), l.frame);
+        if let (Some(l), Some(b)) = (&mut lines, beside.1) {
+            l.extend(b.into_iter().map(|x| format!("{x} [beside]")));
+        }
+        l.frame += 1;
+        super::upscaling::next_frame(l, hdr);
+        let steps = l.rec.counts();
+        let after = move |submission| {
+            screen::write(shots, submission);
+            if let Some(lines) = lines {
+                look::trace(lines, frame, taken.as_ref().map(|t| t.1.as_str()));
+            }
+            if let Some((shots, name)) = taken {
+                device().gpu.wait(submission);
+                look::write(shots, &name);
+            }
+            if many == 1 {
+                // (Without a limit it is shown as soon as it is done.)
+                shown.send(submission, (first > t0).then_some((first, Duration::ZERO)), None, view.flatten());
+            }
+        };
+        let n = l.hand_over_as(Some(Box::new(after)), |t| hold.into_iter().for_each(|h| t.give_memory(h)));
+        f.plan();
         between::frame_begins(l);
-        (first, n, steps, counts)
+        (gate, n, steps, counts)
     });
     if layer::with(|l| l.trace.is_some()).unwrap_or(false) {
         layer::with_beside(|l| l.trace = Some(Vec::new()));
@@ -231,7 +347,8 @@ pub fn present(renderer: u64, scene: u64) {
     // Two frames are under way at most: one being made into commands and shown, one on the device.
     let [before, last] = f.frames;
     f.frames = [last, n];
-    drop(f);
+    drop(flow);
+    let waits = Instant::now();
     frames::through(last);
     part(3);
     if before != 0 {
@@ -240,6 +357,9 @@ pub fn present(renderer: u64, scene: u64) {
     part(4);
     screen::until(at);
     part(5);
+    if let Some(f) = FLOW.lock().as_mut() {
+        f.held = waits.elapsed();
+    }
     look::report(counts, steps);
 
     // What the engine's own function goes on with: the next frame's context, objects that go, its memory for a frame.
@@ -255,16 +375,23 @@ pub fn present(renderer: u64, scene: u64) {
 }
 const BEGIN_FRAME: u64 = 0x1495480;
 
-/// The frame has been handed to the device: it is shown when its time comes. (On the thread for frames.)
-fn shown(picture: Option<&'static frame::Resource>, hdr: bool, at: Instant, recorded: Instant) {
-    let ready = Instant::now();
-    screen::until(at);
-    let t = Instant::now();
-    let seen = picture.is_some_and(|p| screen::show(p, hdr));
-    let n = FRAMES.fetch_add(1, AcqRel) + 1;
-    crate::title_patches::camlog_tick(n);
-    if !seen && crate::window::get().is_some() {
-        pacing::not_displayed();
-    }
-    pacing::presented(n, pacing::Way { recorded, made: ready - recorded, held: t - ready, shown: t.elapsed() });
+/// In words: what a frame needs, and how many pictures it gets for that.
+pub fn status() -> String {
+    let g = FLOW.lock();
+    let Some(f) = g.as_ref() else { return String::new() };
+    let m = showing::mean;
+    format!(
+        "{} pictures a frame, {:.2} ms apart at least, frames {:.2} ms; the engine by itself {:.2}; the card {:.2} once and {:.2} each, commands {:.2} and {:.2} once and {:.3} each, recorded in {:.2} and {:.2}",
+        f.pictures,
+        f.step.as_secs_f64() * 1e3,
+        f.each.as_secs_f64() * 1e3,
+        f.room.as_ref().map_or(0.0, |r| r.own()),
+        m(ENGINES, 0),
+        m(PICTURE, 0),
+        m(ENGINES, 1),
+        m(PICTURE, 1),
+        RUNNING.load(Relaxed) as f64 / 1e6,
+        RECORDING.load(Relaxed) as f64 / 1e6,
+        between::recording()
+    )
 }

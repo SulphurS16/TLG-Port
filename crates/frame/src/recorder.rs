@@ -175,6 +175,13 @@ impl Recorder {
         Memory::new(self.dev.begun())
     }
 
+    /// Everything is left as this recording found it: it can be run again after itself (`Device::make`).
+    pub fn close(&mut self) {
+        self.flush_clears(None);
+        self.end_pass();
+        self.tape.order.close();
+    }
+
     /// Ends the frame: the tape, to be run.
     pub fn finish(&mut self) -> Tape {
         self.flush_clears(None);

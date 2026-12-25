@@ -61,7 +61,10 @@ pub(crate) struct Order {
     pub steps: Vec<Step>,
     /// Which of the two orders: 0 drawing and all that goes with it, 1 work beside it.
     pub lane: usize,
+    /// How what this frame changed stood before it: level by level (`close`).
+    began: Began,
 }
+type Began = Vec<(&'static Resource, u16, Use)>;
 
 /// Whether a use goes on from another without anything having to happen between them.
 fn goes_on(from: Use, to: Use) -> bool {
@@ -84,8 +87,9 @@ fn stand(t: &Touch, lane: usize) -> &'static mut [Stand] {
     &mut s[a..(a + t.mips.max(1) as usize).min(n)]
 }
 
-/// Brings the levels of a touch to their new use, the stop for it asked of `before`, at place `at`.
-fn change(t: &Touch, lane: usize, at: Place, before: &mut Barriers) {
+/// Brings the levels of a touch to their new use, the stop for it asked of `before`, at place `at`. `began`: where it is noted how those stood that stand as they did before
+/// step `base`.
+fn change(t: &Touch, lane: usize, at: Place, before: &mut Barriers, began: &mut Began, base: u64) {
     let first = t.mip as u32;
     let s = stand(t, lane);
     let mut i = 0;
@@ -105,7 +109,10 @@ fn change(t: &Touch, lane: usize, at: Place, before: &mut Barriers) {
             Some(im) => before.image(im, first + i as u32, (n - i) as u32, from, t.to),
             None => before.buffers(from, t.to),
         }
-        for x in &mut s[i..n] {
+        for (k, x) in s[i..n].iter_mut().enumerate() {
+            if step_of(x.since) < base {
+                began.push((t.resource, (first as usize + i + k) as u16, x.now));
+            }
             *x = Stand { now: stands(from, t.to), since: at, last: at };
         }
         i = n;
@@ -118,6 +125,17 @@ impl Order {
         self.base = base;
         self.steps.clear();
         self.steps.push(Step::Run(Vec::new()));
+        self.began.clear();
+    }
+    /// Has everything stand at the end as it did before the first step: these can run again after themselves.
+    pub fn close(&mut self) {
+        self.steps.push(Step::Run(vec![Level::default()]));
+        let at = place(self.base + self.steps.len() as u64 - 1, 0);
+        let (lane, base, began) = (self.lane, self.base, std::mem::take(&mut self.began));
+        let Some(Step::Run(l)) = self.steps.last_mut() else { unreachable!("a run") };
+        for (resource, mip, to) in began {
+            change(&Touch { resource, mip, mips: 1, to }, lane, at, &mut l[0].before, &mut Vec::new(), base);
+        }
     }
     /// The number the next frame's first step gets.
     pub fn end(&self) -> u64 {
@@ -144,7 +162,7 @@ impl Order {
     /// with that.
     pub fn work(&mut self, number: u32, touches: &[Touch]) -> bool {
         let mut need: Place = 0;
-        let lane = self.lane;
+        let (lane, base) = (self.lane, self.base);
         for t in touches {
             for s in stand(t, lane) {
                 need = need.max(if goes_on(s.now, t.to) { s.since } else { s.last + 1 });
@@ -164,13 +182,13 @@ impl Order {
         }
         for t in touches {
             if t.to.writes() {
-                change(t, lane, place(id, level), &mut levels[level].before);
+                change(t, lane, place(id, level), &mut levels[level].before, &mut self.began, base);
                 continue;
             }
             // What is only read is made readable as early as it can be, for whatever else reads it.
             let at = stand(t, lane).iter().filter(|s| !goes_on(s.now, t.to)).map(|s| if step_of(s.last) == id { (s.last & 0xFFFF) as usize + 1 } else { 0 }).max();
             if let Some(l) = at {
-                change(t, lane, place(id, l), &mut levels[l].before);
+                change(t, lane, place(id, l), &mut levels[l].before, &mut self.began, base);
             }
             for s in stand(t, lane) {
                 s.last = s.last.max(place(id, level));
@@ -199,7 +217,7 @@ impl Order {
         let id = self.base + self.steps.len() as u64 - 1;
         let lane = self.lane;
         let Some(Step::Pass(before, _)) = self.steps.last_mut() else { unreachable!("a pass") };
-        change(t, lane, place(id, 0), before);
+        change(t, lane, place(id, 0), before, &mut self.began, self.base);
     }
 }
 

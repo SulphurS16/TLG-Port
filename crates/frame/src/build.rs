@@ -2,6 +2,7 @@
 
 use crate::device::Device;
 use crate::order::Step;
+use crate::profile::Marks;
 use crate::tape::{Amount, Bound, CONSTANTS, Drawn, Event, PassDone, Start, Tape, Work};
 use gpu::{Buffer, Commands, Load, Pass, Pipeline, Submission};
 use parking_lot::Mutex;
@@ -34,8 +35,8 @@ struct Set<'a> {
 }
 
 impl Device {
-    /// Makes the commands of a tape, after what `subs` holds. Returns how many stops there are in them.
-    pub(crate) fn build(&'static self, t: &mut Tape, subs: &mut Vec<Submission>) -> Result<usize, String> {
+    /// Makes the commands of a tape, after what `subs` holds; `again`: to be run more than once. Returns how many stops there are in them.
+    pub(crate) fn build(&'static self, t: &mut Tape, subs: &mut Vec<Submission>, again: bool, marks: Option<&Marks>) -> Result<usize, String> {
         let mut shares: Vec<Vec<Part>> = vec![Vec::new()];
         let (mut held, mut stops) = (0u32, 0usize);
         for (i, s) in t.order.steps.iter().enumerate() {
@@ -75,12 +76,24 @@ impl Device {
         let (t, w) = (&*t, &work);
         let refused = AtomicU64::new(0);
         self.crew.run(shares.len(), &|i| {
-            let r = self.gpu.commands().map(|mut c| {
+            let r = if again { self.gpu.commands_again() } else { self.gpu.commands() }.map(|mut c| {
                 let mut set = Set::default();
+                if let Some(m) = marks.filter(|_| i == 0) {
+                    m.begin(&mut c);
+                }
                 for p in &shares[i] {
-                    match p {
-                        Part::Run(s) => self.run_work(t, *s, w, &mut c, &mut set),
-                        Part::Draws(s, n, r, first, last) => self.draws(t, *s, *n, r.clone(), *first, *last, &mut c, &mut set, &refused),
+                    let over = match p {
+                        Part::Run(s) => {
+                            self.run_work(t, *s, w, &mut c, &mut set);
+                            Some(*s)
+                        }
+                        Part::Draws(s, n, r, first, last) => {
+                            self.draws(t, *s, *n, r.clone(), *first, *last, &mut c, &mut set, &refused);
+                            last.then_some(*s)
+                        }
+                    };
+                    if let (Some(m), Some(s)) = (marks, over) {
+                        m.end(s, &mut c);
                     }
                 }
                 c.finish()

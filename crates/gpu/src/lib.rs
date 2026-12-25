@@ -12,7 +12,7 @@ mod vk;
 pub use format::{Format, FormatClass};
 pub use rest::{Counts, Due, Rest};
 pub use vk::{
-    BESIDE, Barriers, Buffer, Build, Census, Commands, Extras, Gpu, Image, LagStep, Latency, Mark, MappedRange, Memory, Module, Next, Part, Pass, Pipeline, Present, Presented, Query, Raw, Semaphore, Sleep, Submission, Surface, Swapchain, Texels, Timing, Tree, TreeBuild, TreeSize, Triangles, View, set_again,
+    BESIDE, Barriers, Buffer, Build, Census, Commands, Extras, Gpu, Image, LagStep, Latency, Mark, MappedRange, Memory, Module, Next, Part, Pass, Pipeline, Present, Presented, Query, Raw, Semaphore, Sleep, Submission, Surface, Swapchain, Texels, Timing, Tree, TreeBuild, TreeSize, Triangles, View,
 };
 
 /// What a device can do beyond the base path.

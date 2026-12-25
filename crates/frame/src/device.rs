@@ -1,9 +1,10 @@
 //! What outlives a frame: resources and what they are made of, the memory frames write into, programs, and the running of tapes.
 
 use crate::crew::Crew;
+use crate::profile::{Marks, Profile};
 use crate::programs::{Helpers, Programs};
 use crate::resource::{BufferDesc, Cpu, Resource, Store, TextureDesc, bind, image_desc};
-use crate::tape::{Bound, Tape};
+use crate::tape::{Bound, KINDS, Tape};
 use gpu::{Access, Buffer, Commands, Due, Gpu, Region, Rest, Submission};
 use parking_lot::Mutex;
 use std::any::Any;
@@ -45,6 +46,27 @@ pub struct Stats {
     /// Nanoseconds the device worked on frames it has said the time of.
     pub device_ns: AtomicU64,
     pub device_frames: AtomicU64,
+    /// Nanoseconds a tape of each kind takes the device, and whoever makes its commands and hands them over: the mean of the last ones.
+    pub kinds: [[AtomicU64; 2]; KINDS],
+}
+
+/// Lets a mean go on.
+fn mean(m: &AtomicU64, ns: u64) {
+    let old = m.load(Relaxed);
+    m.store(if old == 0 { ns } else { (old * 15 + ns) / 16 }, Relaxed);
+}
+
+/// The commands of a tape that is run several times.
+pub struct Made {
+    subs: Vec<Submission>,
+    /// Asked by its last run.
+    marks: Option<Marks>,
+    /// The frame's memory it names; its number, and those that end with it.
+    chunks: Vec<u32>,
+    numbers: Vec<u64>,
+    /// The last time it was run.
+    last: u64,
+    kind: u8,
 }
 
 pub struct Device {
@@ -62,7 +84,7 @@ pub struct Device {
     graveyard: Rest<Box<dyn Any + Send>>,
     pub frame: AtomicU64,
     /// Beginnings and ends of frames the device hasn't said the time of yet.
-    times: Mutex<VecDeque<(u32, u32)>>,
+    times: Mutex<VecDeque<(u32, u32, u8)>>,
     pub(crate) zeros: Buffer,
     pub(crate) crew: Crew,
     tapes: Mutex<Vec<Tape>>,
@@ -72,6 +94,7 @@ pub struct Device {
     /// The last submission that gave buffers their first contents: work beside the drawing comes after it.
     uploaded: AtomicU64,
     pub stats: Stats,
+    pub(crate) profile: Mutex<Profile>,
 }
 
 impl Device {
@@ -96,6 +119,7 @@ impl Device {
             running_beside: Mutex::new(()),
             uploaded: AtomicU64::new(0),
             stats: Stats::default(),
+            profile: Mutex::default(),
         };
         let d: &'static Device = Box::leak(Box::new(d));
         let mut c = gpu.commands()?;
@@ -362,13 +386,14 @@ impl Device {
             first = buffers;
         }
         let (draws, passes, work, steps) = t.counts();
-        let stops = self.build(t, &mut subs)?;
+        let marks = self.marks(t);
+        let stops = self.build(t, &mut subs, false, marks.as_ref())?;
         if let Some(a) = begun {
             let mut c = self.gpu.commands()?;
             match self.gpu.query(gpu::Query::Time) {
                 Some(b) => {
                     c.note_time(b);
-                    self.times.lock().push_back((a, b));
+                    self.times.lock().push_back((a, b, t.kind));
                 }
                 None => self.gpu.forget(gpu::Query::Time, a),
             }
@@ -384,9 +409,94 @@ impl Device {
             to.fetch_add(v as u64, Relaxed);
         }
         s.build_ns.fetch_add((t1 - t0).as_nanos() as u64, Relaxed);
+        if let Some(m) = marks {
+            self.asked(m, t.kind, n);
+        }
         s.submit_ns.fetch_add(t1.elapsed().as_nanos() as u64, Relaxed);
+        mean(&s.kinds[t.kind as usize % KINDS][1], t0.elapsed().as_nanos() as u64);
         self.busy.lock().extend(t.chunks.iter().map(|&c| (n, c)));
         Ok(n)
+    }
+
+    /// Makes a tape's commands, to be run several times one after the other: it leaves everything as it finds it (`Recorder::close`). What it names stays until `forget`.
+    pub fn make(&'static self, mut t: Tape) -> Result<Made, String> {
+        let t0 = std::time::Instant::now();
+        for l in t.late.drain(..) {
+            // SAFETY: as in `run`.
+            unsafe { std::ptr::copy_nonoverlapping(l.from, l.to, l.size) };
+        }
+        let (draws, passes, work, steps) = t.counts();
+        let mut subs = Vec::new();
+        let marks = self.marks(&t);
+        let stops = self.build(&mut t, &mut subs, true, marks.as_ref());
+        let m = Made { subs, marks, chunks: std::mem::take(&mut t.chunks), numbers: t.holds.drain(..).chain((t.number != 0).then_some(t.number)).collect(), last: 0, kind: t.kind };
+        t.number = 0;
+        t.clear();
+        self.tapes.lock().push(t);
+        let s = &self.stats;
+        match stops {
+            Ok(n) => {
+                for (to, v) in [(&s.draws, draws), (&s.passes, passes), (&s.work, work), (&s.steps, steps), (&s.stops, n)] {
+                    to.fetch_add(v as u64, Relaxed);
+                }
+                let ns = t0.elapsed().as_nanos() as u64;
+                s.build_ns.fetch_add(ns, Relaxed);
+                mean(&s.kinds[m.kind as usize % KINDS][1], ns);
+                Ok(m)
+            }
+            Err(e) => {
+                self.forget(m);
+                Err(e)
+            }
+        }
+    }
+
+    /// Runs it, after what `before` records for this time. Returns the submission's number.
+    pub fn run_made(&'static self, m: &mut Made, before: impl FnOnce(&mut Commands)) -> Result<u64, String> {
+        let _one = self.running.lock();
+        let t0 = std::time::Instant::now();
+        let mut subs = Vec::with_capacity(m.subs.len() + 3);
+        let mut first = false;
+        if let Some((s, buffers)) = self.take_uploads() {
+            subs.push(s);
+            first = buffers;
+        }
+        let begun = self.gpu.query(gpu::Query::Time);
+        let mut c = self.gpu.commands()?;
+        if let Some(q) = begun {
+            c.note_time(q);
+        }
+        before(&mut c);
+        subs.push(c.finish());
+        subs.extend(m.subs.iter().cloned());
+        if let Some(a) = begun {
+            match self.gpu.query(gpu::Query::Time) {
+                Some(b) => {
+                    let mut c = self.gpu.commands()?;
+                    c.note_time(b);
+                    subs.push(c.finish());
+                    self.times.lock().push_back((a, b, m.kind));
+                }
+                None => self.gpu.forget(gpu::Query::Time, a),
+            }
+        }
+        let n = self.gpu.submit(subs, &[], None)?;
+        if first {
+            self.uploaded.fetch_max(n, AcqRel);
+        }
+        m.last = n;
+        self.stats.submit_ns.fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
+        Ok(n)
+    }
+
+    /// It isn't run any more: what it names may go once the device is through with it.
+    pub fn forget(&self, m: Made) {
+        self.busy.lock().extend(m.chunks.iter().map(|&c| (m.last, c)));
+        if let Some(q) = m.marks.filter(|_| m.last != 0) {
+            self.asked(q, m.kind, m.last);
+        }
+        drop(m.subs);
+        m.numbers.iter().for_each(|&n| self.graveyard.end(n));
     }
 
     /// Runs a tape beside the drawing: everything that is drawn by tapes run from now on comes after it. It comes after nothing but the
@@ -456,11 +566,13 @@ impl Device {
         back.into_iter().for_each(|c| self.give_chunk(c));
         {
             let mut g = self.times.lock();
-            while let Some(&(a, b)) = g.front() {
+            while let Some(&(a, b, kind)) = g.front() {
                 // (The second is there only once the first is.)
                 let Some(y) = self.gpu.answer(gpu::Query::Time, b) else { break };
                 let x = self.gpu.answer(gpu::Query::Time, a).unwrap_or(y);
-                self.stats.device_ns.fetch_add((y.saturating_sub(x) as f64 * self.gpu.caps.timestamps_ns) as u64, Relaxed);
+                let ns = (y.saturating_sub(x) as f64 * self.gpu.caps.timestamps_ns) as u64;
+                self.stats.device_ns.fetch_add(ns, Relaxed);
+                mean(&self.stats.kinds[kind as usize % KINDS][0], ns);
                 self.stats.device_frames.fetch_add(1, Relaxed);
                 g.pop_front();
             }

@@ -6,6 +6,8 @@ use crate::resource::Resource;
 use gpu::{Access, Buffer, Commands, RasterState, Rect, Region, Topology, View, Viewport};
 use std::sync::Arc;
 
+/// Kinds of tapes that are timed apart.
+pub const KINDS: usize = 4;
 /// The most constant buffers a draw or dispatch has.
 pub const CONSTANTS: usize = 20;
 /// The most vertex buffers a draw has.
@@ -35,7 +37,7 @@ impl Bound {
     pub fn key(&self) -> (usize, u32) {
         (self.buffer as usize, self.offset)
     }
-    pub(crate) fn get(&self) -> Option<&Buffer> {
+    pub fn get(&self) -> Option<&Buffer> {
         // SAFETY: kept by the device for as long as a tape can name it.
         unsafe { self.buffer.as_ref() }
     }
@@ -168,6 +170,8 @@ pub struct Tape {
     pub(crate) beside: bool,
     /// Its number among those that name things (`Device::bury`); 0: nothing is in it yet.
     pub(crate) number: u64,
+    /// What it is to its maker, below `KINDS`: how long the device and the making of commands take is noted for each.
+    pub kind: u8,
     /// Numbers of the same kind that end with its own (`Memory`).
     pub(crate) holds: Vec<u64>,
 }
@@ -211,6 +215,7 @@ impl Tape {
         self.blends.clear();
         self.chunks.clear();
         self.late.clear();
+        self.kind = 0;
     }
     /// Draws, passes, pieces of work, and steps they were put into.
     pub fn counts(&self) -> (usize, usize, usize, usize) {

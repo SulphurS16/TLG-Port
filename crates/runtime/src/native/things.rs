@@ -147,8 +147,8 @@ pub struct Copied {
     pub frame: u64,
     pub version: u64,
     pub at: Bound,
-    /// Its numbers are noted for the pictures between (`between`).
-    pub noted: bool,
+    /// Its number among what is noted for the pictures between (`between`), from 1 on; 0: it isn't.
+    pub noted: u32,
     /// Where the engine was told to write its next contents, which isn't where its descriptor points, and the version that was for.
     pub mapped: (u64, u64),
 }
@@ -579,7 +579,7 @@ pub fn sampler(d: &SamplerDesc) -> Result<u32, String> {
 fn buffer(o: Obj) -> Result<Held, String> {
     let desc = js::Resource::of(o).ok_or("a resource of an unknown kind")?;
     let memory = js::memory(o);
-    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, noted: false, mapped: (0, 0) }));
+    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, noted: 0, mapped: (0, 0) }));
     let live = desc.usage == usage::DYNAMIC && desc.bind == bind::SHADER;
     let later = desc.misc & usage::MISC_LATER != 0;
     let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
@@ -646,7 +646,7 @@ fn texture(o: Obj) -> Result<Held, String> {
     };
     r.name.store(js::memory(o), Relaxed);
     let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
-    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, noted: false, mapped: (0, 0) }));
+    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, noted: 0, mapped: (0, 0) }));
     Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, written: AtomicBool::new(written), filled: AtomicBool::new(!later || drawn), live: None, reads, given: Default::default() })
 }
 
