@@ -1,7 +1,7 @@
 //! The game's own time: how long it is told that a frame lasts, and what finds and mends the things that go by the frame instead.
 //!
-//! Each frame the game measures how long the last one took and hands that to its application object (0xd16480), which smooths it, keeps it to 1/20 s
-//! at most and makes whole 1/360 s of it for everything that moves. A detour there asks `begun` first. For tests the game can be told any length
+//! Each frame the game measures how long the last one took and hands that to its application object (0xd16480), which keeps it to 1/20 s at most and
+//! makes the frame's step of it (`steps`). A detour there asks `begun` first. For tests the game can be told any length
 //! (`pretend`): the same scene then plays by its own clock at 30 and at 450 frames a second, however long the frames really take, and whatever
 //! differs goes by the frame. (The method is from another port, `crates/runtime/src/bytime.rs` there.)
 //!
@@ -54,8 +54,9 @@ pub extern "sysv64" fn begun(app: u64, time: f32, dt: f32) -> u64 {
         (t as f32, d as f32)
     } else {
         *CLOCK.lock() = None;
-        (time, dt)
+        (time, crate::steps::begun(dt))
     };
+    crate::shares::begun(dt);
     if ACTIVE.load(Relaxed) {
         frame(last as f32);
     }
@@ -83,10 +84,12 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["play", file] => crate::playing::play(file)?,
         ["track", seconds, name] => crate::track::start(n(seconds)?, name)?,
         ["who"] => crate::track::who(),
+        ["ticks", how] => crate::steps::command(how)?,
+        ["shares", how] => crate::shares::command(how)?,
         ["steps", low, high] => search(n(low)? as u32, n(high)? as u32),
         ["jitter", l @ ..] if !l.is_empty() => pretend(&l.iter().map(|s| n(s)).collect::<Result<Vec<_>, _>>()?),
         [rate] => pretend(&[n(rate)?]),
-        _ => return Err("pretend <rate> | jitter <rate>... | play <file> | track <seconds> <name> | who | steps <low> <high>".into()),
+        _ => return Err("pretend <rate> | jitter <rate>... | play <file> | track <seconds> <name> | who | ticks whole|any | shares on|off|tell | steps <low> <high>".into()),
     }
     Ok(())
 }

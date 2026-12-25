@@ -34,7 +34,7 @@ pub enum Op {
 }
 
 pub fn host_has_sse4a() -> bool {
-    let r = unsafe { std::arch::x86_64::__cpuid(0x8000_0001) };
+    let r = std::arch::x86_64::__cpuid(0x8000_0001);
     r.ecx & (1 << 6) != 0
 }
 

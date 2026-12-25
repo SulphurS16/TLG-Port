@@ -74,8 +74,8 @@
 //! calls of `hksL_loadbuffer` (eboot 0xe7e430) go through
 //! `tlg_lua_loadbuffer`, which hands the compiler `script_fixes`' copy of a
 //! known script (frame-counted timers made time-based), and two fixed 1/30 s
-//! steps per frame - the environment shaders' phases (0xe0f07b) and GPU
-//! particle emission (0xbcb5c9) - take the frame's step instead
+//! steps per frame - the environment shaders' phases (0xe0f07b) and the
+//! custom water's noise (0xbcb5c9) - take the frame's step instead
 //! (`patch_frame_steps`). Applied only when the code bytes are the expected
 //! ones; at 30 fps neither is (TLG_SCRIPT_LOG=1 routes the loads only to log
 //! them).
@@ -130,7 +130,7 @@ pub fn apply(p: &mut Patcher, name: &str) {
     // (Debug: TLG_FRAME_STEPS=0 keeps them at 1/30 s per frame.)
     if !std::env::var("TLG_FRAME_STEPS").is_ok_and(|v| v == "0") {
         match patch_frame_steps(p) {
-            Ok(()) => crate::info!("frame steps: above 30 fps the environment shaders' phases ({name}+{:#x}) and particle emission (+{:#x}) advance by the frame's time, not 1/30 s per frame", ENV_PHASE.0, PARTICLE_EMIT.0),
+            Ok(()) => crate::info!("frame steps: above 30 fps the environment shaders' phases ({name}+{:#x}) and the custom water's noise (+{:#x}) advance by the frame's time, not 1/30 s per frame", ENV_PHASE.0, PARTICLE_EMIT.0),
             Err(e) => crate::warn!("frame steps: {name}: {e}; they advance 1/30 s per frame"),
         }
     }
@@ -138,13 +138,11 @@ pub fn apply(p: &mut Patcher, name: &str) {
     if let Err(e) = patch_begun(p) {
         crate::warn!("the game's time: {name}: {e}");
     }
-    // (Debug: TLG_SLOW_STEPS=0 keeps the game's rounding of slowed steps.)
-    if !std::env::var("TLG_SLOW_STEPS").is_ok_and(|v| v == "0") {
-        match patch_slow_steps(p) {
-            Ok(()) => crate::info!("slow motion: above 30 fps slowed steps are rounded as at 30 fps ({name}+{ROUND_SITE:#x})"),
-            Err(e) => crate::warn!("slow motion: {name}: {e}; above 30 fps slowed steps keep the game's rounding"),
-        }
+    match crate::steps::patch(p) {
+        Ok(()) => crate::info!("the game's step: the mean of the last frames, and its physics takes any length"),
+        Err(e) => crate::warn!("the game's step: {name}: {e}; its movement stays in whole 1/360 s"),
     }
+    crate::shares::patch(p);
     let (w, h) = crate::window::render_size();
     // (A picture wider or taller than 16:9: the game's interface keeps a
     // 16:9 area in its middle.)
@@ -176,19 +174,6 @@ pub fn apply(p: &mut Patcher, name: &str) {
             Ok(()) => crate::info!("foot pins: Trico's bone lookup at {name}+{PINS_SITE:#x} checked for a missing skeleton"),
             Err(e) => crate::warn!("foot pins: {name}: {e}; not patched"),
         }
-    }
-    let sixty = crate::pacing::frame_cap() == crate::config::FrameCap::Fps60;
-    match find_step(p) {
-        Ok(a) => {
-            STEP_ADDR.store(a, Ordering::Relaxed);
-            if sixty {
-                p.image[STEP_CONSTS..STEP_CONSTS + 12].copy_from_slice(&step_bytes(true));
-                STEP_60.store(true, Ordering::Relaxed);
-                crate::info!("frame rate: up to 60 fps; the game's time step snaps to 1/60 s near it instead of 1/30 s ({name}+{STEP_CONSTS:#x})");
-            }
-        }
-        Err(e) if sixty => crate::warn!("time step: {name}: {e}; 60 fps unavailable (the game's own limit applies)"),
-        Err(e) => crate::info!("time step: {name}: {e} (60 fps would be unavailable)"),
     }
     crate::menu_patches::apply(p, name);
     crate::pc_prompts::apply(p, name);
@@ -452,71 +437,6 @@ fn patch_render_size(p: &mut Patcher, w: u32, h: u32) -> Result<Option<u64>, Str
     p.image[HEAP_NEO_LEA + 3..HEAP_NEO_LEA + 7].copy_from_slice(&((size - HEAP_BASE) as u32).to_le_bytes());
     crate::mem::add_dmem(size - HEAP_BASE);
     Ok(Some(size))
-}
-
-/// The title's frame time step (eboot 0xd16480, called by the frame update
-/// at 0xdd48f7): the measured real time, smoothed (0.8-1.25x through an
-/// error accumulator), clamped to the minimum frame rate (1/20 s) and scaled
-/// by the game speed; while the Havok world exists a step between 0.031667
-/// and 0.035 s is snapped to exactly 1/30 s, then filtered and rounded down
-/// to 1/360 s (floor(t * 360 + 0.1) / 360). The snap keeps the step exact at
-/// the game's 30 fps limit; at the 60 fps limit it moves to 1/60 s (0.015833
-/// to 0.0175 s) - without it a 1/60 s step a little short rounds down to
-/// 1/72 s. Between the two rates the step is real time either way. These
-/// are the snap's three constants (upper bound, step, lower bound) at
-/// 0x14f17f8, read only by the instructions in `STEP_SITES`.
-const STEP_CONSTS: usize = 0x14f17f8;
-const SNAP_30: [u32; 3] = [0x3d0f5c29, 0x3d088889, 0x3d01b4e8]; // 0.035, 1/30, 0.031666666
-const SNAP_60: [u32; 3] = [0x3c8f5c29, 0x3c888889, 0x3c81b4e8]; // 0.0175, 1/60, 0.015833333
-const STEP_SITES: [(usize, &[u8]); 3] = [
-    (0xd165e2, &[0xC5, 0xFA, 0xC2, 0x15, 0x0D, 0xB2, 0x7D, 0x00, 0x01]), // vcmpltss xmm2,xmm0,[14F17F8h]
-    (0xd165eb, &[0xC5, 0xFA, 0x10, 0x1D, 0x09, 0xB2, 0x7D, 0x00]),       // vmovss xmm3,[14F17FCh]
-    (0xd165ff, &[0xC5, 0xFA, 0x10, 0x1D, 0xF9, 0xB1, 0x7D, 0x00]),       // vmovss xmm3,[14F1800h]
-];
-
-/// The loaded snap constants (0: the executable's step code is not the
-/// expected one), and whether they snap to 1/60 s.
-static STEP_ADDR: AtomicU64 = AtomicU64::new(0);
-static STEP_60: AtomicBool = AtomicBool::new(false);
-
-fn step_bytes(sixty: bool) -> [u8; 12] {
-    let mut b = [0u8; 12];
-    for (i, v) in (if sixty { SNAP_60 } else { SNAP_30 }).iter().enumerate() {
-        b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
-    }
-    b
-}
-
-/// The snap constants' address when the step code and its constants are
-/// the expected ones.
-fn find_step(p: &Patcher) -> Result<u64, String> {
-    if let Some((off, _)) = STEP_SITES.iter().find(|(off, b)| p.image.get(*off..*off + b.len()) != Some(*b)) {
-        return Err(format!("unexpected code at +{off:#x} (not update 01.03?)"));
-    }
-    if p.image.get(STEP_CONSTS..STEP_CONSTS + 12) != Some(&step_bytes(false)[..]) {
-        return Err("unexpected time-step constants".into());
-    }
-    Ok(p.base + STEP_CONSTS as u64)
-}
-
-/// Snaps the game's time step to 1/60 s (`sixty`) or 1/30 s near that rate
-/// from the next frame on; false where that is not possible (the
-/// executable's step code is not the expected one: it stays at 1/30 s).
-pub fn set_step_60(sixty: bool) -> bool {
-    if STEP_60.load(Ordering::Relaxed) == sixty {
-        return true;
-    }
-    let a = STEP_ADDR.load(Ordering::Relaxed);
-    if a == 0 {
-        return false;
-    }
-    if let Err(e) = crate::debug_mem::write_guest(a, &step_bytes(sixty)) {
-        crate::warn!("time step: {e}");
-        return false;
-    }
-    STEP_60.store(sixty, Ordering::Relaxed);
-    crate::info!("time step: snapped to 1/{} s near that frame rate from now on", if sixty { 60 } else { 30 });
-    true
 }
 
 /// Mouse-look data next to the module: pending pitch and yaw change
@@ -1036,9 +956,9 @@ const APP_PTR: u64 = 0x59a1b40;
 const APP_STEP: i32 = 0x19c;
 /// Effects that advance a fixed 1/30 s per frame (LOG: The scripts'
 /// frame-counted timers): the environment shaders' twelve phases
-/// (`_default_env_cs`: phase += rate x speed / 30) and the GPU particle
-/// systems' emission (count = rate / 30 + carry). Above 30 fps they take the
-/// frame's step instead; both constants are 1/30.
+/// (`_default_env_cs`: phase += rate x speed / 30) and the random waves of
+/// the custom water (count = frequency / 30 + carry). Above 30 fps they take
+/// the frame's step instead; both constants are 1/30.
 const ENV_PHASE: (usize, &[u8], usize) = (0xe0f07b, &[0xC5, 0xF2, 0x59, 0x0D, 0xC9, 0x2A, 0x6E, 0x00], 0x14f1b4c); // vmulss xmm1,xmm1,[1/30]
 const PARTICLE_EMIT: (usize, &[u8], usize) = (0xbcb5c9, &[0xC5, 0xFA, 0x10, 0x05, 0xCB, 0x5A, 0x92, 0x00], 0x14f109c); // vmovss xmm0,[1/30]
 
@@ -1088,67 +1008,16 @@ fn patch_frame_steps(p: &mut Patcher) -> Result<(), String> {
         a.jmp(base + (off + bytes.len()) as u64)
     };
     p.detour(ENV_PHASE.0, ENV_PHASE.1, |a, _| with_step(a, ENV_PHASE, &|a, m| a.vmulss(xmm1, xmm1, m)))?;
-    p.detour(PARTICLE_EMIT.0, PARTICLE_EMIT.1, |a, _| with_step(a, PARTICLE_EMIT, &|a, m| a.vmovss(xmm0, m)))?;
+    // (A frame longer than 1/30 s adds the rest of its share itself.)
+    let most = base + PARTICLE_EMIT.2 as u64;
+    p.detour(PARTICLE_EMIT.0, PARTICLE_EMIT.1, |a, _| {
+        with_step(a, PARTICLE_EMIT, &|a, m| {
+            a.vmovss(xmm0, m)?;
+            a.mov(rax, most)?;
+            a.vminss(xmm0, xmm0, dword_ptr(rax))
+        })
+    })?;
     Ok(())
-}
-
-/// The world step's rounding in the title's frame step (eboot 0xd1664a,
-/// after the snap and the filter: floor(t x 360 + 0.1) / 360 into the
-/// world's [39c] and the app's [19c]). Slowed by a game speed s, the step at
-/// 30 fps is s/30, rounded to floor(12 s + 0.1) / 360: the PS4's slow motion
-/// runs at floor(12 s + 0.1) / 12 of real time (s = 0.1: 1/12). Above 30 fps
-/// the same 1/360 s rounds the shorter step further down: at 60 fps s = 0.1
-/// gives floor(0.7) = 0 and the game stops (the collapsing bridge, issues
-/// #17 and #22), slow motion at 0.15-0.3 ran slower than on a PS4. With
-/// `FRAME_STEPS` on (a limit other than the game's) and s below 1 the step
-/// runs at t x floor(12 s + 0.1) / (12 s): the PS4's rate at any frame rate
-/// (at an exact 30 fps the same value). It stays whole 1/360 s ticks, as
-/// every step of the game's is: the remainder carries to the next frame
-/// (`SLOW_STATE`; s = 0.25 at 60 fps: 1 and 2 ticks in turn). The boy's
-/// physics needs whole ticks: with 1/720 s steps (0.8.2) his jump in slow
-/// motion rose a quarter as high and Trico missed him at the Pit's
-/// collapsing passage (#17). Frames without a tick lose presses that start
-/// on them, so the frame-rate limit stays at or below the slowed ticks
-/// (`slowed_tick_rate`): below s = 0.158 it is 30 fps and the game's own
-/// steps run (`FRAME_STEPS` off). A frame without a tick (a limit's change
-/// takes a frame) adds its intended step to the game's catch-up sum (the
-/// app's +1a4) as the game's own update after the site does on the others
-/// (it skips steps of 0). At full speed above 30 fps the step is carried in
-/// whole ticks the same way: rounding each frame down lost up to a tick a
-/// frame, more than the game's catch-up (1.25x at most) can win back, so
-/// without a limit at 116-119, 156-179 and 237-359 fps the game ran slower
-/// than real time. At the game's own limit, the game's rounding.
-const ROUND_SITE: usize = 0xd1664a;
-const ROUND_BYTES: [u8; 30] = [
-    0xC5, 0xFA, 0x59, 0x05, 0xBE, 0xB1, 0x7D, 0x00, // vmulss xmm0,xmm0,[14F1810h] (360)
-    0xC5, 0xFA, 0x58, 0x05, 0xBA, 0xB1, 0x7D, 0x00, // vaddss xmm0,xmm0,[14F1814h] (0.1)
-    0xC4, 0xE3, 0x79, 0x0A, 0xC0, 0x09, // vroundss xmm0,xmm0,xmm0,9 (floor)
-    0xC5, 0xFA, 0x59, 0x05, 0xB0, 0xB1, 0x7D, 0x00, // vmulss xmm0,xmm0,[14F1818h] (1/360)
-];
-const ROUND_CONSTS: usize = 0x14f1810;
-/// The app object's game speed (1.0 unless slowed).
-const APP_SPEED: i32 = 0x1b8;
-/// The app object's frame time (the measured one, before the speed), its
-/// scale, and the catch-up sum the step function keeps of the intended
-/// steps less the steps taken (clamped to -1..1).
-const APP_DT: i32 = 0x190;
-const APP_SCALE: i32 = 0x1b0;
-const APP_CATCH_UP: i32 = 0x1a4;
-/// The app object's pointer (absolute) once the slowed steps are patched.
-static SLOW_APP_PTR: AtomicU64 = AtomicU64::new(0);
-
-/// In slow motion above 30 fps the game's ticks a second (30 x floor(12 s +
-/// 0.1), as on the PS4; s = 0.1: 30), None at full speed or before the game
-/// runs. The frame-rate limit stays at or below it
-/// (`videoout::flip_rate_in_force`): with fewer ticks than frames some
-/// frames take none, and a press that starts on such a frame is lost (the
-/// boy did not jump; on a PS4 every frame takes a tick).
-pub fn slowed_tick_rate() -> Option<u32> {
-    if SLOW_APP_PTR.load(Ordering::Relaxed) == 0 {
-        return None;
-    }
-    let s = app_f32(APP_SPEED)?;
-    (s > 0.0 && s < 1.0).then(|| 30 * (12.0 * s + 0.1).floor().max(1.0) as u32)
 }
 
 /// The game's step of its latest frame (seconds of game time; the
@@ -1161,12 +1030,9 @@ pub fn frame_step() -> Option<f32> {
 fn app_f32(off: i32) -> Option<f32> {
     // (The app object last found readable: the game makes it once.)
     static APP: AtomicU64 = AtomicU64::new(0);
-    let at = match SLOW_APP_PTR.load(Ordering::Relaxed) {
-        0 => match BASE.load(Ordering::Relaxed) {
-            0 => return None,
-            b => b + APP_PTR,
-        },
-        a => a,
+    let at = match BASE.load(Ordering::Relaxed) {
+        0 => return None,
+        b => b + APP_PTR,
     };
     // SAFETY: the module's data (the patched image's).
     let app = unsafe { std::ptr::read_volatile(at as *const u64) };
@@ -1185,18 +1051,6 @@ fn app_f32(off: i32) -> Option<f32> {
     // process's life).
     Some(unsafe { std::ptr::read_volatile((app + off as u64) as *const f32) })
 }
-
-/// The slowed step's carried fraction of a 1/360 s tick, then the constants
-/// the detour reads: 360, 0.001 (a whole tick despite float error), 1/360,
-/// 1, -1.
-static SLOW_STATE: [AtomicU32; 6] = [
-    AtomicU32::new(0),
-    AtomicU32::new(360.0f32.to_bits()),
-    AtomicU32::new(0.001f32.to_bits()),
-    AtomicU32::new((1.0f32 / 360.0).to_bits()),
-    AtomicU32::new(1.0f32.to_bits()),
-    AtomicU32::new((-1.0f32).to_bits()),
-];
 
 /// The step function's beginning (`vmovss [rdi+18Ch], xmm0`: the clock; xmm1: how long the last frame took; rdi: the application).
 const BEGUN_SITE: usize = 0xd16480;
@@ -1222,87 +1076,6 @@ fn patch_begun(p: &mut Patcher) -> Result<(), String> {
         a.add_instruction(*ins)?;
         a.jmp(next)
     })?;
-    Ok(())
-}
-
-fn patch_slow_steps(p: &mut Patcher) -> Result<(), String> {
-    use iced_x86::code_asm::*;
-    if p.image.get(ROUND_SITE..ROUND_SITE + ROUND_BYTES.len()) != Some(&ROUND_BYTES[..]) {
-        return Err(format!("unexpected code at +{ROUND_SITE:#x} (not update 01.03?)"));
-    }
-    let consts = [360.0f32, 0.1, 1.0 / 360.0].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
-    if p.image.get(ROUND_CONSTS..ROUND_CONSTS + 12) != Some(&consts[..]) {
-        return Err(format!("unexpected rounding constants at +{ROUND_CONSTS:#x}"));
-    }
-    let base = p.base;
-    let back = base + (ROUND_SITE + ROUND_BYTES.len()) as u64;
-    p.detour(ROUND_SITE, &ROUND_BYTES[..8], |a, _| {
-        // xmm0: the filtered step; rdi: the app object; rax: the world.
-        // xmm1-xmm3, rcx and the flags are written before they are read
-        // again after the site.
-        let mut game = a.create_label();
-        let mut whole = a.create_label();
-        a.mov(rcx, &FRAME_STEPS as *const _ as u64)?;
-        a.cmp(byte_ptr(rcx), 0)?;
-        a.je(game)?;
-        a.vmovss(xmm1, dword_ptr(rdi + APP_SPEED))?;
-        a.vxorps(xmm2, xmm2, xmm2)?;
-        a.vcomiss(xmm1, xmm2)?;
-        // (s <= 0, or not a number.)
-        a.jbe(game)?;
-        // (Full speed: the step as it is, in whole ticks.)
-        a.mov(ecx, 1.0f32.to_bits())?;
-        a.vmovd(xmm2, ecx)?;
-        a.vcomiss(xmm1, xmm2)?;
-        a.jae(whole)?;
-        a.mov(ecx, 12.0f32.to_bits())?;
-        a.vmovd(xmm2, ecx)?;
-        a.vmulss(xmm1, xmm1, xmm2)?;
-        a.mov(ecx, 0.1f32.to_bits())?;
-        a.vmovd(xmm2, ecx)?;
-        a.vaddss(xmm2, xmm1, xmm2)?;
-        a.vroundss(xmm2, xmm2, xmm2, 9)?;
-        a.vdivss(xmm2, xmm2, xmm1)?;
-        a.vmulss(xmm0, xmm0, xmm2)?;
-        // Whole ticks: the step and the carried fraction in ticks, rounded
-        // down; what is left carries over.
-        a.set_label(&mut whole)?;
-        a.mov(rcx, SLOW_STATE.as_ptr() as u64)?;
-        a.vmulss(xmm0, xmm0, dword_ptr(rcx + 4))?;
-        a.vaddss(xmm0, xmm0, dword_ptr(rcx))?;
-        a.vaddss(xmm2, xmm0, dword_ptr(rcx + 8))?;
-        a.vroundss(xmm2, xmm2, xmm2, 9)?;
-        a.vsubss(xmm3, xmm0, xmm2)?;
-        a.vmovss(dword_ptr(rcx), xmm3)?;
-        a.vmulss(xmm0, xmm2, dword_ptr(rcx + 12))?;
-        // No tick this frame: the game's catch-up update skips a step of 0,
-        // so it is made here as the game makes it (the sum less the step,
-        // here 0, plus the intended one; only below a frame time of 1 s).
-        a.vxorps(xmm1, xmm1, xmm1)?;
-        a.vcomiss(xmm2, xmm1)?;
-        a.ja(back)?;
-        a.vmovss(xmm1, dword_ptr(rdi + APP_DT))?;
-        a.vcomiss(xmm1, dword_ptr(rcx + 16))?;
-        a.jae(back)?;
-        a.vmulss(xmm1, xmm1, dword_ptr(rdi + APP_SCALE))?;
-        a.vmulss(xmm1, xmm1, dword_ptr(rdi + APP_SPEED))?;
-        a.vaddss(xmm1, xmm1, dword_ptr(rdi + APP_CATCH_UP))?;
-        a.vminss(xmm1, xmm1, dword_ptr(rcx + 16))?;
-        a.vmaxss(xmm1, xmm1, dword_ptr(rcx + 20))?;
-        a.vmovss(dword_ptr(rdi + APP_CATCH_UP), xmm1)?;
-        a.jmp(back)?;
-        a.set_label(&mut game)?;
-        // (The game's own limit: nothing carries over.)
-        a.mov(rcx, SLOW_STATE.as_ptr() as u64)?;
-        a.mov(dword_ptr(rcx), 0)?;
-        a.mov(rcx, base + ROUND_CONSTS as u64)?;
-        a.vmulss(xmm0, xmm0, dword_ptr(rcx))?;
-        a.vaddss(xmm0, xmm0, dword_ptr(rcx + 4))?;
-        a.vroundss(xmm0, xmm0, xmm0, 9)?;
-        a.vmulss(xmm0, xmm0, dword_ptr(rcx + 8))?;
-        a.jmp(back)
-    })?;
-    SLOW_APP_PTR.store(base + APP_PTR, Ordering::Relaxed);
     Ok(())
 }
 

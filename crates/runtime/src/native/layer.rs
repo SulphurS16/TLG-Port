@@ -7,7 +7,7 @@ use super::js::{Compute, Dimension, Graphics, Obj, Slots};
 use super::patch::{inside, own, rd, within, wr};
 use super::things::{self, Coded, Held, Shown, What};
 use crate::hle::libs::videoout;
-use super::{flow, frames, js, look, upscaling, usable};
+use super::{flow, frames, js, look, told, upscaling, usable};
 use frame::{Bound, Draw, Program, Recorder, Resource, Targets, Uses, VERTICES, bind};
 use gpu::{Format, Region, View};
 use parking_lot::Mutex;
@@ -245,8 +245,9 @@ impl Layer {
         }
     }
 
-    /// The contents of a buffer of constants as they are now, copied once for each content and recording.
-    fn constant(&mut self, o: Obj) -> Result<Bound, String> {
+    /// The contents of a buffer of constants as they are now, copied once for each content and recording. `told`: with numbers in it that count by the
+    /// frame.
+    fn constant(&mut self, o: Obj, told: Option<&'static told::Block>) -> Result<Bound, String> {
         let h = held(o)?;
         let version = js::version(o);
         // SAFETY: only this recording touches it.
@@ -260,8 +261,15 @@ impl Layer {
                 c.mapped = (0, 0);
             }
             let from = if c.mapped.0 != 0 { c.mapped.0 } else { js::contents(o) };
+            let size = h.desc.width.min(65536);
             // SAFETY: the engine's memory for this buffer, as long as it says.
-            c.at = unsafe { self.rec.constants(from as *const u8, h.desc.width.min(65536)) }.ok_or("no memory for constants")?;
+            c.at = unsafe {
+                match told.and_then(|t| t.told(from as *const u8, size as usize)) {
+                    Some(b) => self.rec.constants(b.as_ptr() as *const u8, size),
+                    None => self.rec.constants(from as *const u8, size),
+                }
+            }
+            .ok_or("no memory for constants")?;
             (c.frame, c.version) = (self.number, version);
         }
         Ok(c.at)
@@ -317,8 +325,15 @@ impl Layer {
             *w = if i % 2 == 0 { *w & 0xFFFF_0000 | n } else { *w & 0xFFFF | n << 16 };
         }
         for c in &shader.constants {
+            if c.slot == shaders::NUMBERS {
+                let b = told::block(coded.numbers);
+                // SAFETY: a block of our own.
+                let at = unsafe { self.rec.constants(b.as_ptr() as *const u8, c.bytes) }.ok_or("no memory for constants")?;
+                self.constants.push(at);
+                continue;
+            }
             let o = bound(s.constants, c.slot).ok_or_else(|| format!("{}: no constants in slot {}", p.name, c.slot))?;
-            let at = self.constant(o)?;
+            let at = self.constant(o, coded.told.iter().find(|t| t.0 == c.slot).map(|t| t.1))?;
             self.constants.push(at);
         }
         Ok(p)
@@ -635,7 +650,7 @@ impl Layer {
                     Ok(())
                 }
                 None => {
-                    let c = self.constant(from)?;
+                    let c = self.constant(from, None)?;
                     self.rec.fill_buffer(x, 0, c);
                     Ok(())
                 }

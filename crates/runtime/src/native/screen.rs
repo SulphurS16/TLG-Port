@@ -287,10 +287,18 @@ fn fit_rect(sw: u32, sh: u32, dw: u32, dh: u32) -> (i32, i32, i32, i32) {
 
 // --- Pictures for tests ---------------------------------------------------------------------------------------------------------
 
-/// A picture asked for (`shot <name>`), and a series of one frame after another (`shots <name> <n>`): name, how many are left, the next
-/// one's number.
+/// A picture asked for (`shot <name>`), and a series of them (`shots <name> <n> [every]`).
 pub static SHOT_REQUEST: Mutex<Option<String>> = Mutex::new(None);
-pub static SHOT_SERIES: Mutex<Option<(String, u32, u32)>> = Mutex::new(None);
+pub static SHOT_SERIES: Mutex<Option<Series>> = Mutex::new(None);
+
+/// A picture of every so many frames.
+pub struct Series {
+    pub name: String,
+    pub left: u32,
+    pub every: u32,
+    /// Frames gone by.
+    pub frame: u32,
+}
 
 /// A picture of a frame on its way to a file.
 pub struct Shot {
@@ -307,10 +315,14 @@ pub struct Shot {
 pub fn shots(l: &mut Layer, picture: &'static Resource, hdr: bool) -> Vec<Shot> {
     let mut names: Vec<String> = SHOT_REQUEST.lock().take().into_iter().collect();
     let mut series = SHOT_SERIES.lock();
-    if let Some((name, left, next)) = series.as_mut() {
-        names.push(format!("{name}_{next}"));
-        (*left, *next) = (*left - 1, *next + 1);
-        if *left == 0 {
+    if let Some(s) = series.as_mut() {
+        if s.frame % s.every == 0 {
+            names.push(format!("{}_{}", s.name, s.frame / s.every));
+            s.left -= 1;
+        }
+        s.frame += 1;
+        if s.left == 0 {
+            crate::info!("shots {}: all taken", s.name);
             *series = None;
         }
     }

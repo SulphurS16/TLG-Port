@@ -1,7 +1,7 @@
 //! From descriptors in registers to slots: what each resource access of a program's code refers to.
 
 use crate::program::{Program, ResourceKind, STRUCTURE, usage};
-use crate::{Dim, Num, Options, region};
+use crate::{Dim, NUMBERS, Num, Options, region};
 use gcn::analysis::{Plan, Prov, Ptr, ResKind};
 use gcn::{Enc, Inst};
 use std::collections::HashMap;
@@ -231,6 +231,9 @@ pub(crate) fn map(p: &Program, code: &[Inst], plan: &Plan, o: &Options) -> Resul
         }
         let Slot::Entry(k) = entry(&mut m, EntryKind::Counter, slot, 0) else { unreachable!() };
         m.counters.insert(i.pc, k);
+    }
+    if !o.numbers.is_empty() {
+        m.constants.push(Constants { slot: NUMBERS, binding: reg.constant + m.constants.len() as u32, bytes: (o.numbers.len() as u32 * 4).next_multiple_of(16) });
     }
     if m.table.len() as u32 > reg.words * 2 {
         return Err(format!("{} table entries, room for {}", m.table.len(), reg.words * 2));

@@ -18,6 +18,7 @@ pub mod pixels;
 pub mod screen;
 pub mod things;
 pub mod tiling;
+pub mod told;
 pub mod upscaling;
 pub mod view;
 pub mod watching;

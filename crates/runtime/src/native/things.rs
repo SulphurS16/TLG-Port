@@ -333,6 +333,9 @@ pub struct Coded {
     pub program: &'static Arc<Program>,
     /// What it is to us, if anything (`upscaling`).
     pub role: super::upscaling::Role,
+    /// Its blocks of constants with numbers that count by the frame, by slot, and such numbers of its own (`told`).
+    pub told: Vec<(u8, &'static super::told::Block)>,
+    pub numbers: &'static [shaders::Number],
     forms: Mutex<Vec<((u128, u16), &'static Arc<Program>)>>,
     /// The numbers of the samplers that stand in the program itself.
     samplers: OnceLock<Vec<u32>>,
@@ -707,8 +710,10 @@ fn program(o: Obj) -> Result<Coded, String> {
     };
     let d = device();
     let sum = name_of(file);
-    let program = d.program(&format!("{stage}_{sum:016x}"), file, d.options());
-    Ok(Coded { program, role: super::upscaling::role(sum), forms: Mutex::new(Vec::new()), samplers: OnceLock::new() })
+    let told = super::told::blocks(file);
+    let numbers = super::told::numbers(&told);
+    let program = d.program(&format!("{stage}_{sum:016x}"), file, shaders::Options { numbers, ..d.options() });
+    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, forms: Mutex::new(Vec::new()), samplers: OnceLock::new() })
 }
 
 /// What a program's file is called in notes; tools find its real name by it (`re/names.py`).

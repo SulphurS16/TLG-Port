@@ -16,6 +16,8 @@ pub struct Memory {
     /// The index of each entry of the stage's table.
     pub entries: Vec<Word>,
     constants: Vec<Word>,
+    /// `Options::numbers`, as they were at the program's start.
+    pub numbers: Vec<Word>,
     /// The program's own constants as an array, for places it works out.
     own: Word,
     /// The table of buffers as the program reads them, and as it writes them: the variable and the type of its elements.
@@ -91,6 +93,14 @@ pub fn begin(tr: &mut T, code: &[Inst]) {
         let block = tr.block(rows);
         let v = tr.bound(block, StorageClass::Uniform, SET_CONSTANTS, c.binding);
         tr.memory.constants.push(v);
+    }
+    if let Some(k) = tr.map.constants.iter().position(|c| c.slot == crate::NUMBERS) {
+        for n in 0..tr.o.numbers.len() as u32 {
+            let at = tr.u(n * 4);
+            let v = load(tr, Reached::Constants(k), at);
+            let v = tr.as_f(v);
+            tr.memory.numbers.push(v);
+        }
     }
     if tr.map.of.iter().any(|s| matches!(s, Slot::Embedded(_))) {
         let words: Vec<Word> = tr.p.embedded.iter().map(|&w| tr.u(w)).collect();

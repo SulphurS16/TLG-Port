@@ -647,7 +647,8 @@ pub fn vector(tr: &mut T, i: &Inst) -> R<()> {
                     times_plus(tr, a, b, c)
                 }
                 0x120 | 0x121 => {
-                    let k = tr.f(f32::from_bits(i.lit.unwrap_or(0)));
+                    let k = i.lit.unwrap_or(0);
+                    let k = tr.number(i, k).unwrap_or_else(|| tr.f(f32::from_bits(k)));
                     if v.op == 0x120 { times_plus(tr, a, k, b) } else { times_plus(tr, a, b, k) }
                 }
                 0x141 => {

@@ -27,6 +27,25 @@ pub fn sum(code: &[u8]) -> u32 {
     code.iter().take(CHECKED).fold(0x811C_9DC5u32, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193))
 }
 
+/// Makes the code in [lo, hi) of the game's module use the word or pointer at `to` wherever it names `from`; how often it did. (From the owner's
+/// another port.)
+pub fn redirect(p: &mut crate::patch::Patcher, lo: u32, hi: u32, from: u64, to: u64) -> usize {
+    use iced_x86::{Decoder, DecoderOptions};
+    let code = p.image[lo as usize..hi as usize].to_vec();
+    let mut dec = Decoder::with_ip(64, &code, p.base + lo as u64, DecoderOptions::NONE);
+    let mut n = 0;
+    while dec.can_decode() {
+        let i = dec.decode();
+        if !i.is_invalid() && i.is_ip_rel_memory_operand() && i.ip_rel_memory_address() == p.base + from {
+            let at = (i.ip() - p.base) as usize + dec.get_constant_offsets(&i).displacement_offset();
+            let d = i32::from_le_bytes(p.image[at..at + 4].try_into().unwrap()) + (to as i64 - from as i64) as i32;
+            p.image[at..at + 4].copy_from_slice(&d.to_le_bytes());
+            n += 1;
+        }
+    }
+    n
+}
+
 /// Puts the tables' functions in, all or none: half a takeover is worse than none.
 pub fn install(p: &mut crate::patch::Patcher, tables: &[Vec<Replace>]) -> Result<usize, String> {
     let all = || tables.iter().flatten();

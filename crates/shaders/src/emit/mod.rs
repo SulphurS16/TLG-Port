@@ -597,18 +597,29 @@ impl T<'_> {
         self.r.v[r as usize & 255] = v;
     }
 
+    /// What stands for a number in the program's instructions, if it is one that is read from the port's block (`Options::numbers`).
+    pub fn number(&self, i: &Inst, bits: u32) -> Option<Word> {
+        let k = self.o.numbers.iter().position(|n| n.bits == bits && (n.only.is_empty() || n.only == i.name()))?;
+        self.memory.numbers.get(k).copied()
+    }
     /// The value of a source operand.
     pub fn operand(&mut self, i: &Inst, op: u16) -> R<Word> {
         Ok(match op {
             0..=127 => self.s(op as u32),
             128..=192 => self.u(op as u32 - 128),
             193..=208 => self.u((192 - op as i32) as u32),
-            240..=247 => self.f([0.5, -0.5, 1.0, -1.0, 2.0, -2.0, 4.0, -4.0][op as usize - 240]),
+            240..=247 => {
+                let k = [0.5f32, -0.5, 1.0, -1.0, 2.0, -2.0, 4.0, -4.0][op as usize - 240];
+                self.number(i, k.to_bits()).unwrap_or_else(|| self.f(k))
+            }
             OP_SCC => {
                 let (s, one, zero) = (self.scc(), self.u(1), self.u(0));
                 self.make(self.t.u, Op::Select, &[s, one, zero])
             }
-            OP_LITERAL => self.u(i.lit.unwrap_or(0)),
+            OP_LITERAL => {
+                let k = i.lit.unwrap_or(0);
+                self.number(i, k).unwrap_or_else(|| self.u(k))
+            }
             OP_VGPR0..=511 => self.v((op - OP_VGPR0) as u32),
             _ => return Err(format!("{:#x}: {} reads {}", i.pc, i.name(), gcn::operand_name(op, i.lit))),
         })

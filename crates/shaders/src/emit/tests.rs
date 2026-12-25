@@ -195,6 +195,25 @@ fn a_denormal_comes_through_a_typed_read_untouched() {
 }
 
 #[test]
+fn numbers_of_the_ports_own() {
+    // v_madmk_f32 v3, v1, 0.6, v1; v_mul_f32 v3, 0.6, v3; v_add_f32 v3, 0.5, v3
+    let point6 = 0.6f32.to_bits();
+    let code = [vop2(0x20, 3, V + 1, 1), point6, vop2(8, 3, 255, 3), point6, vop2(3, 3, 240, 3)];
+    let p = reads_and_writes(FLOAT1, FLOAT1, &between(1, &code));
+    let holds = |m: &Module, v: f32| m.all(Op::Constant).iter().any(|w| w[2] == v.to_bits());
+    let (s, m) = Module::of(&p, &Options::default());
+    assert!(s.constants.is_empty() && holds(&m, 0.6) && holds(&m, 0.5));
+    // Only the product's: the sum of products keeps its own.
+    static ONE: [crate::Number; 2] = [crate::Number { bits: 0x3F00_0000, only: "" }, crate::Number { bits: 0x3F19_999A, only: "v_mul_f32" }];
+    let (s, m) = Module::of(&p, &Options { numbers: &ONE, ..Options::default() });
+    assert_eq!(s.constants.iter().map(|c| (c.slot, c.binding, c.bytes)).collect::<Vec<_>>(), [(crate::NUMBERS, 0, 16)]);
+    assert!(holds(&m, 0.6) && !holds(&m, 0.5));
+    static BOTH: [crate::Number; 1] = [crate::Number { bits: 0x3F19_999A, only: "" }];
+    let (_, m) = Module::of(&p, &Options { numbers: &BOTH, ..Options::default() });
+    assert!(!holds(&m, 0.6) && holds(&m, 0.5));
+}
+
+#[test]
 fn converted_slots_go_through_their_format() {
     let p = reads_and_writes(FLOAT2, FLOAT1, &between(2, &[vop2(3, 3, V + 1, 2)]));
     let o = Options { texels: 1, rw_texels: 1, ..Options::default() };

@@ -41,8 +41,10 @@ mod pc_settings;
 mod playing;
 mod png;
 mod script_fixes;
+mod shares;
 mod sizes;
 mod sse4a;
+mod steps;
 mod thread;
 mod title_patches;
 mod track;
@@ -296,7 +298,7 @@ fn single_instance() -> bool {
 /// them may never run), but most likely stops with an error later.
 fn cpu_check() {
     // (MOVBE: CPUID leaf 1, ECX bit 22.)
-    let movbe = unsafe { core::arch::x86_64::__cpuid(1) }.ecx >> 22 & 1 != 0;
+    let movbe = core::arch::x86_64::__cpuid(1).ecx >> 22 & 1 != 0;
     let need = [
         ("AVX", std::arch::is_x86_feature_detected!("avx")),
         ("BMI1", std::arch::is_x86_feature_detected!("bmi1")),
@@ -408,11 +410,12 @@ pub fn run_line(line: &str) {
                 Ok(())
             }
             "shots" => {
-                // shots <name> <n>: screenshots of n consecutive flips
-                // (shot_<name>_0.png...): frame-to-frame comparisons.
+                // shots <name> <n> [every]: screenshots of n frames, one
+                // after another or every so many (shot_<name>_0.png...).
                 let name: String = parts.next().unwrap_or("x").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
-                let n = parts.next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(2).clamp(1, 16);
-                *native::screen::SHOT_SERIES.lock() = Some((name, n, 0));
+                let mut n = || parts.next().and_then(|v| v.parse::<u32>().ok());
+                let (left, every) = (n().unwrap_or(2).clamp(1, 600), n().unwrap_or(1).max(1));
+                *native::screen::SHOT_SERIES.lock() = Some(native::screen::Series { name, left, every, frame: 0 });
                 Ok(())
             }
             "restart" => {

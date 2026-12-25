@@ -1,6 +1,6 @@
 //! How many frames a second there may be, and how evenly they came.
 //!
-//! The limit is what the player set, held at or below what slow motion needs (`frame_interval`). What was delivered is the time from
+//! The limit is what the player set (`frame_interval`). What was delivered is the time from
 //! one picture's way to the window to the next one's: said for each phase (`mark <name>` begins one) and for the whole run at its end,
 //! as percentiles, the slowest hundredth and thousandth, hitches and the worst frames. With `TLG_PERF` a line every second. Each hitch
 //! (longer than `TLG_HITCH_MS`, 50 if not said, or one and a half frames of a lower limit) is said as it happens, with where its
@@ -12,7 +12,7 @@ use crate::config::FrameCap;
 use parking_lot::Mutex;
 use std::io::Write;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 
 /// Pictures shown (or left out) since the start.
@@ -31,49 +31,18 @@ pub fn frame_cap() -> FrameCap {
     }
 }
 
-/// The game's own rate in force: a picture every n + 1 sixtieths of a second, or none (a limit above 60, or no limit). Its time step
-/// snaps to 1/60 s at 60 and to 1/30 s at 30. In slow motion there are no more frames than the game has ticks then, so that each
-/// takes one (`title_patches::slowed_tick_rate`): 30 a second below a speed of 0.158 (Trico's catches), at most 60 otherwise.
-fn game_rate() -> Option<u32> {
-    let cap = frame_cap();
-    let ticks = if cap == FrameCap::Game { None } else { crate::title_patches::slowed_tick_rate() };
-    let thirty = ticks.is_some_and(|t| t < 60);
-    // (Above 30 the frame's own time counts for what goes by the frame; at 30 in slow motion the game's steps run, as on the console.)
-    crate::title_patches::set_frame_steps(cap != FrameCap::Game && !thirty);
-    {
-        static LAST: AtomicU32 = AtomicU32::new(0);
-        let now = ticks.map_or(0, |t| if thirty { 30 } else { t.min(60) });
-        if LAST.swap(now, Relaxed) != now {
-            match now {
-                0 => crate::info!("slow motion over: the frame-rate limit as set"),
-                n => crate::info!("slow motion ({} ticks a second): at most {n} fps", ticks.unwrap_or(0)),
-            }
-        }
-    }
-    let sixty = !thirty && (cap == FrameCap::Fps60 || ticks.is_some()) && crate::title_patches::set_step_60(true);
-    if !sixty {
-        crate::title_patches::set_step_60(false);
-    }
-    if thirty {
-        return Some(1);
-    }
-    let free = matches!(cap, FrameCap::Off | FrameCap::Fps(_));
-    (!free || sixty).then_some(if sixty { 0 } else { crate::hle::libs::videoout::rate() })
-}
-
-/// The shortest time from one frame to the next now. Without a limit at most 360 a second: the game moves in ticks of 1/360 s, and a frame
-/// without one loses a press that starts on it. (`TLG_FPS_LIMIT=<n>` for tests: n where there is no limit.)
+/// The shortest time from one frame to the next now; the game's own limit is its console's, a picture every n + 1 sixtieths of a second. Without a
+/// limit there are at most a thousand a second. (`TLG_FPS_LIMIT=<n>` for tests: n where there is no limit.)
 pub fn frame_interval() -> Duration {
     static TEST: OnceLock<Option<f64>> = OnceLock::new();
-    match game_rate() {
-        Some(r) => Duration::from_nanos(16_666_667 * (r as u64 + 1)),
-        None => {
-            let n = match frame_cap() {
-                FrameCap::Fps(n) => n as f64,
-                _ => TEST.get_or_init(|| std::env::var("TLG_FPS_LIMIT").ok().and_then(|v| v.parse::<f64>().ok()).filter(|&f| f >= 10.0)).unwrap_or(360.0),
-            };
-            Duration::from_secs_f64(1.0 / n.min(360.0))
-        }
+    let cap = frame_cap();
+    // (Above 30 the frame's own time counts for what goes by the frame.)
+    crate::title_patches::set_frame_steps(cap != FrameCap::Game);
+    match cap {
+        FrameCap::Game => Duration::from_nanos(16_666_667 * (crate::hle::libs::videoout::rate() as u64 + 1)),
+        FrameCap::Fps60 => Duration::from_nanos(16_666_667),
+        FrameCap::Fps(n) => Duration::from_secs_f64(1.0 / n as f64),
+        FrameCap::Off => Duration::from_secs_f64(1.0 / TEST.get_or_init(|| std::env::var("TLG_FPS_LIMIT").ok().and_then(|v| v.parse::<f64>().ok()).filter(|&f| f >= 10.0)).unwrap_or(1000.0)),
     }
 }
 

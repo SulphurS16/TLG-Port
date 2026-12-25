@@ -116,11 +116,25 @@ pub struct Options {
     pub rw_texels: u16,
     /// Pixel programs: locations the vertex program beside it doesn't write. They read the value the file names for that.
     pub unfed: u32,
+    /// Numbers in the program's own instructions that are read from a block of the port's instead, which is then the last of
+    /// `Shader::constants` (slot `NUMBERS`): four bytes each, in this order.
+    pub numbers: &'static [Number],
 }
+
+/// A number as a program's instructions hold it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Number {
+    pub bits: u32,
+    /// Only in instructions of this name; empty: wherever it stands.
+    pub only: &'static str,
+}
+
+/// The slot of the block that `Options::numbers` are read from.
+pub const NUMBERS: u8 = 255;
 
 impl Default for Options {
     fn default() -> Self {
-        Options { flush_denormals: true, keep_nan: true, robust: true, texels: 0, rw_texels: 0, unfed: 0 }
+        Options { flush_denormals: true, keep_nan: true, robust: true, texels: 0, rw_texels: 0, unfed: 0, numbers: &[] }
     }
 }
 
