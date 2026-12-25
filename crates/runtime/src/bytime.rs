@@ -6,7 +6,7 @@
 //! differs goes by the frame. (The method is from another port, `crates/runtime/src/bytime.rs` there.)
 //!
 //! Control commands: `pretend <rate>` (0 ends it), `pretend jitter <rate> <rate>...` (frames of these rates in turns), `pretend play <file>`
-//! (`playing`), `pretend track <seconds> <name>` (`track`), `pretend steps <low> <high>` (every number in memory that grows steadily, at both
+//! (`playing`), `pretend track <seconds> <name> [<of>,<of>...]` (`track`), `pretend steps <low> <high>` (every number in memory that grows steadily, at both
 //! rates).
 
 use parking_lot::Mutex;
@@ -82,7 +82,8 @@ pub fn command(a: &[&str]) -> Result<(), String> {
     let n = |s: &str| s.parse::<f64>().map_err(|_| format!("{s}: a rate"));
     match a {
         ["play", file] => crate::playing::play(file)?,
-        ["track", seconds, name] => crate::track::start(n(seconds)?, name)?,
+        ["track", seconds, name] => crate::track::start(n(seconds)?, name, None)?,
+        ["track", seconds, name, of] => crate::track::start(n(seconds)?, name, Some(of))?,
         ["who"] => crate::track::who(),
         ["ticks", how] => crate::steps::command(how)?,
         ["shares", how] => crate::shares::command(how)?,

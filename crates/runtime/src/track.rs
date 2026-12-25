@@ -66,9 +66,21 @@ fn bones(s: u64) -> Vec<u64> {
     (0..n as u64).map(|i| word(l + i * 8)).collect()
 }
 
-/// The object with this name now.
+/// The object with this name now; else one whose name begins with it, that has bones and is somewhere.
 fn named(name: &str) -> Option<u64> {
-    crate::title_patches::symbol_ids(name).into_iter().map(|i| word(base() + SYMBOLS + i as u64 * 32 + 0x18)).find(|o| *o != 0)
+    let of = |i: u32| word(base() + SYMBOLS + i as u64 * 32 + 0x18);
+    crate::title_patches::symbol_ids(name).into_iter().map(of).find(|o| *o != 0).or_else(|| {
+        let mut i = 0u32;
+        std::iter::from_fn(|| {
+            i += 1;
+            there(base() + SYMBOLS + i as u64 * 32, 32).then_some(i)
+        })
+        .map(|i| (i, of(i)))
+        // (Past the table's end there is something else: first whether it has an object, then its name.)
+        .filter(|&(_, o)| o != 0 && there(o, 0x130) && position(o).iter().any(|x| x.is_finite() && *x != 0.0))
+        .find(|&(i, o)| there(word(base() + SYMBOLS + i as u64 * 32), 8) && crate::title_patches::symbol_name(i).starts_with(name) && skeleton(o).is_some_and(|s| !bones(s).is_empty()))
+        .map(|x| x.1)
+    })
 }
 fn position(o: u64) -> [f32; 3] {
     if !there(o + 0x120, 12) {
@@ -114,10 +126,10 @@ struct Track {
 }
 static TRACK: Mutex<Option<Track>> = Mutex::new(None);
 
-pub fn start(seconds: f64, name: &str) -> Result<(), String> {
+/// `of`: whose bones, by name, commas between them (the start of a name will do, for whatever is somewhere); else `TLG_TRACK_OF`, the boy and Trico.
+pub fn start(seconds: f64, name: &str, of: Option<&str>) -> Result<(), String> {
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
-    // (Whose bones: `TLG_TRACK_OF=<name>,<name>`.)
-    let of = std::env::var("TLG_TRACK_OF").unwrap_or_else(|_| "Player,Condor".into());
+    let of = of.map(String::from).or_else(|| std::env::var("TLG_TRACK_OF").ok()).unwrap_or_else(|| "Player,Condor".into());
     let mut things: Vec<(String, i32, u64)> = Vec::new();
     for n in of.split(',').map(str::trim).filter(|n| !n.is_empty()) {
         let Some(o) = named(n) else {
