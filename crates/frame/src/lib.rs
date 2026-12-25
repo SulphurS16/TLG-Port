@@ -21,10 +21,10 @@ mod resource;
 mod tape;
 
 pub use crew::Crew;
-pub use device::{Device, Made, Stats};
+pub use device::{Device, Made, Stats, TIMED};
 pub use log::{Again, Call, Dispatched, Drew, Keep, Log};
 pub use programs::{Helpers, Plain, Program};
-pub use recorder::{Draw, Piece, Recorder, Uses};
+pub use recorder::{Draw, Piece, ROOMS, Recorder, TAKEN, Uses};
 pub use resource::{BufferDesc, Cpu, Resource, TextureDesc, ViewKey, bind, follows};
 pub use tape::{Bound, CONSTANTS, Each, KINDS, Memory, Tape, Target, Targets, VERTICES};
 

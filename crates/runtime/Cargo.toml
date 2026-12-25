@@ -19,8 +19,11 @@ frame = { path = "../frame" }
 upscale = { path = "../upscale" }
 watch = { path = "../watch" }
 between = { path = "../between" }
+cores = { path = "../cores" }
+sync = { path = "../sync" }
 shaders = { path = "../shaders" }
 parking_lot = "0.12"
+parking_lot_core = "0.9"
 smallvec = "1.16"
 ash = { version = "0.38", default-features = false, features = ["loaded", "std", "debug"] }
 miniz_oxide = "0.8"

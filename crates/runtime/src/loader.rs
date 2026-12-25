@@ -49,6 +49,10 @@ pub fn main_module() -> Option<Arc<LoadedModule>> {
     MODULES.read().iter().find(|m| m.is_main).cloned()
 }
 
+/// Whether an address lies in the game's program or one of its libraries.
+pub fn in_module(addr: u64) -> bool {
+    module_at(addr).is_some()
+}
 /// Human-readable location of an address (guest module offset, stub, or host).
 pub fn describe_addr(addr: u64) -> String {
     if let Some(m) = module_at(addr) {

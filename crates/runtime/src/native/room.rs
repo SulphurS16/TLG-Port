@@ -20,14 +20,16 @@ impl Work {
 /// How often the engine's own frames come, in milliseconds: sixty a second at least, twice what the console has; or half again what that has, where a good part more is seen for it.
 const STEADY: f64 = 16.7;
 const SLOWEST: f64 = 22.2;
+/// So much of the most that could be shown is enough: each picture more holds the engine's own frames back, and with them what the player does.
+const NEARLY: f64 = 0.88;
 /// What the card and the threads may be asked for of the time there is.
 const FULL: f64 = 0.94;
 
 /// How many pictures a frame gets (1: its own alone), and the milliseconds from one of the engine's frames to the next. The engine takes `own` for a frame by itself, `works` are the
 /// card and the threads that record and make commands; no more than `limit` pictures a second are shown. `now`: how many there are.
 ///
-/// Under a limit the engine makes as many of the pictures itself as it can: what a player does is seen soonest that way. Without one, or where the limit is out of reach, as many
-/// as there is room for while the engine's own frames still come often enough (`STEADY`, `SLOWEST`), or as often as they would alone.
+/// Under a limit the engine makes as many of the pictures itself as it can: what a player does is seen soonest that way. Without one, or where the limit is out of reach, nearly as many
+/// (`NEARLY`) as there is room for while the engine's own frames still come often enough (`STEADY`, `SLOWEST`), or as often as they would alone.
 pub fn room(now: u32, own: f64, works: &[Work], limit: Option<f64>, most: u32) -> (u32, f64) {
     // (What there is stays where it wouldn't come.)
     let ease = |n: u32| if n == now { 1.06 } else { 1.0 };
@@ -41,7 +43,8 @@ pub fn room(now: u32, own: f64, works: &[Work], limit: Option<f64>, most: u32) -
     let shown = |n: u32| n as f64 / needs(n);
     let most_in = |longest: f64| (1..=most).rev().find(|&n| needs(n) <= longest.max(own * 1.12) * ease(n)).unwrap_or(1);
     let (few, many) = (most_in(STEADY), most_in(SLOWEST));
-    let n = if shown(many) >= shown(few) * if now == many { 1.3 } else { 1.5 } { many } else { few };
+    let most = if shown(many) >= shown(few) * if now == many { 1.3 } else { 1.5 } { many } else { few };
+    let n = (1..=most).find(|&n| shown(n) >= shown(most) * if n == now { NEARLY - 0.04 } else { NEARLY }).unwrap_or(most);
     // Worth it where a good part more is seen with them than the engine shows alone.
     if n > 1 && shown(n) >= shown(1) * if now > 1 { 1.1 } else { 1.25 } {
         (n, limit.map_or(needs(n), |l| needs(n).max(n as f64 * 1e3 / l)))
@@ -115,25 +118,28 @@ mod tests {
 
     #[test]
     fn without_a_limit_as_many_as_there_is_room_for() {
+        // (Four would take 16.5 ms and show 242 a second, three show 235 and take 12.8.)
         let (n, step) = room(1, 9.0, &[CARD, RECORDED], None, 8);
-        assert_eq!(n, 4);
-        assert!(step < 16.8 && step > 16.0, "{step}");
+        assert_eq!(n, 3);
+        assert!(step < 12.9 && step > 12.6, "{step}");
+        // A quick engine keeps most of its frames.
+        assert_eq!(room(1, 4.7, &[Work { once: 1.3, each: 2.0 }], None, 16).0, 3);
         // A card that is busy with the engine's own frame: none.
         assert_eq!(room(1, 9.0, &[Work { once: 4.0, each: 14.0 }], None, 8).0, 1);
         // A slower one: three take 21.3 ms, for which nearly twice as much is seen. Two in 21.7 ms wouldn't be worth it.
         assert_eq!(room(1, 9.0, &[Work { once: 8.0, each: 4.0 }], None, 8).0, 3);
         assert_eq!(room(1, 9.0, &[Work { once: 8.0, each: 6.2 }], None, 8).0, 1);
-        // An engine that takes 40 ms gets what fits into that.
-        assert_eq!(room(1, 40.0, &[CARD, RECORDED], None, 15).0, 11);
+        // An engine that takes 40 ms gets nearly what fits into that.
+        assert_eq!(room(1, 40.0, &[CARD, RECORDED], None, 15).0, 10);
         // A limit out of reach: what there is room for, no more than the limit.
         let (n, step) = room(1, 9.0, &[CARD, RECORDED], Some(1000.0), 8);
-        assert!(n == 4 && step > 16.0, "{n} {step}");
+        assert!(n == 3 && step > 12.6, "{n} {step}");
     }
 
     #[test]
     fn the_number_stays() {
         // At the edge between two numbers: whichever there is.
-        let work = [Work { once: 1.5, each: 3.57 }];
-        assert_eq!((room(3, 9.0, &work, None, 8).0, room(4, 9.0, &work, None, 8).0), (3, 4));
+        let work = [Work { once: 1.5, each: 3.97 }];
+        assert_eq!((room(2, 10.0, &work, None, 8).0, room(3, 10.0, &work, None, 8).0), (2, 3));
     }
 }

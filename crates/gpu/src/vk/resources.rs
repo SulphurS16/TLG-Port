@@ -94,6 +94,13 @@ pub struct Texels {
     pub write: u32,
 }
 
+impl Buffer {
+    /// It lies in the card's own memory.
+    pub fn on_card(&self) -> bool {
+        self.memory.card
+    }
+}
+
 impl Drop for Texels {
     fn drop(&mut self) {
         self.gpu.retire(Garbage::Texels(self.raw, self.read, self.write));

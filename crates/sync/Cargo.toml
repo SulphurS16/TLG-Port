@@ -1,0 +1,11 @@
+[package]
+name = "sync"
+version = "0.1.0"
+description = "What a game's threads wait for one another with: locks, conditions, semaphores, flags"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+parking_lot = "0.12"
+parking_lot_core = "0.9"

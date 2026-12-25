@@ -88,6 +88,15 @@ pub fn hle_enter(name: &'static &'static str) -> (u64, u64) {
 #[inline]
 pub fn hle_exit(prev: (u64, u64)) {
     if let Some(t) = current() {
+        if crate::spans::on() {
+            // (Those that took a moment: mostly waits. With where in the game they were asked for.)
+            let (since, now) = (t.hle_since.load(Ordering::Relaxed), crate::spans::ticks());
+            if now.wrapping_sub(since) > 6_000 {
+                // SAFETY: the name `hle_enter` put there.
+                let name: &'static str = unsafe { *(t.hle_call.load(Ordering::Relaxed) as *const &'static str) };
+                crate::spans::note(name, crate::tls::hle_return_addr().wrapping_sub(crate::native::patch::base()), since, now);
+            }
+        }
         t.hle_call.store(prev.0, Ordering::Relaxed);
         t.hle_since.store(prev.1, Ordering::Relaxed);
     }
@@ -258,6 +267,24 @@ pub fn apply_cpu_budget() -> u32 {
         set_default(HRT_SPIN, 0);
     }
     n
+}
+
+/// How the program's threads are laid out.
+pub const PLAN: cores::Plan = cores::Plan::Near;
+
+/// Where a thread belongs (`cores`), by its name. None: with the game's own, as those are that say nothing.
+///
+/// The whole frame waits for the thread that records it. The game's seven job workers, its main thread and its physics hand the frame's work to one another and to that thread. What the port's
+/// threads take over from them (the card's commands, showing pictures, mixing sound) they work on by themselves; compiling and looking after things can wait.
+pub fn side(name: &str) -> Option<cores::Side> {
+    use cores::Side::*;
+    let starts = |l: &[&str]| l.iter().any(|s| name.starts_with(s));
+    match name {
+        "ps4render" => Some(First),
+        _ if starts(&["native ", "crew ", "hrtimer", "audio-out", "NGS2-helper", "sndx_out"]) => Some(Beside),
+        _ if starts(&["helper ", "cleaner", "upscaler", "watch", "display", "controllers", "hid-pad", "ui", "host", "sampler", "prompt-pictures"]) => Some(Away),
+        _ => None,
+    }
 }
 
 /// Gives the calling host thread above-normal priority: those the frame waits for, while the game's job workers poll their queue's lock on

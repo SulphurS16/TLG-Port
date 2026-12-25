@@ -73,7 +73,10 @@ fn show(c: Coming) {
         if c.between {
             // (Shown before it is done, it would come whenever it is. Of one that is done already nobody knows since when: that only says that there is time to spare.)
             let already = device().gpu.over(c.submission);
-            super::done(c.submission);
+            {
+                let _s = crate::spans::span("waits for the card", 0);
+                super::done(c.submission);
+            }
             let now = Instant::now();
             let took = if already { 0 } else { now.saturating_duration_since(c.recorded).saturating_sub(behind).min(Duration::from_millis(60)).as_nanos() as u64 };
             let old = LEAD.load(Relaxed);
@@ -85,7 +88,10 @@ fn show(c: Coming) {
         screen::until(at);
     }
     let t = Instant::now();
-    let seen = c.ready.is_some_and(screen::show);
+    let seen = {
+        let _s = crate::spans::span("shows", 0);
+        c.ready.is_some_and(screen::show)
+    };
     let n = FRAMES.fetch_add(1, AcqRel) + 1;
     crate::title_patches::camlog_tick(n);
     if !seen && crate::window::get().is_some() {
@@ -101,6 +107,10 @@ pub fn status() -> String {
     format!("{} pictures at their moment, {} late ({:.2} ms in the mean), {:.2} ms behind the engine", l[0], l[1], l[2] as f64 / n as f64 / 1e6, lead().as_secs_f64() * 1e3)
 }
 
+/// What that mean goes on from.
+pub fn set_mean(kind: u8, what: usize, ms: f64) {
+    device().stats.kinds[kind as usize][what].store((ms * 1e6) as u64, Relaxed);
+}
 /// The mean of a kind of recording, in milliseconds: on the device (0), in the making of its commands (1).
 pub fn mean(kind: u8, what: usize) -> f64 {
     device().stats.kinds[kind as usize][what].load(Relaxed) as f64 / 1e6

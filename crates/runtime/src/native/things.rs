@@ -5,11 +5,12 @@ use super::js::{self, Dimension, Obj, Shows, kind, usage};
 use super::patch::{rd, wr};
 use super::pixels::Pixels;
 use super::{device, frames, log};
+use super::known::List;
 use crate::mem::copy_from_guest;
-use frame::{Bound, BufferDesc, Cpu, Program, Resource, Target, TextureDesc, Uses, VERTICES, ViewKey, bind};
+use frame::{BufferDesc, Cpu, Program, Resource, Target, TextureDesc, Uses, VERTICES, ViewKey, bind};
 use gpu::{Attribute, Blend, Compare, IDENTITY, RasterState, SamplerDesc, StencilFace, VertexLayout, ViewKind};
 use parking_lot::{Mutex, RwLock};
-use shaders::{Dim, Stage};
+use shaders::{Dim, EntryKind, Stage};
 use std::cell::UnsafeCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -26,6 +27,8 @@ pub struct Thing {
     pub what: What,
     /// Of views: the resource and the words that describe it, which the engine changes in place here and there.
     view: (u64, [u32; 6]),
+    /// Its address is remembered (`known`): that ends with it.
+    remembered: AtomicBool,
 }
 
 #[repr(u8)]
@@ -56,8 +59,6 @@ pub struct Held {
     pub size: u64,
     /// A texture's descriptor.
     pub words: [u32; 8],
-    /// Constants as last copied, for each recording (`layer`), which alone touches its own.
-    pub copy: [UnsafeCell<Copied>; 2],
     /// See `was_written`. (Programs note it at the resource.)
     pub written: AtomicBool,
     /// From a file: whether its contents, loaded after it was made, have arrived here.
@@ -65,6 +66,8 @@ pub struct Held {
     /// The processor keeps a buffer's address and writes there whenever it likes (the pools of bone matrices); the recording its
     /// contents were last asked for, or `TOLD`.
     pub live: Option<[AtomicU64; 2]>,
+    /// How much of such a one is in use, from its beginning on (`bones`).
+    pub live_bytes: AtomicU32,
     /// Of what the processor reads.
     pub reads: Option<Reads>,
     /// Memory given out for new contents, for each recording.
@@ -145,18 +148,7 @@ impl Reads {
 /// It may be written unseen by its kind, but whoever writes it asks for memory each time, and gets other than the buffer's own.
 pub const TOLD: u64 = u64::MAX;
 
-#[derive(Clone, Copy)]
-pub struct Copied {
-    pub frame: u64,
-    pub version: u64,
-    pub at: Bound,
-    /// Its number among what is noted for the pictures between (`between`), from 1 on; 0: it isn't.
-    pub noted: u32,
-    /// Where the engine was told to write its next contents, which isn't where its descriptor points, and the version that was for.
-    pub mapped: (u64, u64),
-}
-
-// SAFETY: `copy` and `given` belong to whoever holds the recording.
+// SAFETY: `given` belongs to whoever holds the recording.
 unsafe impl Send for Held {}
 unsafe impl Sync for Held {}
 
@@ -382,6 +374,9 @@ pub struct Coded {
     forms: Mutex<Vec<((u128, u16), &'static Arc<Program>)>>,
     /// The numbers of the samplers that stand in the program itself.
     samplers: OnceLock<Vec<u32>>,
+    /// The slots it finds something in, each once, and those of buffers that count.
+    pub slots: Vec<(List, u8)>,
+    pub counters: Vec<u8>,
 }
 impl Coded {
     pub fn fixed_sampler(&self, i: usize, words: &[[u32; 4]]) -> Result<u32, String> {
@@ -427,6 +422,11 @@ fn by_number(n: u32) -> Option<&'static Thing> {
     unsafe { place(n)?.load(Acquire).as_ref() }
 }
 
+/// The number of ours for an object, 0: it has none yet.
+#[inline]
+pub fn number(o: Obj) -> u32 {
+    o.rd(NUMBER)
+}
 /// Ours for an object, if it has one.
 #[inline]
 pub fn find(o: Obj) -> Option<&'static Thing> {
@@ -468,6 +468,13 @@ pub fn of(o: Obj) -> &'static Thing {
     })
 }
 
+/// The same for one whose address is remembered from now on.
+pub fn remember(o: Obj) -> &'static Thing {
+    let t = of(o);
+    t.remembered.store(true, Relaxed);
+    t
+}
+
 /// Makes ours for an object of the engine's.
 pub fn adopt(o: Obj) -> &'static Thing {
     if matches!(o.kind(), kind::TARGET_VIEW..=kind::UNORDERED_VIEW) {
@@ -483,7 +490,7 @@ pub fn adopt(o: Obj) -> &'static Thing {
     if let What::Resource(h) = &what {
         super::look::made("made", h);
     }
-    let t = Box::into_raw(Box::new(Thing { serial: o.serial(), view, what }));
+    let t = Box::into_raw(Box::new(Thing { serial: o.serial(), view, what, remembered: AtomicBool::new(false) }));
     let n = {
         let mut g = NUMBERS.lock();
         g.0.pop().unwrap_or_else(|| {
@@ -526,6 +533,9 @@ pub fn forget(o: Obj) {
         if g.get(&h.memory).is_some_and(|p| p.1 == n) {
             g.remove(&h.memory);
         }
+    }
+    if t.remembered.load(Relaxed) {
+        super::known::stale();
     }
     // SAFETY: as above.
     unsafe { wr(o.0 + NUMBER, 0u32) };
@@ -605,7 +615,7 @@ fn make(o: Obj) -> Result<What, String> {
 }
 
 /// State with nothing in it.
-fn plain() -> RasterState {
+pub fn plain() -> RasterState {
     let face = StencilFace { ops: [0; 3], compare: Compare::Always as u8 };
     RasterState {
         cull_front: false,
@@ -632,11 +642,10 @@ pub fn sampler(d: &SamplerDesc) -> Result<u32, String> {
 fn buffer(o: Obj) -> Result<Held, String> {
     let desc = js::Resource::of(o).ok_or("a resource of an unknown kind")?;
     let memory = js::memory(o);
-    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, noted: 0, mapped: (0, 0) }));
     let live = desc.usage == usage::DYNAMIC && desc.bind == bind::SHADER;
     let later = desc.misc & usage::MISC_LATER != 0;
     let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
-    let held = |resource| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], copy, written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(Default::default), reads, given: Default::default() };
+    let held = |resource| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(Default::default), live_bytes: AtomicU32::new(desc.width), reads, given: Default::default() };
     if desc.bind & !bind::CONSTANT == 0 && desc.bind != 0 {
         return Ok(held(None));
     }
@@ -699,8 +708,7 @@ fn texture(o: Obj) -> Result<Held, String> {
     };
     r.name.store(js::memory(o), Relaxed);
     let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
-    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, noted: 0, mapped: (0, 0) }));
-    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, written: AtomicBool::new(written), filled: AtomicBool::new(!later || drawn), live: None, reads, given: Default::default() })
+    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, written: AtomicBool::new(written), filled: AtomicBool::new(!later || drawn), live: None, live_bytes: AtomicU32::new(0), reads, given: Default::default() })
 }
 
 /// Where a texture's levels lie.
@@ -794,7 +802,20 @@ fn program(o: Obj) -> Result<Coded, String> {
     let program = d.program(&format!("{stage}_{sum:016x}"), file, shaders::Options { numbers, ..d.options() });
     let part = super::between::Part::of(file, stage == "vs");
     let blocks = program.shader().constants.iter().map(|c| (told.iter().find(|t| t.0 == c.slot).map(|t| t.1), part.knows.iter().find(|k| k.0 == c.slot).map(|k| k.1))).collect();
-    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, part, blocks, forms: Mutex::new(Vec::new()), samplers: OnceLock::new() })
+    let mut slots = Vec::new();
+    for e in &program.shader().table {
+        let from = match e.kind {
+            EntryKind::Sampler if e.slot >= shaders::FIXED_SAMPLERS => continue,
+            EntryKind::Sampler => List::Samplers,
+            EntryKind::RwTexture(..) | EntryKind::RwBuffer | EntryKind::RwTexels(_) | EntryKind::Counter => List::Writable,
+            EntryKind::Texture(..) | EntryKind::Buffer | EntryKind::Texels(_) => List::Resources,
+        };
+        if !slots.contains(&(from, e.slot)) {
+            slots.push((from, e.slot));
+        }
+    }
+    let counters = program.shader().table.iter().filter(|e| e.kind == EntryKind::Counter).map(|e| e.slot).collect();
+    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, part, blocks, forms: Mutex::new(Vec::new()), samplers: OnceLock::new(), slots, counters })
 }
 
 /// What a program's file is called in notes; tools find its real name by it (`re/names.py`).

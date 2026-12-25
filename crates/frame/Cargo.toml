@@ -10,3 +10,4 @@ rust-version.workspace = true
 gpu = { path = "../gpu" }
 shaders = { path = "../shaders" }
 parking_lot = "0.12"
+smallvec = "1.16"

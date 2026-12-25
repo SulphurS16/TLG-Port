@@ -18,6 +18,26 @@ pub static DUMP: Mutex<Option<(String, u32, u32)>> = Mutex::new(None);
 pub static TRACE: AtomicU32 = AtomicU32::new(0);
 pub static REPORT: AtomicBool = AtomicBool::new(false);
 
+/// Begins to count who takes the frames' memory, or tells.
+pub fn rooms(on: bool) {
+    use frame::{ROOMS, TAKEN};
+    static SINCE: Mutex<u64> = Mutex::new(0);
+    let frames = device().stats.frames.load(Relaxed);
+    if on {
+        TAKEN.lock().clear();
+        *SINCE.lock() = frames;
+        return ROOMS.store(true, Relaxed);
+    }
+    ROOMS.store(false, Relaxed);
+    let n = (frames - *SINCE.lock()).max(1) as f64;
+    let mut l: Vec<_> = std::mem::take(&mut *TAKEN.lock()).into_iter().collect();
+    l.sort_by_key(|x| std::cmp::Reverse(x.1.1));
+    let all: u64 = l.iter().map(|x| x.1.1).sum();
+    let l: Vec<String> = l.iter().map(|((f, line), (times, bytes))| format!("{}:{line} {:.0} times {:.1} KiB", f.rsplit(['/', '\\']).next().unwrap_or(f), *times as f64 / n, *bytes as f64 / n / 1024.0)).collect();
+    let (card, there) = device().chunks_on_card();
+    log(0, &format!("the frames' memory, {n} frames, {:.0} KiB each ({card} of {there} blocks on the card): {}", all as f64 / n / 1024.0, l.join(", ")));
+}
+
 /// A buffer for what can only be copied by way of one. What is in it lasts until it is asked for again.
 pub fn between(size: u32) -> Result<&'static Resource, String> {
     static ONE: Mutex<Option<Arc<Resource>>> = Mutex::new(None);
@@ -176,7 +196,7 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
             0,
             &format!(
                 "{:.1} frames a second; per frame {:.0} draws, {:.0} dispatches, {:.0} copies, {:.0} maps ({:.0} KiB); the last: {} draws in {} passes, {} pieces of work, {} steps; made in {:.2} ms, handed over in {:.2}, the device {:.2}; \
-                 {} of {} programs compiled, {} pipelines (slowest {:.1} ms), {} draws refused; objects met late {}; memory {} of {} MiB, frames' {} MiB; this program may have {} MiB",
+                 {} of {} programs compiled, {} pipelines (slowest {:.1} ms), {} draws refused; objects met late {}; memory {} of {} MiB, frames' {} MiB; this program may have {} MiB; {} lists of commands; {:.1} % of {:.0} programs' slots remembered, {} times something went",
                 n / l.at.elapsed().as_secs_f64(),
                 (c.draws - l.counts.draws) as f64 / n,
                 (c.dispatches - l.counts.dispatches) as f64 / n,
@@ -200,8 +220,13 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
                 reserved >> 20,
                 d.frame_memory() >> 20,
                 d.gpu.card_budget().map_or(0, |b| b.0 >> 20),
+                d.gpu.recorders(),
+                (c.looks.0 - l.counts.looks.0) as f64 * 100.0 / ((c.looks.0 + c.looks.1) - (l.counts.looks.0 + l.counts.looks.1)).max(1) as f64,
+                ((c.looks.0 + c.looks.1) - (l.counts.looks.0 + l.counts.looks.1)) as f64 / n,
+                super::known::gone(),
             ),
         );
+        log(0, &super::newborn::told());
     }
     {
         let l: Vec<String> = super::flow::TIMES.iter().zip(super::flow::TIME_NAMES).map(|(t, name)| format!("{name} {:.2}", t.0.swap(0, Relaxed) as f64 / 1e6 / t.1.swap(0, Relaxed).max(1) as f64)).collect();

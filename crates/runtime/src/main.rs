@@ -43,6 +43,7 @@ mod png;
 mod script_fixes;
 mod shares;
 mod sizes;
+mod spans;
 mod sse4a;
 mod steps;
 mod thread;
@@ -647,6 +648,18 @@ pub fn run_line(line: &str) {
                 info!("{s}");
                 Ok(())
             }
+            "cores" => match parts.next().and_then(cores::Plan::by_name) {
+                Some(p) => {
+                    info!("cores: {}", cores::settle(p));
+                    Ok(())
+                }
+                None => Err("cores all|home|split|near|half|lone|fast".into()),
+            },
+            "spans" => {
+                let name = parts.next().unwrap_or("frame").to_string();
+                spans::begin(&name, parts.next().and_then(|v| v.parse().ok()).unwrap_or(6));
+                Ok(())
+            }
             "mark" => {
                 pacing::mark(parts.next().unwrap_or("?"));
                 Ok(())
@@ -925,6 +938,9 @@ fn main() {
             warn!("TLG_CPU_AFFINITY {mask:#x}: SetProcessAffinityMask failed");
         }
     }
+    // (`TLG_CORES=all|home|split|near|half`, for comparisons; `cores` on the control channel.)
+    info!("cores: {}", cores::settle(std::env::var("TLG_CORES").ok().and_then(|v| cores::Plan::by_name(v.trim())).unwrap_or(thread::PLAN)));
+    tune::awake();
     {
         let n = thread::apply_cpu_budget();
         use tune::{HRT_SPIN, MUTEX_SPINS, get};

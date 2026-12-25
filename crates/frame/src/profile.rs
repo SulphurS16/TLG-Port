@@ -163,7 +163,7 @@ fn name(t: &Tape, s: &Step) -> (String, usize) {
 /// What a piece of work is.
 fn one(t: &Tape, n: u32) -> String {
     match t.work.get(n as usize).and_then(|w| w.as_ref()) {
-        Some(Work::Dispatch(d)) => format!("work: {} {:?}", d.program.name, d.groups),
+        Some(Work::Dispatch(d)) => { let d = &t.dispatches[*d as usize]; format!("work: {} {:?}", d.program.name, d.groups) }
         Some(Work::Other(_) | Work::Each(_)) => "work: ours".into(),
         Some(Work::CopyImage { a, .. }) => format!("work: copy of an image {:?}", a.size),
         Some(Work::ToImage { region, .. }) => format!("work: copy to an image {:?}", region.size),
@@ -178,7 +178,7 @@ fn one(t: &Tape, n: u32) -> String {
 fn name_of(t: &Tape, l: &Level) -> String {
     let by = most(l.work.iter().filter_map(|&n| {
         Some(match t.work.get(n as usize)?.as_ref()? {
-            Work::Dispatch(d) => d.program.name.as_str(),
+            Work::Dispatch(d) => t.dispatches[*d as usize].program.name.as_str(),
             Work::Other(_) | Work::Each(_) => "ours",
             Work::CopyImage { .. } | Work::FromImage { .. } | Work::ToImage { .. } | Work::CopyBuffer { .. } | Work::CopyParts { .. } => "copy",
             _ => "clear",

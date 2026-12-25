@@ -81,6 +81,7 @@ pub struct Gpu {
     free_commands: Mutex<Vec<(u64, commands::Recorder)>>,
     /// Recordings begun ahead by the cleaner.
     ready_commands: Mutex<Vec<commands::Recorder>>,
+    recorders: AtomicU64,
     /// Asks the cleaner to look what the device is done with.
     clean: (Mutex<bool>, Condvar),
     pub(crate) fault: fault::Fault,
@@ -665,6 +666,7 @@ impl Gpu {
                 garbage: Rest::default(),
                 free_commands: Mutex::new(Vec::new()),
                 ready_commands: Mutex::new(Vec::new()),
+                recorders: AtomicU64::new(0),
                 clean: (Mutex::new(false), Condvar::new()),
                 fault,
             }));

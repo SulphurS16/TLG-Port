@@ -12,15 +12,16 @@ pub struct Replace {
     /// Offset in the game's main module.
     pub at: u32,
     pub name: &'static str,
-    /// The sum of its first bytes (`sum`).
+    /// The sum of its first bytes (`sum`), and how many of them: fewer where the loader changes one of them (the way to a thread's own data).
     pub sum: u32,
+    pub checked: usize,
     pub ours: usize,
     /// Where the game's own can be called from; None: it is replaced for good.
     pub own: Option<&'static AtomicU64>,
 }
 
 /// Bytes of a function that are checked.
-const CHECKED: usize = 48;
+pub const CHECKED: usize = 48;
 
 /// A sum of a function's first bytes, so that tables needn't hold the game's code.
 pub fn sum(code: &[u8]) -> u32 {
@@ -52,7 +53,7 @@ pub fn install(p: &mut crate::patch::Patcher, tables: &[Vec<Replace>]) -> Result
     let wrong: Vec<String> = all()
         .filter_map(|r| {
             let o = r.at as usize;
-            let have = sum(p.image.get(o..o + CHECKED)?);
+            let have = sum(p.image.get(o..o + r.checked)?);
             (have != r.sum).then(|| format!("{} at +{:#x} is {have:#010x}", r.name, r.at))
         })
         .collect();
@@ -217,7 +218,7 @@ impl Drop for Within {
 /// ours. Makes `table()`, and `own::<name>()`, the game's own function, for those marked `also`: they do things the engine goes on
 /// with.
 macro_rules! own {
-    ($($name:ident $(($also:ident))?: $at:literal $sum:literal, fn($($t:ty),*) $(-> $r:ty)?, $ours:path;)*) => {
+    ($($name:ident $(($also:ident))?: $at:literal $sum:literal $(of $n:literal)?, fn($($t:ty),*) $(-> $r:ty)?, $ours:path;)*) => {
         #[allow(non_upper_case_globals, dead_code)]
         mod own {
             pub mod at {
@@ -230,6 +231,7 @@ macro_rules! own {
                 at: $at,
                 name: stringify!($name),
                 sum: $sum,
+                checked: [$($n,)? $crate::native::patch::CHECKED][0],
                 ours: $ours as extern "sysv64" fn($($t),*) $(-> $r)? as usize,
                 own: $crate::native::patch::own_place!([$($also)?] $name),
             }),*]

@@ -9,7 +9,7 @@ use super::sce;
 use crate::hle::{Registry, cstr};
 use crate::{reg, sysv};
 use parking_lot::{Condvar, Mutex};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const MUTEX_MAGIC: u64 = 0x4242_4D55_5445_5801;
@@ -320,8 +320,10 @@ unsafe fn mattr_ref<'a>(slot: *mut u64) -> Option<&'a mut MutexAttr> {
 pub struct GCond {
     guest: GuestPrefix,
     magic: u64,
-    seq: Mutex<u64>,
-    cv: Condvar,
+    /// Changes with every signal.
+    signals: AtomicU64,
+    asleep: AtomicU32,
+    patience: ::sync::Patience,
 }
 
 unsafe fn cond_from(slot: *mut u64) -> Result<&'static GCond, i32> {
@@ -339,47 +341,44 @@ unsafe fn cond_from(slot: *mut u64) -> Result<&'static GCond, i32> {
     if v > 0x10 {
         return Ok(unsafe { &*(v as *const GCond) });
     }
-    let c: &'static GCond = Box::leak(Box::new(GCond { guest: GuestPrefix::zero(), magic: COND_MAGIC, seq: Mutex::new(0), cv: Condvar::new() }));
+    let c: &'static GCond = Box::leak(Box::new(GCond { guest: GuestPrefix::zero(), magic: COND_MAGIC, signals: AtomicU64::new(0), asleep: AtomicU32::new(0), patience: ::sync::Patience::new() }));
     a.store(c as *const _ as u64, Ordering::Release);
     Ok(c)
 }
 
 impl GCond {
     fn wait(&self, m: &GMutex, deadline: Option<Instant>) -> i32 {
-        let mut g = self.seq.lock();
-        let start = *g;
+        let before = self.signals.load(Ordering::SeqCst);
         let count = match m.release_all() {
             Ok(n) => n,
             Err(e) => return e,
         };
-        let mut timed_out = false;
-        loop {
-            match deadline {
-                Some(d) => {
-                    if self.cv.wait_until(&mut g, d).timed_out() {
-                        timed_out = *g == start;
-                        break;
-                    }
-                }
-                None => self.cv.wait(&mut g),
-            }
-            if *g != start {
-                break;
-            }
+        let t = Instant::now();
+        let mut came = self.patience.awake(|| self.signals.load(Ordering::Acquire) != before);
+        if !came {
+            self.asleep.fetch_add(1, Ordering::SeqCst);
+            // SAFETY: the closures neither panic nor park.
+            let r = unsafe { parking_lot_core::park(self as *const _ as usize, || self.signals.load(Ordering::SeqCst) == before, || {}, |_, _| {}, parking_lot_core::DEFAULT_PARK_TOKEN, deadline) };
+            self.asleep.fetch_sub(1, Ordering::SeqCst);
+            came = r != parking_lot_core::ParkResult::TimedOut || self.signals.load(Ordering::SeqCst) != before;
         }
-        drop(g);
+        self.patience.took(t.elapsed());
         m.reacquire(count);
-        if timed_out { ETIMEDOUT } else { 0 }
+        if came { 0 } else { ETIMEDOUT }
     }
     fn signal(&self) {
-        let mut g = self.seq.lock();
-        *g = g.wrapping_add(1);
-        self.cv.notify_one();
+        self.signals.fetch_add(1, Ordering::SeqCst);
+        if self.asleep.load(Ordering::SeqCst) != 0 {
+            // SAFETY: as in `wait`.
+            unsafe { parking_lot_core::unpark_one(self as *const _ as usize, |_| parking_lot_core::DEFAULT_UNPARK_TOKEN) };
+        }
     }
     fn broadcast(&self) {
-        let mut g = self.seq.lock();
-        *g = g.wrapping_add(1);
-        self.cv.notify_all();
+        self.signals.fetch_add(1, Ordering::SeqCst);
+        if self.asleep.load(Ordering::SeqCst) != 0 {
+            // SAFETY: as in `wait`.
+            unsafe { parking_lot_core::unpark_all(self as *const _ as usize, parking_lot_core::DEFAULT_UNPARK_TOKEN) };
+        }
     }
 }
 
@@ -479,109 +478,23 @@ impl GRwLock {
 // ---------------------------------------------------------------------------
 // Semaphore
 
-/// Semaphore: the count and the waiting threads in arrival order. A signal
-/// hands the count to the waiters it satisfies (queue order; a waiter that
-/// needs more than is left is passed over) and wakes only those (`tune
-/// sema_wake`; 0: every waiter wakes and races for the count).
+/// Semaphore. Whoever waits stays awake for a moment first where its waits have been short (`sync`): the game's jobs are handed to its threads through one, some hundred times a frame, and
+/// each thread put to sleep and woken again costs both sides several microseconds.
 pub struct GSema {
     magic: u64,
+    #[allow(dead_code)]
     name: String,
-    st: Mutex<SemaState>,
-    max: i32,
+    s: ::sync::Semaphore,
+    deleted: AtomicBool,
 }
-
-struct SemaState {
-    count: i32,
-    waiters: std::collections::VecDeque<std::sync::Arc<SemaWaiter>>,
-}
-
-struct SemaWaiter {
-    need: i32,
-    /// SW_WAITING, or why the wait ended.
-    state: std::sync::atomic::AtomicU32,
-    thread: std::thread::Thread,
-}
-
-const SW_WAITING: u32 = 0;
-const SW_GRANTED: u32 = 1;
-const SW_CANCELED: u32 = 2;
-const SW_DELETED: u32 = 3;
 
 impl GSema {
-    /// Ends every wait with `why`; returns how many there were.
-    fn end_waits(st: &mut SemaState, why: u32) -> i32 {
-        let n = st.waiters.len() as i32;
-        for w in st.waiters.drain(..) {
-            w.state.store(why, Ordering::Release);
-            w.thread.unpark();
-        }
-        n
-    }
-
-    /// After the count grew: grants the waiters it satisfies, or (`sema_wake
-    /// 0`) wakes them all to race for it.
-    fn hand_out(st: &mut SemaState) {
-        if crate::tune::get(crate::tune::SEMA_WAKE) == 0 {
-            for w in &st.waiters {
-                w.thread.unpark();
-            }
-            return;
-        }
-        let mut i = 0;
-        while i < st.waiters.len() && st.count > 0 {
-            if st.waiters[i].need <= st.count {
-                let w = st.waiters.remove(i).unwrap();
-                st.count -= w.need;
-                w.state.store(SW_GRANTED, Ordering::Release);
-                w.thread.unpark();
-            } else {
-                i += 1;
-            }
-        }
-    }
-
     fn wait(&self, need: i32, deadline: Option<Instant>) -> i32 {
-        let w = {
-            let mut st = self.st.lock();
-            if st.count >= need {
-                st.count -= need;
-                return 0;
-            }
-            let w = std::sync::Arc::new(SemaWaiter { need, state: std::sync::atomic::AtomicU32::new(SW_WAITING), thread: std::thread::current() });
-            st.waiters.push_back(w.clone());
-            w
-        };
-        loop {
-            match w.state.load(Ordering::Acquire) {
-                SW_WAITING => {}
-                SW_GRANTED => return 0,
-                SW_CANCELED => return ECANCELED,
-                _ => return EACCES,
-            }
-            match deadline {
-                Some(d) => {
-                    let now = Instant::now();
-                    if now >= d {
-                        let mut st = self.st.lock();
-                        if w.state.load(Ordering::Acquire) != SW_WAITING {
-                            continue;
-                        }
-                        st.waiters.retain(|x| !std::sync::Arc::ptr_eq(x, &w));
-                        return ETIMEDOUT;
-                    }
-                    std::thread::park_timeout(d - now);
-                }
-                None => std::thread::park(),
-            }
-            // (Woken to race for the count, `sema_wake 0`, or spuriously.)
-            if w.state.load(Ordering::Acquire) == SW_WAITING {
-                let mut st = self.st.lock();
-                if w.state.load(Ordering::Acquire) == SW_WAITING && st.count >= need {
-                    st.count -= need;
-                    st.waiters.retain(|x| !std::sync::Arc::ptr_eq(x, &w));
-                    return 0;
-                }
-            }
+        match self.s.take(need, deadline) {
+            ::sync::Took::Got => 0,
+            ::sync::Took::TimedOut => ETIMEDOUT,
+            ::sync::Took::Ended if self.deleted.load(Ordering::SeqCst) => EACCES,
+            ::sync::Took::Ended => ECANCELED,
         }
     }
 }
@@ -823,15 +736,14 @@ sysv! {
     // Semaphores
     fn sceKernelCreateSema(out: *mut u64, name: *const u8, attr: u32, init: i32, max: i32, opt: u64) -> i32 {
         if out.is_null() || init < 0 || max <= 0 || init > max { return sce(EINVAL); }
-        let st = Mutex::new(SemaState { count: init, waiters: std::collections::VecDeque::new() });
-        let s: &'static GSema = Box::leak(Box::new(GSema { magic: SEMA_MAGIC, name: cstr(name).to_string(), st, max }));
+        let s: &'static GSema = Box::leak(Box::new(GSema { magic: SEMA_MAGIC, name: cstr(name).to_string(), s: ::sync::Semaphore::new(init, max), deleted: AtomicBool::new(false) }));
         *out = s as *const _ as u64;
         0
     }
-    fn sceKernelDeleteSema(h: u64) -> i32 { match sema_from(h) { Some(s) => { GSema::end_waits(&mut s.st.lock(), SW_DELETED); 0 } None => sce(ESRCH) } }
+    fn sceKernelDeleteSema(h: u64) -> i32 { match sema_from(h) { Some(s) => { s.deleted.store(true, Ordering::SeqCst); s.s.end(); 0 } None => sce(ESRCH) } }
     fn sceKernelWaitSema(h: u64, need: i32, timeout: *mut u32) -> i32 {
         let Some(s) = sema_from(h) else { return sce(ESRCH) };
-        if need < 1 || need > s.max { return sce(EINVAL); }
+        if need < 1 || need > s.s.most() { return sce(EINVAL); }
         let start = Instant::now();
         let deadline = if timeout.is_null() { None } else { Some(deadline_us(*timeout as u64)) };
         let r = s.wait(need, deadline);
@@ -842,25 +754,18 @@ sysv! {
     }
     fn sceKernelPollSema(h: u64, need: i32) -> i32 {
         let Some(s) = sema_from(h) else { return sce(ESRCH) };
-        let mut st = s.st.lock();
-        if st.count < need { return sce(EBUSY); }
-        st.count -= need;
-        0
+        if s.s.try_take(need) { 0 } else { sce(EBUSY) }
     }
     fn sceKernelSignalSema(h: u64, n: i32) -> i32 {
         let Some(s) = sema_from(h) else { return sce(ESRCH) };
-        let mut st = s.st.lock();
-        if n < 0 || st.count + n > s.max { return sce(EINVAL); }
-        st.count += n;
-        GSema::hand_out(&mut st);
+        if n < 0 || !s.s.give(n) { return sce(EINVAL); }
         0
     }
     fn sceKernelCancelSema(h: u64, count: i32, waiters: *mut i32) -> i32 {
         let Some(s) = sema_from(h) else { return sce(ESRCH) };
-        let mut st = s.st.lock();
-        let n = GSema::end_waits(&mut st, SW_CANCELED);
-        if !waiters.is_null() { *waiters = n; }
-        if count >= 0 { st.count = count.min(s.max); }
+        let n = s.s.end();
+        if !waiters.is_null() { *waiters = n as i32; }
+        if count >= 0 { s.s.set(count.min(s.s.most())); }
         0
     }
 

@@ -40,6 +40,9 @@ pub fn init(path: &Path) -> std::io::Result<()> {
 
 pub fn set_thread_name(name: &str) {
     THREAD_NAME.with(|n| *n.borrow_mut() = name.to_string());
+    if let Some(side) = crate::thread::side(name) {
+        cores::mine(side);
+    }
     crate::sampler::register_current_thread(name);
 }
 

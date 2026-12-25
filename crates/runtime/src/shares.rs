@@ -155,6 +155,9 @@ extern "sysv64" fn foresee(o: u64) {
 /// The scripts' engine cleans its memory up for so long in each frame: 50 ns for each KiB there is, 2 ms for 40 MiB. That is a sixteenth of the time on
 /// the console and half of it at 240 frames a second. So it gets its part of the time by the clock, and all of the frame's as soon as there is a
 /// tenth more in memory than there has to be (scripts that run once a frame leave more behind).
+///
+/// It goes in steps, and looks at the clock between two of them. Each was a sixteenth of all there is, most of a millisecond while nearly every other task of the frame waits for it: now a
+/// 256th (`FINER`).
 fn clean(h: &Held, k: f32) {
     const EACH: f32 = 5e-8;
     /// The least there was lately, in KiB.
@@ -702,10 +705,17 @@ fn lead(p: &mut Patcher, off: usize, when: When, index: u32, common: u64) -> Res
     Ok(())
 }
 
+/// How large a step of the scripts' cleaning up is (`clean`): what is there, shifted right by so many bits. (sar edx, 4)
+const FINER: (usize, [u8; 3], u8) = (0xd12a52, [0xC1, 0xFA, 4], 8);
+
 pub fn patch(p: &mut Patcher) {
     static COMMON: AtomicU64 = AtomicU64::new(0);
     if std::env::var("TLG_SHARES").is_ok_and(|v| v == "0") {
         ON.store(false, Relaxed);
+    }
+    match p.image.get_mut(FINER.0..FINER.0 + 3) {
+        Some(b) if *b == FINER.1 => b[2] = std::env::var("TLG_CLEAN_STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(FINER.2),
+        _ => crate::warn!("shares: other code at +{:#x}; left as it is", FINER.0),
     }
     let mut done = 0;
     for &Slot(lo, hi, at, value, goes) in SLOTS {

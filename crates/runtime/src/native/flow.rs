@@ -5,7 +5,7 @@ use super::layer::{self, Counts};
 use super::patch::{base, rd, wr};
 use super::room::{Room, Work};
 use super::{between, device, frames, look, screen, showing, things, watching};
-use crate::pacing;
+use crate::{pacing, spans};
 use gpu::Access;
 use parking_lot::{Condvar, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering::*};
@@ -32,6 +32,8 @@ struct Flow {
     room: Option<Room>,
     pictures: u32,
     step: Duration,
+    /// How a whole frame's work divides into what the engine does once and a picture, on the card and in the making of commands: as it was last.
+    shares: [(f64, f64); 2],
 }
 static FLOW: Mutex<Option<Flow>> = Mutex::new(None);
 
@@ -51,7 +53,10 @@ pub fn start() -> Result<(), String> {
             crate::log::set_thread_name("native results");
             crate::thread::raise_priority();
             while let Ok((word, submission, at)) = rx.recv() {
-                super::done(submission);
+                {
+                    let _s = spans::span("waits for results", 0);
+                    super::done(submission);
+                }
                 look::note(|| format!("results of submission {submission} are there"));
                 turn(word, DONE);
                 TIMES[6].add(at.elapsed());
@@ -99,6 +104,7 @@ pub fn submit(context: u64, word: u64) {
 /// The engine waits for such a word. (The work may not even have been handed over yet, which another thread does.)
 pub fn wait(word: u64) {
     let t = Instant::now();
+    let _s = spans::span("waits for results", 0);
     let mut g = WORD.0.lock();
     // SAFETY: as above.
     while unsafe { AtomicU64::from_ptr(word as *mut u64) }.load(Acquire) != DONE {
@@ -124,6 +130,9 @@ fn part(i: usize) {
     let now = Instant::now();
     if let Some(t) = LAST.lock().replace(now) {
         TIMES[i].add(now - t);
+        if spans::on() {
+            spans::note_at(TIME_NAMES[i], 0, t, now);
+        }
     }
 }
 /// The engine begins its frame with compute work.
@@ -132,6 +141,14 @@ pub fn begins() {
     *BEGAN.lock() = Some(Instant::now());
 }
 static BEGAN: Mutex<Option<Instant>> = Mutex::new(None);
+/// It is through with that. From here on it goes by the scene alone, and the game may begin with its next frame: the engine says so in the scene right after this (0xc54bbd), and whoever waits
+/// for it is told at once.
+pub fn began(scene: u64) {
+    part(1);
+    // SAFETY: the engine's scene; its own code writes the same number next.
+    unsafe { std::sync::atomic::AtomicU32::from_ptr((scene + 0x31EF8) as *mut u32) }.store(2, Release);
+    crate::title_patches::kicked();
+}
 
 /// How late a frame may be and still keep the limit's even steps (the next one then comes that much sooner).
 const LATE: Duration = Duration::from_millis(4);
@@ -170,11 +187,31 @@ impl Flow {
             0 => (1, Duration::ZERO),
             between::AUTO => {
                 let mean = showing::mean;
-                // (What isn't known yet is guessed from the whole frame.)
                 let or = |v: f64, guess: f64| if v > 0.0 { v } else { guess };
-                let whole = (or(mean(WHOLE, 0), 4.0), or(mean(WHOLE, 1), 2.0));
-                let card = Work { once: or(mean(ENGINES, 0), whole.0 * 0.35), each: or(mean(PICTURE, 0), whole.0 * 0.75) };
-                let made = Work { once: or(mean(ENGINES, 1) + mean(PICTURE, 1), whole.1 * 1.2), each: or(RUNNING.load(Relaxed) as f64 / 1e6, 0.2) };
+                // Whole frames are measured only while there are no pictures between, the engine's part and a picture only while there are: whichever isn't measured now is worked out from
+                // the other, by how the work was divided last. (What was measured in another place used to count for good: once a picture was thought to cost too much, there never came
+                // another one that could have shown otherwise.)
+                let [card, made] = [0, 1].map(|what| {
+                    if self.shares[what].0 == 0.0 {
+                        self.shares[what] = [(0.35, 0.75), (0.6, 0.6)][what];
+                    }
+                    if self.pictures > 1 {
+                        let (once, each) = (mean(ENGINES, what), mean(PICTURE, what));
+                        let whole = once + each;
+                        if whole > 0.0 && once > 0.0 && each > 0.0 {
+                            self.shares[what] = (once / whole, each / whole);
+                            showing::set_mean(WHOLE, what, whole);
+                            return (once, each);
+                        }
+                    }
+                    let whole = or(mean(WHOLE, what), [4.0, 2.0][what]);
+                    let (once, each) = (whole * self.shares[what].0, whole * self.shares[what].1);
+                    showing::set_mean(ENGINES, what, once);
+                    showing::set_mean(PICTURE, what, each);
+                    (once, each)
+                });
+                let card = Work { once: card.0, each: card.1 };
+                let made = Work { once: made.0 + made.1, each: or(RUNNING.load(Relaxed) as f64 / 1e6, 0.2) };
                 let recorded = Work { once: RECORDING.load(Relaxed) as f64 / 1e6 + or(between::recording(), 1.2), each: 0.0 };
                 let (gap, held) = (GAP.load(Relaxed) as f64 / 1e6, self.held.as_secs_f64() * 1e3);
                 self.room.get_or_insert_default().frame(gap, held, &[card, made, recorded], limit, between::MOST + 1)
@@ -213,7 +250,8 @@ impl Shown {
         if let Some(p) = self.picture {
             watching::shown(p, self.motion, between.flatten(), view);
         }
-        let ready = self.picture.and_then(|p| screen::put(p, self.hdr, if between.is_some() { 2 } else { 0 }));
+        // (As many images of the window as pictures between need, for as long as there may be some: to make them again takes a tenth of a second.)
+        let ready = self.picture.and_then(|p| screen::put(p, self.hdr, if between::wanted() != 0 { 2 } else { 0 }));
         showing::coming(showing::Coming { ready, submission, at, between: between.is_some(), recorded: self.recorded, handed: Instant::now() });
     }
 }
@@ -224,6 +262,7 @@ fn run(m: &mut frame::Made, told: between::Many, shown: Shown, first: Instant, a
     for i in 1..=told.n {
         // (One is on the card, one waits for it: more would only be told their camera too early.)
         if before != 0 {
+            let _s = spans::span("waits for the card", 0);
             super::done(before);
         }
         let t = Instant::now();
@@ -236,9 +275,11 @@ fn run(m: &mut frame::Made, told: between::Many, shown: Shown, first: Instant, a
         if let Some(p) = shown.picture {
             screen::shots_of(p, shown.hdr);
         }
+        // (Without what the window takes to give an image: that is no work.)
+        let took = t.elapsed().as_nanos() as u64;
         shown.send(n, Some((first + behind, behind)), Some((i < told.n).then_some(i as f32 / told.n as f32)), told.view());
         let old = RUNNING.load(Relaxed);
-        RUNNING.store((old * 31 + t.elapsed().as_nanos() as u64) / 32, Relaxed);
+        RUNNING.store((old * 31 + took.min(old * 4 + 300_000)) / 32, Relaxed);
         (before, last) = (last, n);
     }
     *super::upscaling::PICTURE.lock() = None;
@@ -358,6 +399,7 @@ pub fn present(renderer: u64, scene: u64) {
     part(4);
     screen::until(at);
     part(5);
+    spans::frame_over();
     if let Some(f) = FLOW.lock().as_mut() {
         f.held = waits.elapsed();
     }

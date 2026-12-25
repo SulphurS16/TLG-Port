@@ -3,17 +3,13 @@
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
-/// Semaphore signals hand the count to waiting threads in queue order and
-/// wake only those (`TLG_SEMA_WAKE`, 1); 0 wakes every waiter to race for it
-/// (the title's seven job workers wait on one semaphore).
+/// (Not in use any more: how a semaphore's signal woke its waiters.)
 pub const SEMA_WAKE: usize = 0;
 /// Pause instructions a contended guest mutex spins before parking
 /// (`TLG_MUTEX_SPINS`, 4000; ~140 cycles each on the laptop's CPU; 400 with 8
 /// or fewer logical processors, `thread::apply_cpu_budget`).
 pub const MUTEX_SPINS: usize = 1;
-/// The title's render-kick job waits for ps4render in a loop without a pause
-/// (eboot 0xd0aff0, patched): poll interval in microseconds after a short
-/// spin (`TLG_KICK_WAIT`, 100); 0 busy-waits as the title does.
+/// (Not in use any more: how often the render-kick job looked whether ps4render had taken its scene.)
 pub const KICK_WAIT: usize = 2;
 /// Pause instructions between clock reads in the helper threads' spin
 /// loops (`TLG_SPIN_PAUSES`, 1): a performance-counter read and its 128-bit
@@ -101,8 +97,10 @@ pub const REV_AB: usize = 17;
 /// A thread that polls with the engine's 100 us timers tries again after a fraction of a microsecond, then after longer and longer pauses, before it waits for a timer
 /// (`TLG_HRT_FAST`, 1; 0: each poll by a timer): `equeue`, "Poll".
 pub const HRT_FAST: usize = 18;
+/// How many of the game's threads may wait awake at once for a moment before they sleep (`sync`; `TLG_SYNC_AWAKE`, -1: a third of what runs at once; 0: none).
+pub const SYNC_AWAKE: usize = 19;
 
-const TABLE: [(&str, &str, i64); 19] = [
+const TABLE: [(&str, &str, i64); 20] = [
     ("sema_wake", "TLG_SEMA_WAKE", 1),
     ("mutex_spins", "TLG_MUTEX_SPINS", 4000),
     ("kick_wait", "TLG_KICK_WAIT", 100),
@@ -122,6 +120,7 @@ const TABLE: [(&str, &str, i64); 19] = [
     ("rev_db", "TLG_REV_DB", 0),
     ("rev_ab", "TLG_REV_AB", 0),
     ("hrt_fast", "TLG_HRT_FAST", 1),
+    ("sync_awake", "TLG_SYNC_AWAKE", -1),
 ];
 const UNSET: i64 = i64::MIN;
 static VALUES: [AtomicI64; TABLE.len()] = [const { AtomicI64::new(UNSET) }; TABLE.len()];
@@ -150,5 +149,14 @@ pub fn set(name: &str, value: &str) -> Result<(), String> {
     let i = TABLE.iter().position(|t| t.0 == name).ok_or_else(|| format!("unknown tunable '{name}' (known: {})", TABLE.map(|t| t.0).join(", ")))?;
     let v: i64 = value.parse().map_err(|_| format!("tune {name}: '{value}' is not an integer"))?;
     VALUES[i].store(v, Ordering::Relaxed);
+    if i == SYNC_AWAKE {
+        awake();
+    }
     Ok(())
+}
+
+/// Tells `sync` how many threads may wait awake.
+pub fn awake() {
+    let n = get(SYNC_AWAKE);
+    sync::few_awake(if n < 0 { (cores::count() as u32 / 3).max(1) } else { n as u32 });
 }

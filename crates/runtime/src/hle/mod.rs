@@ -343,6 +343,7 @@ std::arch::global_asm!(
     "mov rdi, rax",
     "mov rsi, rsp",
     "mov rdx, [rbp+8]",
+    "mov rcx, rbp",
     "call {handler}",
     "mov rsp, rbp",
     "pop rbp",
@@ -354,7 +355,38 @@ unsafe extern "C" {
     fn tlg_unresolved_entry();
 }
 
-extern "sysv64" fn unresolved_handler(index: u64, args: *const u64, ret: u64) -> u64 {
+/// Who called whom, from the frame at `bp` on (the game and its libraries keep the chain), then every word further up its stack that points into their code.
+fn callers(bp: u64) -> String {
+    use std::fmt::Write;
+    let mut s = String::from("called by (chain of frames):");
+    let mut at = bp;
+    for _ in 0..40 {
+        // SAFETY: a frame of this thread's stack, each further up than the last and by no more than one could be.
+        let (next, ret) = unsafe { (*(at as *const u64), *((at + 8) as *const u64)) };
+        if !crate::loader::in_module(ret) {
+            break;
+        }
+        let _ = write!(s, "\n    {}", crate::loader::describe_addr(ret));
+        if next <= at || next - at > 1 << 17 || next % 8 != 0 {
+            break;
+        }
+        at = next;
+    }
+    let _ = write!(s, "\n  on the stack:");
+    // (The stack has at least these 4 KiB above a frame this deep in the game.)
+    let mut n = 0;
+    for i in 2..512u64 {
+        // SAFETY: as above.
+        let v = unsafe { *((bp + i * 8) as *const u64) };
+        if crate::loader::in_module(v) && n < 40 {
+            let _ = write!(s, " {}", crate::loader::describe_addr(v));
+            n += 1;
+        }
+    }
+    s
+}
+
+extern "sysv64" fn unresolved_handler(index: u64, args: *const u64, ret: u64, bp: u64) -> u64 {
     let info = UNRESOLVED.read().get(index as usize).cloned();
     let a = unsafe { std::slice::from_raw_parts(args, 6) };
     let (desc, lib, importer) = match &info {
@@ -381,6 +413,7 @@ extern "sysv64" fn unresolved_handler(index: u64, args: *const u64, ret: u64) ->
         a[4],
         a[5]
     );
+    crate::error!("{}\n{}", callers(bp), crate::native::heap::last());
     crate::fatal_exit(3, "unimplemented import called");
 }
 

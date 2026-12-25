@@ -8,6 +8,7 @@ use ash::vk;
 use std::mem::MaybeUninit;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::*};
+use std::time::{Duration, Instant};
 
 /// While there is one, every barrier is noted with the recording it is in (`Gpu::stops`).
 static STOPS: parking_lot::Mutex<Option<Vec<(vk::CommandBuffer, String)>>> = parking_lot::Mutex::new(None);
@@ -17,9 +18,17 @@ pub(crate) struct Recorder {
     pub raw: vk::CommandBuffer,
     /// It may be submitted more than once.
     pub again: bool,
+    /// For a part of a frame; else for something small: an upload, a copy, a mark.
+    pub large: bool,
     /// For the queue beside (`side`).
     pub beside: bool,
+    /// When the device was done with it last.
+    pub used: Instant,
 }
+
+/// Recorders nobody asked for this long go. **The driver keeps the memory a recording took for the next one with the same recorder, for good** (seen here and in another port,
+/// 2026-12-25). So each kind has recorders of its own, small ones don't come to hold what a large one needed, and what a loading screen asked for at once doesn't stay.
+const IDLE: Duration = Duration::from_secs(3);
 
 pub struct Commands {
     gpu: &'static Gpu,
@@ -211,32 +220,42 @@ fn layers(i: &Image, r: &Region, aspect: vk::ImageAspectFlags) -> vk::ImageSubre
 }
 
 impl Gpu {
-    /// A new recording.
+    /// A new recording of something small.
     pub fn commands(&'static self) -> Result<Commands, String> {
-        let ready = self.ready_commands.lock().pop();
+        self.recording(false, false)
+    }
+    /// A new recording of a part of a frame.
+    pub fn commands_large(&'static self) -> Result<Commands, String> {
+        self.recording(false, true)
+    }
+    /// The same, that may be submitted more than once (`Submission::again`).
+    pub fn commands_again(&'static self) -> Result<Commands, String> {
+        self.recording(true, true)
+    }
+    fn recording(&'static self, again: bool, large: bool) -> Result<Commands, String> {
+        let ready = {
+            let mut g = self.ready_commands.lock();
+            // (Each kind is begun ahead as what it was. Those for more than once were made anew nearly every time until 2026-12-25, a dozen a frame, and piled up here: 2 GB for each area
+            // played, until the card was lost after nine minutes. The one done with last comes first: those that aren't needed any more stay behind, and go.)
+            g.iter().rposition(|r| r.again == again && r.large == large).map(|i| g.remove(i))
+        };
         let r = match ready {
             Some(r) => r,
             None => {
                 let done = self.finished();
                 let free = {
                     let mut g = self.free_commands.lock();
-                    g.iter().position(|x| x.0 <= done).map(|i| g.swap_remove(i).1)
+                    g.iter().position(|x| x.0 <= done && x.1.large == large).map(|i| g.swap_remove(i).1)
                 };
-                self.begin(free, None, false)?
+                self.begin(free, None, again, large)?
             }
         };
         Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: false, begun: Begun::new(self) })
     }
 
-    /// A new recording that may be submitted more than once (`Submission::again`).
-    pub fn commands_again(&'static self) -> Result<Commands, String> {
-        let done = self.finished();
-        let free = {
-            let mut g = self.free_commands.lock();
-            g.iter().position(|x| x.0 <= done).map(|i| g.swap_remove(i).1)
-        };
-        let r = self.begin(free, None, true)?;
-        Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: false, begun: Begun::new(self) })
+    /// How many recorders there are, in work, done or begun ahead.
+    pub fn recorders(&self) -> u64 {
+        self.recorders.load(Relaxed)
     }
 
     /// A new recording of compute work and copies between buffers, for `submit_beside`.
@@ -251,24 +270,34 @@ impl Gpu {
                     let mut g = s.free.lock();
                     g.iter().position(|x| x.0 <= done).map(|i| g.swap_remove(i).1)
                 };
-                self.begin(free, Some(s.family), false)?
+                self.begin(free, Some(s.family), false, true)?
             }
         };
         Ok(Commands { gpu: self, cmd: r.raw, r: Some(r), images: Vec::new(), memory: Default::default(), local: Default::default(), beside: true, begun: Begun::new(self) })
     }
 
-    /// Begins the recordings the device is done with again, ahead of who needs them.
+    /// Begins the recordings the device is done with again, ahead of who needs them, and has those go that nobody needs any more.
     pub(crate) fn make_ready(&self) {
         let again = |from: &parking_lot::Mutex<Vec<(u64, Recorder)>>, done: u64, to: &parking_lot::Mutex<Vec<Recorder>>, family: Option<u32>| {
             let mut free = Vec::new();
             from.lock().retain_mut(|x| {
                 let over = x.0 <= done;
                 if over {
-                    free.push(Recorder { pool: x.1.pool, raw: x.1.raw, again: false, beside: x.1.beside });
+                    free.push(Recorder { used: Instant::now(), ..x.1 });
                 }
                 !over
             });
-            let l: Vec<_> = free.into_iter().filter_map(|r| self.begin(Some(r), family, false).map_err(|e| crate::say(2, &e)).ok()).collect();
+            let gone: Vec<Recorder> = {
+                let mut g = to.lock();
+                let old: Vec<usize> = (0..g.len()).filter(|&i| g[i].used.elapsed() > IDLE).take(16).collect();
+                old.into_iter().rev().map(|i| g.remove(i)).collect()
+            };
+            for r in gone {
+                self.recorders.fetch_sub(1, Relaxed);
+                // SAFETY: the device is done with it, and nobody records into it.
+                unsafe { self.dev.destroy_command_pool(r.pool, None) };
+            }
+            let l: Vec<_> = free.into_iter().filter_map(|r| { let (again, large) = (r.again, r.large); self.begin(Some(r), family, again, large) }.map_err(|e| crate::say(2, &e)).ok()).collect();
             to.lock().extend(l);
         };
         again(&self.free_commands, self.finished(), &self.ready_commands, None);
@@ -278,7 +307,7 @@ impl Gpu {
     }
 
     /// A recording begun: one the device is done with, or a new one. `beside`: the family of the queue that only computes; `again`: it may be submitted more than once.
-    fn begin(&self, free: Option<Recorder>, beside: Option<u32>, again: bool) -> Result<Recorder, String> {
+    fn begin(&self, free: Option<Recorder>, beside: Option<u32>, again: bool, large: bool) -> Result<Recorder, String> {
         // SAFETY: a pool is reset and used only once the device has finished its commands.
         unsafe {
             let mut r = match free {
@@ -289,10 +318,11 @@ impl Gpu {
                 None => {
                     let pool = err("command pool", self.dev.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(beside.unwrap_or(self.family)).flags(vk::CommandPoolCreateFlags::TRANSIENT), None))?;
                     let raw = err("commands", self.dev.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(pool).command_buffer_count(1)))?[0];
-                    Recorder { pool, raw, again, beside: beside.is_some() }
+                    self.recorders.fetch_add(1, Relaxed);
+                    Recorder { pool, raw, again, large, beside: beside.is_some(), used: Instant::now() }
                 }
             };
-            r.again = again;
+            (r.again, r.large) = (again, large);
             let flags = if again { vk::CommandBufferUsageFlags::SIMULTANEOUS_USE } else { vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT };
             err("begin commands", self.dev.begin_command_buffer(r.raw, &vk::CommandBufferBeginInfo::default().flags(flags)))?;
             let cmd = r.raw;

@@ -9,13 +9,18 @@
 //! * `look` is for development: pictures of the targets, traces, numbers. `watching` looks at every picture of a test run.
 
 pub mod between;
+mod bones;
 mod finishing;
 pub mod flow;
 pub mod frames;
+pub mod heap;
+mod jobs;
 pub mod js;
+mod known;
 pub mod layer;
 pub mod leaves;
 pub mod look;
+mod newborn;
 pub mod patch;
 pub mod pixels;
 mod room;
@@ -174,6 +179,14 @@ pub fn start() -> Result<(), String> {
     frames::start(broken)?;
     flow::start()?;
     showing::start()?;
+    let _ = frame::TIMED.set(|kind, from, to| {
+        if crate::spans::on() {
+            let g = device().gpu;
+            if let (Some(a), Some(b)) = (g.when(from), g.when(to)) {
+                crate::spans::card(false, ["a frame", "the engine's part", "a picture", "other"][kind as usize % 4], 0, a, b);
+            }
+        }
+    });
     ON.store(true, Release);
     log(0, &format!("open: {} ({}), pipeline cache {} KiB{}", g.caps.name, g.caps.driver, cache.len() >> 10, if g.validating() { ", with the validation layer" } else { "" }));
     Ok(())
@@ -181,8 +194,18 @@ pub fn start() -> Result<(), String> {
 
 /// Puts our functions in place of the game's, as its code is loaded.
 pub fn install(p: &mut crate::patch::Patcher) {
-    match patch::install(p, &[layer::table(), between::table(), turn::table()]) {
-        Ok(n) => log(0, &format!("{n} functions of the game's graphics layer taken over")),
+    let watched = if heap::on() { heap::table() } else { Vec::new() };
+    match patch::install(p, &[layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), watched]) {
+        Ok(n) => {
+            log(0, &format!("{n} functions of the game's graphics layer taken over"));
+            // (`TLG_JOBS=own`: the threads for jobs as they were, to compare with.)
+            if std::env::var("TLG_JOBS").is_ok_and(|v| v == "own") {
+                return;
+            }
+            if let Err(e) = jobs::patch(p) {
+                log(1, &format!("the engine's threads for jobs stay as they are: {e}"));
+            }
+        }
         Err(e) => {
             ON.store(false, Release);
             log(2, &format!("nothing of the game's graphics layer taken over: {e}"));
@@ -208,6 +231,11 @@ pub fn command(a: &[&str]) -> Result<(), String> {
                 log(0, &format!("memory type {} ({}{}{}): {} blocks of {} MiB, {} MiB of them used, the largest hole {} KiB, {} more than half empty", c.ty, if c.card { "the card's" } else { "the processor's" }, if c.linear { ", plain data" } else { ", pictures" }, if c.whole { ", one piece each" } else { "" }, c.blocks, c.held >> 20, c.used >> 20, c.largest_hole >> 10, c.emptier));
             }
         }
+        ["tasks"] => {
+            let p = crate::run_dir().ok_or("no folder")?.join("tasks.txt");
+            std::fs::write(&p, jobs::tasks()).map_err(|e| e.to_string())?;
+        }
+        ["rooms", v @ ("on" | "off")] => look::rooms(*v == "on"),
         ["watch", v @ ("on" | "off")] => watching::set(*v == "on"),
         ["finish", v] => finishing::switch(v)?,
         ["between", v] => between::switch(v)?,

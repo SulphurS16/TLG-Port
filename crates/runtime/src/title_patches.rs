@@ -53,8 +53,8 @@
 //! reach 2 in a loop with no pause instruction (0xd0afe4..0xd0affe), on one
 //! of the job workers, for as long as ps4render is busy - while the title
 //! waits for our GPU work, most of a frame. The loop is detoured to
-//! `tlg_kick_wait`, which waits for the same condition with a short spin and
-//! then sleeps between polls (`tune kick_wait`). Applied only when the code
+//! `tlg_kick_wait`, which waits for the same condition and is woken when it
+//! is there (`kicked`). Applied only when the code
 //! bytes are the expected ones.
 //!
 //! Trico's foot pins: a per-frame job (eboot 0xe15db0) finds the entity
@@ -1148,7 +1148,15 @@ fn patch_kick_wait(p: &mut Patcher) -> Result<(), String> {
     Ok(())
 }
 
-/// Waits until the dword at `state` is at least 2 (the loop it replaces).
+/// Those waiting for the recording thread to take the scene of the frame that is through.
+static KICKED: sync::Idle = sync::Idle::new();
+/// It has.
+pub fn kicked() {
+    KICKED.wake(4);
+}
+
+/// Waits until the dword at `state` is at least 2 (the loop it replaces): the recording thread has begun with this frame's scene, and the game may go on with the next. (Until 2026-12-25 it
+/// slept between looks, which Windows makes half a millisecond of: so much longer was every frame that the recording didn't hold up.)
 fn kick_wait(state: u64) {
     // SAFETY: the title's object field the original loop reads.
     let a = unsafe { &*(state as *const std::sync::atomic::AtomicI32) };
@@ -1156,18 +1164,8 @@ fn kick_wait(state: u64) {
         return;
     }
     let t0 = std::time::Instant::now();
-    let poll = crate::tune::get(crate::tune::KICK_WAIT);
-    let mut n = 0u32;
     while a.load(Ordering::Acquire) < 2 {
-        if poll <= 0 {
-            continue; // (busy, as the title)
-        }
-        n += 1;
-        if n <= 64 {
-            std::hint::spin_loop();
-        } else {
-            std::thread::sleep(std::time::Duration::from_micros(poll as u64));
-        }
+        KICKED.wait(std::time::Duration::from_millis(1), || a.load(Ordering::Acquire) >= 2);
     }
     KICK_STATS[0].fetch_add(1, Ordering::Relaxed);
     KICK_STATS[1].fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);

@@ -72,8 +72,10 @@ pub fn start(failed: fn(u64, &str)) -> Result<(), String> {
 impl Lane {
     fn run(&self, j: Job, failed: fn(u64, &str)) {
         if j.comes_after != 0 {
+            let _s = crate::spans::span("waits for the work beside", 0);
             ran(j.comes_after | BESIDE);
         }
+        let _s = crate::spans::span("makes commands", 0);
         let ran = match j.often {
             None => device().run(j.tape),
             Some(f) => device().make(j.tape).and_then(|mut m| {

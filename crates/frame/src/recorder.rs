@@ -109,6 +109,10 @@ fn passed(t: &Touch) -> (usize, u16, u16, Use) {
     (t.resource as *const Resource as usize, t.mip, t.mips, t.to)
 }
 
+/// Who takes the frame's memory, by where in the program it is asked for: how often, how many bytes. Only noted while somebody wants to know.
+pub static ROOMS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static TAKEN: parking_lot::Mutex<std::collections::BTreeMap<(&'static str, u32), (u64, u64)>> = parking_lot::Mutex::new(std::collections::BTreeMap::new());
+
 pub struct Recorder {
     dev: &'static Device,
     tape: Tape,
@@ -214,7 +218,14 @@ impl Recorder {
 
     // --- The frame's memory -------------------------------------------------------------------------------------------
 
+    #[track_caller]
     pub fn memory(&mut self, bytes: u32, align: u32) -> Option<Piece> {
+        if ROOMS.load(Relaxed) {
+            let l = std::panic::Location::caller();
+            let mut g = TAKEN.lock();
+            let e = g.entry((l.file(), l.line())).or_default();
+            *e = (e.0 + 1, e.1 + bytes as u64);
+        }
         let at = self.at.next_multiple_of(align);
         if self.ptr.is_null() || at + bytes > self.end {
             let c = match self.dev.take_chunk(bytes as u64) {
@@ -241,6 +252,7 @@ impl Recorder {
     ///
     /// # Safety
     /// `from` is readable for `size` bytes.
+    #[track_caller]
     pub unsafe fn constants(&mut self, from: *const u8, size: u32) -> Option<Bound> {
         let align = self.dev.gpu.caps.uniform_align.max(16) as u32;
         let p = self.memory(size.next_multiple_of(16), align)?;
@@ -447,17 +459,16 @@ impl Recorder {
             Some((s, n)) if s == d.blend_constants => n,
             _ => number(&mut self.tape.blends, d.blend_constants, &mut self.last.blend),
         };
-        let mut constants = [Bound::NONE; CONSTANTS];
-        let mut vertex = [Bound::NONE; VERTICES];
-        constants[..d.constants.len()].copy_from_slice(d.constants);
-        vertex[..d.vertex_buffers.len()].copy_from_slice(d.vertex_buffers);
+        let bounds = self.tape.bounds.len() as u32;
+        self.tape.bounds.extend_from_slice(d.vertex_buffers);
+        self.tape.bounds.extend_from_slice(d.constants);
         let amount = match (d.indirect, d.indices.is_some()) {
             (Some((r, o)), i) => Amount::Indirect(Bound::new(r.raw_buffer().expect("a buffer"), o, 20), i),
             (None, true) => Amount::Indexed { count: d.count, instances: d.instances, first: d.first, base: d.base, first_instance: d.first_instance },
             (None, false) => Amount::Plain { count: d.count, instances: d.instances, first: d.first, first_instance: d.first_instance },
         };
         let (index, wide) = d.indices.unwrap_or((Bound::NONE, false));
-        self.tape.draws.push(Drawn { pipeline, amount, index, wide, clamp: d.clamp_depth, topology: d.topology, raster, view, blend, vertices: d.vertex_buffers.len() as u8, words: *d.words, constants, vertex });
+        self.tape.draws.push(Drawn { pipeline, amount, index, wide, clamp: d.clamp_depth, topology: d.topology, raster, view, blend, words: *d.words, bounds, vertices: d.vertex_buffers.len() as u8, constants: d.constants.len() as u8 });
     }
 
     fn pipeline(&mut self, d: &Draw) -> Option<&'static Kept> {
@@ -621,9 +632,10 @@ impl Recorder {
             l.push(Touch { resource: b, mip: 0, mips: 1, to: Access::Indirect.into() });
             at = Bound::new(b.raw_buffer().expect("a buffer"), o, 12);
         }
-        let mut c = [Bound::NONE; CONSTANTS];
-        c[..constants.len()].copy_from_slice(constants);
-        self.work(Work::Dispatch(Box::new(Dispatched { program, groups, indirect: at, words: *words, constants: c })), &l);
+        let (n, bounds) = (self.tape.dispatches.len() as u32, self.tape.bounds.len() as u32);
+        self.tape.bounds.extend_from_slice(constants);
+        self.tape.dispatches.push(Dispatched { program, groups, indirect: at, words: *words, bounds, constants: constants.len() as u8 });
+        self.work(Work::Dispatch(n), &l);
         self.touches = l;
     }
 

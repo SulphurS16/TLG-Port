@@ -123,6 +123,11 @@ pub fn find_libraries() {
     upscale::set_folders(folders, files);
 }
 
+/// What samplers go by now (`numbered`): what was worked out with another one doesn't count.
+#[inline]
+pub fn finer_now() -> u64 {
+    FINER.load(Relaxed) as u64
+}
 /// What a program gets of a sampler: one that reads finer levels where the picture is put together from several.
 #[inline]
 pub fn numbered(n: u32) -> u32 {

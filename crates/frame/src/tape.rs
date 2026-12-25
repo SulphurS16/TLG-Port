@@ -87,11 +87,11 @@ pub(crate) struct Drawn {
     pub raster: u16,
     pub view: u16,
     pub blend: u16,
-    pub vertices: u8,
     pub words: [u32; 32],
-    /// Those of the vertex program first, in the order of the programs' files.
-    pub constants: [Bound; CONSTANTS],
-    pub vertex: [Bound; VERTICES],
+    /// Its vertex buffers and then its constants (those of the vertex program first, in the order of the programs' files) in the tape's list: from where, how many of each.
+    pub bounds: u32,
+    pub vertices: u8,
+    pub constants: u8,
 }
 
 /// What happens in a pass besides drawing, before the draw of a number.
@@ -130,12 +130,15 @@ pub(crate) struct Dispatched {
     /// Groups from a buffer instead.
     pub indirect: Bound,
     pub words: [u32; 32],
-    pub constants: [Bound; CONSTANTS],
+    /// Its constants in the tape's list.
+    pub bounds: u32,
+    pub constants: u8,
 }
 
 /// A piece of work outside of drawing.
 pub(crate) enum Work {
-    Dispatch(Box<Dispatched>),
+    /// Its number in the tape's list.
+    Dispatch(u32),
     CopyBuffer { from: Bound, to: Bound },
     /// Parts of a piece to places of a buffer: from where, to where, bytes.
     CopyParts { from: Bound, to: &'static Resource, parts: Vec<(u32, u32, u32)> },
@@ -164,6 +167,9 @@ pub(crate) struct Late {
 pub struct Tape {
     pub(crate) order: Order,
     pub(crate) draws: Vec<Drawn>,
+    pub(crate) dispatches: Vec<Dispatched>,
+    /// What draws and dispatches have bound, one after the other.
+    pub(crate) bounds: Vec<Bound>,
     pub(crate) events: Vec<(u32, Event)>,
     pub(crate) passes: Vec<PassDone>,
     pub(crate) work: Vec<Option<Work>>,
@@ -201,6 +207,11 @@ impl Memory {
 }
 
 impl Tape {
+    /// The vertex buffers and the constants of a draw.
+    #[inline]
+    pub(crate) fn bound(&self, d: &Drawn) -> (&[Bound], &[Bound]) {
+        self.bounds[d.bounds as usize..][..d.vertices as usize + d.constants as usize].split_at(d.vertices as usize)
+    }
     /// The frame's memory it holds, for tapes that are run after it and name it too.
     pub fn lend_memory(&mut self, m: &mut Memory) {
         m.chunks.append(&mut self.chunks);
@@ -213,6 +224,8 @@ impl Tape {
     pub(crate) fn clear(&mut self) {
         self.order.steps.clear();
         self.draws.clear();
+        self.dispatches.clear();
+        self.bounds.clear();
         self.events.clear();
         self.passes.clear();
         self.work.clear();

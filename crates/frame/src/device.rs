@@ -51,6 +51,9 @@ pub struct Stats {
     pub kinds: [[AtomicU64; 2]; KINDS],
 }
 
+/// Told of each recording the card is through with: its kind (or `BESIDE`), when it began and when it was over by the card's clock.
+pub static TIMED: std::sync::OnceLock<fn(u8, u64, u64)> = std::sync::OnceLock::new();
+
 /// Lets a mean go on.
 fn mean(m: &AtomicU64, ns: u64) {
     let old = m.load(Relaxed);
@@ -592,6 +595,9 @@ impl Device {
                 let x = self.gpu.answer(gpu::Query::Time, a).unwrap_or(y);
                 let ns = (y.saturating_sub(x) as f64 * self.gpu.caps.timestamps_ns) as u64;
                 self.stats.device_ns.fetch_add(ns, Relaxed);
+                if let Some(f) = TIMED.get() {
+                    f(kind, x, y);
+                }
                 mean(&self.stats.kinds[kind as usize % KINDS][0], ns);
                 self.stats.device_frames.fetch_add(1, Relaxed);
                 g.pop_front();
@@ -626,6 +632,12 @@ impl Device {
         (self.programs.made.load(Relaxed), self.programs.made_ns.load(Relaxed), self.programs.slowest_ns.swap(0, Relaxed))
     }
 
+    /// Of the blocks of frames' memory those on the card itself, and all.
+    pub fn chunks_on_card(&self) -> (usize, usize) {
+        // SAFETY: as in `frame_memory`.
+        let l = || (0..self.chunk_count.load(Acquire) as usize).filter_map(|i| unsafe { self.chunks[i].load(Acquire).as_ref() });
+        (l().filter(|c| c.buffer.on_card()).count(), l().count())
+    }
     /// Bytes of frames' memory made so far.
     pub fn frame_memory(&self) -> u64 {
         (0..self.chunk_count.load(Acquire) as usize).filter_map(|i| unsafe { self.chunks[i].load(Acquire).as_ref() }).map(|c| c.buffer.size).sum()

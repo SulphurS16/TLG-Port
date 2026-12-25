@@ -5,6 +5,7 @@
 
 use super::js::{Compute, Dimension, Graphics, Obj, Slots};
 use super::patch::{inside, own, rd, within, wr};
+use super::known::{self, Few, Input, Known, Table};
 use super::things::{self, Coded, Held, Shown, What};
 use crate::hle::libs::videoout;
 use super::{between, finishing, flow, frames, js, look, told, upscaling, usable};
@@ -12,6 +13,7 @@ use frame::{Bound, Draw, Keep, Program, Recorder, Resource, Targets, Uses, VERTI
 use gpu::{Format, Region, View};
 use parking_lot::Mutex;
 use shaders::{EntryKind, FIXED_SAMPLERS, region};
+use smallvec::SmallVec;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -96,9 +98,18 @@ pub struct Layer {
     pub read_back: bool,
     words: [u32; 32],
     constants: Vec<Bound>,
-    /// The constants last asked for in each place: the object, and what came of it.
-    kept_of: [u64; 3 * KEPT + 1],
-    kept: [Kept; 3 * KEPT + 1],
+    /// What programs' slots and draws' buffers came to (`known`).
+    known: Table<Known>,
+    inputs: Table<Input>,
+    programs: Few<&'static Coded, 512>,
+    layouts: Few<&'static things::Laid, 128>,
+    /// The targets and the states bound last, by their addresses.
+    targets: Aimed,
+    states: Stood,
+    /// Buffers of constants, by their address.
+    blocks: Vec<Block>,
+    /// Of those the engine asked for memory to write to: where, the version that was for, the object's own number.
+    mapped: HashMap<u64, (u64, u64, u64)>,
     uses: Vec<Uses>,
     /// What is recorded, line by line, while a trace runs.
     pub trace: Option<Vec<String>>,
@@ -113,15 +124,44 @@ pub struct Layer {
     waits: bool,
 }
 
-/// Slots of constants a stage has.
-const KEPT: usize = 16;
-/// Constants as they were bound last (`Layer::constant`).
+/// A buffer of constants as it is now (`Layer::constant`), by the number of ours for it. The engine has one for nearly each thing it draws, some thousands in a frame.
 #[derive(Clone, Copy)]
-struct Kept {
+#[repr(align(64))]
+struct Block {
+    /// The object's own number.
+    serial: u64,
+    /// The version of its contents and the recording they were copied for, where that is, its number among what is noted for the pictures between (`between`), 0: none.
     version: u64,
     number: u64,
     at: Bound,
     noted: u32,
+    size: u32,
+    /// Where they were copied from.
+    from: u64,
+}
+/// How far apart the engine's objects for them lie.
+const ROW: u64 = 0x320;
+impl Block {
+    const NONE: Block = Block { serial: 0, version: 0, number: 0, at: Bound::NONE, noted: 0, size: 0, from: 0 };
+}
+
+/// The targets bound last.
+struct Aimed {
+    of: [u64; 9],
+    now: u64,
+    targets: Targets,
+    name: u64,
+    /// Whether depth and stencil are only tested.
+    keeps: (bool, bool),
+}
+/// The states bound last: raster, blending, depth.
+struct Stood {
+    of: [u64; 3],
+    now: u64,
+    raster: gpu::RasterState,
+    wireframe: bool,
+    clamp_depth: bool,
+    blend: Option<&'static ([gpu::Blend; 8], bool)>,
 }
 
 /// Since the start: draws and dispatches recorded, buffers written by the processor.
@@ -132,12 +172,14 @@ pub struct Counts {
     pub maps: u64,
     pub map_bytes: u64,
     pub copies: u64,
+    /// Programs whose slots were remembered, and those looked up.
+    pub looks: (u64, u64),
 }
 
 impl Counts {
     /// Those of both recordings.
     pub fn and(&self, o: &Counts) -> Counts {
-        Counts { draws: self.draws + o.draws, dispatches: self.dispatches + o.dispatches, maps: self.maps + o.maps, map_bytes: self.map_bytes + o.map_bytes, copies: self.copies + o.copies }
+        Counts { draws: self.draws + o.draws, dispatches: self.dispatches + o.dispatches, maps: self.maps + o.maps, map_bytes: self.map_bytes + o.map_bytes, copies: self.copies + o.copies, looks: (self.looks.0 + o.looks.0, self.looks.1 + o.looks.1) }
     }
 }
 
@@ -159,8 +201,14 @@ pub fn begin(lane: usize, rec: Recorder) {
         read_back: false,
         words: [0; 32],
         constants: Vec::new(),
-        kept_of: [0; 3 * KEPT + 1],
-        kept: [Kept { version: 0, number: 0, at: Bound::NONE, noted: 0 }; 3 * KEPT + 1],
+        known: Table::new(if lane == 0 { 8192 } else { 512 }),
+        inputs: Table::new(if lane == 0 { 8192 } else { 64 }),
+        programs: Few::new(),
+        layouts: Few::new(),
+        targets: Aimed { of: [0; 9], now: 0, targets: Targets::default(), name: 0, keeps: (false, false) },
+        states: Stood { of: [0; 3], now: 0, raster: things::plain(), wireframe: false, clamp_depth: false, blend: None },
+        blocks: vec![Block::NONE; 1 << 14],
+        mapped: HashMap::new(),
         uses: Vec::new(),
         trace: None,
         read: String::new(),
@@ -180,6 +228,11 @@ pub fn with<R>(f: impl FnOnce(&mut Layer) -> R) -> Option<R> {
 pub fn with_beside<R>(f: impl FnOnce(&mut Layer) -> R) -> Option<R> {
     LAYERS[1].lock().as_mut().map(f)
 }
+
+/// What `Layer::look` finds: the program's form, what of it may have moved, what the processor writes whenever it likes.
+type Looked = (&'static Arc<Program>, SmallVec<[known::Read; 1]>, SmallVec<[&'static Resource; 1]>);
+/// What `Layer::input` finds: the buffers and how many, the indices and whether they have 32 bits, the layout.
+type Given = ([Bound; VERTICES], usize, Option<(Bound, bool)>, Option<*const Arc<gpu::VertexLayout>>);
 
 enum Amount {
     Plain { count: u32, instances: u32, first: u32 },
@@ -282,72 +335,159 @@ impl Layer {
         }
     }
 
-    /// The contents of a buffer of constants as they are now, copied once for each content and recording. `at`: where it is bound, for the next one. `told`: with numbers in it that count by the
-    /// frame. `knows`: it has something of the camera or of places.
-    fn constant(&mut self, o: Obj, at: usize, told: Option<&'static told::Block>, knows: Option<between::Knows>) -> Result<Bound, String> {
+    /// The contents of a buffer of constants as they are now, copied once for each content and recording. `told`: with numbers in it that count by the frame. `knows`: it has something of the
+    /// camera or of places.
+    fn constant(&mut self, o: Obj, told: Option<&'static told::Block>, knows: Option<between::Knows>) -> Result<Bound, String> {
+        let serial = o.serial();
+        let mut i = things::number(o) as usize;
+        if self.blocks.get(i).is_none_or(|b| b.serial != serial) {
+            let h = held(o)?;
+            if let Some(r) = h.get().filter(|_| h.was_written()) {
+                self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false, apart: false });
+                return Ok(Bound::new(r.raw_buffer().ok_or("an image as constants")?, 0, h.desc.width));
+            }
+            i = things::number(o) as usize;
+            if i >= self.blocks.len() {
+                self.blocks.resize((i + 1).next_power_of_two(), Block::NONE);
+            }
+            // (What something else may write is looked at each time.)
+            self.blocks[i] = Block { serial: if h.get().is_none() { serial } else { 0 }, size: h.desc.width.min(65536), ..Block::NONE };
+        }
         let version = js::version(o);
+        if self.blocks[i].number != self.number {
+            // (The engine takes these objects from a row, one after the other, that was last used three frames ago: what it and this look at of those a little further on is fetched, their
+            // contents too, which are written to the same places again. Where it isn't so nothing is lost.)
+            let next = o.0 + 3 * ROW;
+            [0, 0x40, 0x140, 0x180].iter().for_each(|line| known::fetch((next + line) as *const u8));
+            known::fetch(self.blocks.as_ptr().wrapping_add(i + 3) as *const u8);
+            if let Some(n) = self.blocks.get(i + 2) {
+                (0..n.size.min(512) as u64).step_by(64).for_each(|line| known::fetch((n.from + line) as *const u8));
+            }
+        }
+        let b = &mut self.blocks[i];
+        let size = b.size;
+        let copy = b.number != self.number || b.version != version;
         let knows = knows.filter(|_| self.between.on());
-        // (The same as the last draw or dispatch had there, in most cases.)
-        if self.kept_of[at] == o.0 {
-            let k = &self.kept[at];
-            if k.version == version && k.number == self.number && (knows.is_none() || k.noted != 0) {
-                let (at, noted) = (k.at, k.noted);
-                if knows.is_some() && self.between.writing() {
-                    self.between.uses(noted);
-                }
-                return Ok(at);
-            }
-        }
-        let h = held(o)?;
-        // SAFETY: only this recording touches it.
-        let c = unsafe { &mut *h.copy[self.lane].get() };
-        if let Some(r) = h.get().filter(|_| h.was_written()) {
-            self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false, apart: false });
-            return Ok(Bound::new(r.raw_buffer().ok_or("an image as constants")?, 0, h.desc.width));
-        }
-        if c.frame != self.number || c.version != version {
-            if c.mapped.1 != version {
-                c.mapped = (0, 0);
-            }
-            let from = if c.mapped.0 != 0 { c.mapped.0 } else { js::contents(o) };
-            let size = h.desc.width.min(65536);
+        if copy || knows.is_some() && b.noted == 0 {
+            // (Where the engine was told to write them, or its own memory.)
+            let mapped = self.mapped.get(&o.0).filter(|m| m.1 == version && m.2 == o.serial()).map_or(0, |m| m.0);
+            let from = if mapped != 0 { mapped } else { js::contents(o) } as *const u8;
             // SAFETY: the engine's memory for this buffer, as long as it says.
-            c.at = unsafe {
-                match told.and_then(|t| t.told(from as *const u8, size as usize)) {
-                    Some(b) => self.rec.constants(b.as_ptr() as *const u8, size),
-                    None => self.rec.constants(from as *const u8, size),
-                }
-            }
-            .ok_or("no memory for constants")?;
-            (c.frame, c.version, c.noted) = (self.number, version, 0);
-        }
-        if let Some(k) = knows {
-            if c.noted == 0 {
-                let from = if c.mapped.0 != 0 && c.mapped.1 == version { c.mapped.0 } else { js::contents(o) };
-                let size = h.desc.width.min(65536) as usize;
+            let told = unsafe { told.and_then(|t| t.told(from, size as usize)) };
+            let from = told.as_ref().map_or(from, |b| b.as_ptr() as *const u8);
+            if copy {
+                b.from = if mapped != 0 { mapped } else { js::contents(o) };
                 // SAFETY: as above.
-                c.noted = unsafe {
-                    match told.and_then(|t| t.told(from as *const u8, size)) {
-                        Some(b) => self.between.told(c.at, k, b.as_ptr() as *const u8, size),
-                        None => self.between.told(c.at, k, from as *const u8, size),
-                    }
-                };
+                b.at = unsafe { self.rec.constants(from, size) }.ok_or("no memory for constants")?;
+                (b.number, b.version, b.noted) = (self.number, version, 0);
             }
-            if self.between.writing() {
-                self.between.uses(c.noted);
+            if let Some(k) = knows {
+                // SAFETY: as above.
+                b.noted = unsafe { self.between.told(b.at, k, from, size as usize) };
             }
         }
-        self.kept_of[at] = o.0;
-        self.kept[at] = Kept { version, number: self.number, at: c.at, noted: c.noted };
-        Ok(c.at)
+        if knows.is_some() && self.between.writing() {
+            self.between.uses(b.noted);
+        }
+        Ok(b.at)
     }
-    /// A buffer of constants has got other contents without another version.
-    fn unkeep(&mut self, o: Obj) {
-        self.kept_of.iter_mut().filter(|k| **k == o.0).for_each(|k| *k = 0);
+    /// A buffer of constants gets its next contents from `at`, or has got others without another version.
+    fn unkeep(&mut self, o: Obj, at: Option<u64>) {
+        if let Some(at) = at {
+            self.mapped.insert(o.0, (at, js::version(o), o.serial()));
+        }
+        if let Some(b) = self.blocks.get_mut(things::number(o) as usize) {
+            b.number = 0;
+        }
+    }
+
+    /// A program the engine has bound.
+    #[inline]
+    fn program(&mut self, o: Obj) -> Result<&'static Coded, String> {
+        self.programs.of(o, known::now(), |o| {
+            let c = coded(o)?;
+            things::remember(o);
+            Ok(c)
+        })
     }
 
     /// What a stage's slots hold, in the order its program wants it. Returns the form of the program that fits.
     fn gather(&mut self, s: &Slots, coded: &'static Coded) -> Result<&'static Arc<Program>, String> {
+        let sum = self.sum(s, coded);
+        self.gather_by(s, coded, sum)
+    }
+    /// The sum its slots are remembered by, which is on its way from memory then. 0: they are to be looked up. (Notes are made of each thing while a trace runs, and by the finishing.)
+    #[inline]
+    fn sum(&self, s: &Slots, coded: &'static Coded) -> u64 {
+        if self.trace.is_some() || self.finishing.holding() {
+            return 0;
+        }
+        let sum = known::sum(s, coded, upscaling::finer_now());
+        self.known.fetch(sum);
+        sum
+    }
+    fn gather_by(&mut self, s: &Slots, coded: &'static Coded, sum: u64) -> Result<&'static Arc<Program>, String> {
+        let plain = sum != 0;
+        let now = known::now();
+        let p = match if plain { self.known.find(sum, now) } else { None } {
+            Some(k) => {
+                self.counts.looks.0 += 1;
+                k.tell(&mut self.words);
+                self.uses.extend_from_slice(&k.uses);
+                if self.between.noting() {
+                    k.reads.iter().for_each(|r| self.between.reads(r.0 as usize, r.1, r.2, r.3, r.4));
+                }
+                let p = k.program;
+                if !k.live.is_empty() {
+                    let l = k.live.clone();
+                    l.iter().try_for_each(|r| self.live(r))?;
+                }
+                p
+            }
+            None => {
+                let before = self.uses.len();
+                let (p, reads, live) = self.look(s, coded)?;
+                if plain {
+                    self.counts.looks.1 += 1;
+                    let shader = p.shader();
+                    // (What was looked up may have come to be followed just now.)
+                    let k = Known::new(known::now(), p, region(shader.stage).word as usize, shader.table.len().div_ceil(2), &self.words, &self.uses[before..], reads, live);
+                    self.known.put(sum, known::now(), k);
+                }
+                p
+            }
+        };
+        let shader = p.shader();
+        for (n, c) in shader.constants.iter().enumerate() {
+            if c.slot == shaders::NUMBERS {
+                let b = told::block(coded.numbers);
+                // SAFETY: a block of our own.
+                let at = unsafe { self.rec.constants(b.as_ptr() as *const u8, c.bytes) }.ok_or("no memory for constants")?;
+                self.constants.push(at);
+                continue;
+            }
+            let o = bound(s.constants, c.slot).ok_or_else(|| format!("{}: no constants in slot {}", p.name, c.slot))?;
+            let (told, knows) = coded.blocks.get(n).copied().unwrap_or_default();
+            let at = self.constant(o, told, knows)?;
+            if self.trace.is_some() {
+                let h = held(o)?;
+                let m = self.mapped.get(&o.0).filter(|m| m.1 == js::version(o) && m.2 == o.serial()).map_or(0, |m| m.0);
+                // SAFETY: the engine's memory for this buffer.
+                let words = unsafe { std::slice::from_raw_parts(if m != 0 { m } else { js::contents(o) } as *const u32, h.desc.width.min(4096) as usize / 4) };
+                let sum = words.iter().fold(0x811C_9DC5u32, |s, w| (s ^ w).wrapping_mul(0x0100_0193));
+                self.read += &format!(" b{}={:x}#{sum:08x}", c.slot, o.0);
+                // (What the finishing steps are told, whole: 152 numbers.)
+                if c.slot == 7 && words.len() == 152 {
+                    self.read += &words.iter().map(|w| format!("{w:08x}")).collect::<Vec<_>>().join("").replacen("", "!", 1);
+                }
+            }
+            self.constants.push(at);
+        }
+        Ok(p)
+    }
+
+    /// Looks each of a program's slots up. Returns its form, what of it may have moved, and what the processor writes whenever it likes.
+    fn look(&mut self, s: &Slots, coded: &'static Coded) -> Result<Looked, String> {
         let (mut read, mut written) = (0u128, 0u16);
         for e in &coded.program.shader().table {
             match e.kind {
@@ -362,33 +502,41 @@ impl Layer {
         }
         let shader = p.shader();
         let first = region(shader.stage).word as usize;
+        let (mut reads, mut live) = (SmallVec::new(), SmallVec::new());
         for (i, e) in shader.table.iter().enumerate() {
             let wrong = |x: String| format!("{}, slot {}: {x}", p.name, e.slot);
             let n = match e.kind {
                 EntryKind::Sampler if e.slot >= FIXED_SAMPLERS => upscaling::numbered(coded.fixed_sampler((e.slot - FIXED_SAMPLERS) as usize, &shader.samplers).map_err(wrong)?),
-                EntryKind::Sampler => match bound(s.samplers, e.slot).map(|o| &things::of(o).what) {
+                EntryKind::Sampler => match bound(s.samplers, e.slot).map(|o| &things::remember(o).what) {
                     Some(What::Sampler(n)) => upscaling::numbered(*n),
                     _ => return Err(wrong("no sampler".into())),
                 },
                 _ => {
                     let writes = matches!(e.kind, EntryKind::RwTexture(..) | EntryKind::RwBuffer | EntryKind::RwTexels(_) | EntryKind::Counter);
-                    let v = shown(if writes { s.writable } else { s.resources }, e.slot).map_err(wrong)?;
+                    let at = if writes { s.writable } else { s.resources };
+                    let v = shown(at, e.slot).map_err(wrong)?;
+                    things::remember(bound(at, e.slot).expect("something bound"));
                     let r = v.resource();
                     if v.followed() {
                         if v.live {
                             self.live(r)?;
+                            live.push(r);
                         }
                         self.uses.push(v.uses(writes));
                     }
                     if self.finishing.holding() {
                         self.finishing.names(2 * first + i, v, e.kind);
                     }
-                    if coded.part.may_move(e.slot) && self.between.noting() && matches!(e.kind, EntryKind::Buffer | EntryKind::Texels(_)) {
+                    if coded.part.may_move(e.slot) && matches!(e.kind, EntryKind::Buffer | EntryKind::Texels(_)) {
                         let format = match (e.kind, v.shows) {
                             (EntryKind::Texels(_), js::Shows::Buffer { format, .. }) => format,
                             _ => 0,
                         };
-                        self.between.reads(2 * first + i, e.slot, format, coded.part.particles(), v);
+                        let x = (2 * first + i, e.slot, format, coded.part.particles(), v);
+                        if self.between.noting() {
+                            self.between.reads(x.0, x.1, x.2, x.3, x.4);
+                        }
+                        reads.push((x.0 as u8, x.1, x.2, x.3, x.4));
                     }
                     if self.trace.is_some() {
                         self.read += &format!(" {}{}={:x}", if writes { 'u' } else { 't' }, e.slot, r.name.load(Relaxed));
@@ -407,39 +555,118 @@ impl Layer {
             let w = &mut self.words[first + i / 2];
             *w = if i % 2 == 0 { *w & 0xFFFF_0000 | n } else { *w & 0xFFFF | n << 16 };
         }
-        let stage = [0, KEPT, 2 * KEPT][match shader.stage {
-            shaders::Stage::Vertex => 0,
-            shaders::Stage::Pixel => 1,
-            shaders::Stage::Compute => 2,
-        }];
-        for (n, c) in shader.constants.iter().enumerate() {
-            if c.slot == shaders::NUMBERS {
-                let b = told::block(coded.numbers);
-                // SAFETY: a block of our own.
-                let at = unsafe { self.rec.constants(b.as_ptr() as *const u8, c.bytes) }.ok_or("no memory for constants")?;
-                self.constants.push(at);
-                continue;
-            }
-            let o = bound(s.constants, c.slot).ok_or_else(|| format!("{}: no constants in slot {}", p.name, c.slot))?;
-            let (told, knows) = coded.blocks.get(n).copied().unwrap_or_default();
-            let at = self.constant(o, stage + (c.slot as usize).min(KEPT - 1), told, knows)?;
-            if self.trace.is_some() {
+        Ok((p, reads, live))
+    }
+
+    /// The buffers of a draw's corners and their numbers.
+    fn input(&mut self, c: &Graphics, fetched: bool, indexed: bool) -> Result<Given, String> {
+        let now = known::now();
+        let laid = if fetched {
+            let o = c.layout().ok_or("no input layout")?;
+            Some(self.layouts.of(o, now, |o| match &things::remember(o).what {
+                What::Layout(l) => Ok(l),
+                _ => Err("an input layout that can't be had".into()),
+            })?)
+        } else {
+            None
+        };
+        let mut sum = known::mix(laid.map_or(0, |l| l as *const _ as u64), indexed as u64);
+        for slot in laid.iter().flat_map(|l| &l.slots) {
+            let (o, stride, offset) = c.vertices(*slot as u64).map_or((0, 0, 0), |v| (v.0.0, v.1, v.2));
+            sum = known::mix(known::mix(sum, o), (stride as u64) << 32 | offset as u64);
+        }
+        if indexed {
+            let (o, wide, offset) = c.indices().ok_or("no indices")?;
+            sum = known::mix(known::mix(sum, o.0), (wide as u64) << 32 | offset as u64);
+        }
+        let sum = sum | 1;
+        if let Some(i) = self.inputs.find(sum, now) {
+            self.uses.extend_from_slice(&i.uses);
+            return Ok((i.buffers, i.count as usize, i.indices, i.layout.as_ref().map(|l| l as *const _)));
+        }
+        let before = self.uses.len();
+        let mut buffers = [Bound::NONE; VERTICES];
+        let (mut n, mut layout) = (0, None);
+        if let Some(l) = laid {
+            let mut strides = [0u32; VERTICES];
+            for (i, slot) in l.slots.iter().enumerate() {
+                let Some((o, stride, offset)) = c.vertices(*slot as u64) else { continue };
+                things::remember(o);
                 let h = held(o)?;
-                // SAFETY: only this recording touches it; the engine's memory for this buffer.
-                let words = unsafe {
-                    let m = (*h.copy[self.lane].get()).mapped.0;
-                    std::slice::from_raw_parts(if m != 0 { m } else { js::contents(o) } as *const u32, h.desc.width.min(4096) as usize / 4)
-                };
-                let sum = words.iter().fold(0x811C_9DC5u32, |s, w| (s ^ w).wrapping_mul(0x0100_0193));
-                self.read += &format!(" b{}={:x}#{sum:08x}", c.slot, o.0);
-                // (What the finishing steps are told, whole: 152 numbers.)
-                if c.slot == 7 && words.len() == 152 {
-                    self.read += &words.iter().map(|w| format!("{w:08x}")).collect::<Vec<_>>().join("").replacen("", "!", 1);
+                h.first_used()?;
+                let r = h.get().ok_or("constants as vertices")?;
+                let b = r.raw_buffer().ok_or("an image as vertices")?;
+                strides[i] = stride;
+                buffers[i] = Bound::new(b, offset, (b.size as u32).saturating_sub(offset));
+                if r.followed() {
+                    self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false, apart: false });
                 }
             }
-            self.constants.push(at);
+            n = l.slots.len();
+            layout = Some(l.with(&strides));
         }
-        Ok(p)
+        let mut indices = None;
+        if indexed {
+            let (o, wide, offset) = c.indices().ok_or("no indices")?;
+            things::remember(o);
+            let h = held(o)?;
+            h.first_used()?;
+            let r = h.get().ok_or("constants as indices")?;
+            let b = r.raw_buffer().ok_or("an image as indices")?;
+            if offset != 0 {
+                self.say(format!("indices from byte {offset}"));
+            }
+            indices = Some((Bound::new(b, offset, (b.size as u32).saturating_sub(offset)), wide));
+            if r.followed() {
+                self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false, apart: false });
+            }
+        }
+        let now = known::now();
+        self.inputs.put(sum, now, Input::new(now, buffers, n, indices, layout, &self.uses[before..]));
+        let layout = self.inputs.find(sum, now).and_then(|i| i.layout.as_ref()).map(|l| l as *const _);
+        Ok((buffers, n, indices, layout))
+    }
+
+    /// The targets the engine has bound (`self.targets`).
+    fn aim(&mut self, c: &Graphics) -> Result<(), String> {
+        let mut of = [0u64; 9];
+        for (i, o) in c.targets().into_iter().chain([c.depth_target()]).enumerate() {
+            of[i] = o.map_or(0, |o| o.0);
+        }
+        let now = known::now();
+        if self.targets.of == of && self.targets.now == now {
+            return Ok(());
+        }
+        let mut a = Aimed { of, now, targets: Targets::default(), name: 1, keeps: (false, false) };
+        for (i, o) in of.iter().enumerate().filter(|o| *o.1 != 0) {
+            let What::Target(t, depth, stencil) = &things::remember(Obj(*o)).what else { return Err("a target that can't be had".into()) };
+            if i < 8 {
+                a.targets.colors[i] = Some(*t);
+            } else {
+                a.targets.depth = Some(*t);
+                a.keeps = (*depth, *stencil);
+            }
+            a.name = (a.name ^ (t.view as *const View as u64) ^ (i as u64) << 56).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(31);
+        }
+        a.now = known::now();
+        self.targets = a;
+        Ok(())
+    }
+
+    /// The states the engine has bound (`self.states`).
+    fn stand(&mut self, c: &Graphics) -> Result<(), String> {
+        // SAFETY: the engine's pointer to its device.
+        let [raster, blend, depth] = js::defaults(unsafe { rd(super::patch::base() + DEVICE) });
+        let of = [c.raster().unwrap_or(raster).0, c.blend().unwrap_or(blend).0, c.depth().unwrap_or(depth).0];
+        let now = known::now();
+        if self.states.of == of && self.states.now == now {
+            return Ok(());
+        }
+        let [r, b, d] = of.map(|o| &things::remember(Obj(o)).what);
+        let (What::Raster(raster, wireframe, clamp_depth), What::Blend(blend), What::Depth(depth)) = (r, b, d) else { return Err("a state that can't be had".into()) };
+        let raster = gpu::RasterState { cull_front: raster.cull_front, cull_back: raster.cull_back, front_ccw: raster.front_ccw, ..*depth };
+        self.states = Stood { of, now: known::now(), raster, wireframe: *wireframe, clamp_depth: *clamp_depth, blend: Some(blend) };
+        Ok(())
     }
 
     /// A buffer the processor writes whenever it likes: what it holds when the frame is handed over, for everything that reads it
@@ -450,8 +677,9 @@ impl Layer {
         if seen.load(Relaxed) == things::TOLD {
             return Ok(());
         }
-        if seen.swap(self.number, Relaxed) != self.number {
-            let p = self.rec.memory(h.desc.width, 16).ok_or("no memory for contents")?;
+        let bytes = h.live_bytes.load(Relaxed).min(h.desc.width).next_multiple_of(4);
+        if seen.swap(self.number, Relaxed) != self.number && bytes != 0 {
+            let p = self.rec.memory(bytes, 16).ok_or("no memory for contents")?;
             // SAFETY: the buffer's own memory, which the engine keeps beyond the frame.
             unsafe { self.rec.late(h.memory as *const u8, &p) };
             self.rec.fill_buffer(r, 0, p.at);
@@ -485,11 +713,18 @@ impl Layer {
             None
         };
         self.between.begins_draw(map.is_some());
-        let vertex = self.gather(&c.slots(0), coded(c.vertex().ok_or("no vertex program")?)?)?;
-        let mut role = upscaling::Role::Any;
-        let pixel = match c.pixel() {
+        let coded = self.program(c.vertex().ok_or("no vertex program")?)?;
+        let ahead = match c.pixel() {
             Some(o) => {
-                let x = coded(o)?;
+                let x = self.program(o)?;
+                Some((x, self.sum(&c.slots(1), x)))
+            }
+            None => None,
+        };
+        let vertex = self.gather(&c.slots(0), coded)?;
+        let mut role = upscaling::Role::Any;
+        let pixel = match ahead {
+            Some((x, sum)) => {
                 role = x.role;
                 if role != upscaling::Role::Any {
                     // (The smoothing, and the last draw: they go on from the finishing's result.)
@@ -498,81 +733,34 @@ impl Layer {
                 if role != upscaling::Role::Any && upscaling::leaves_out(self, role) {
                     return Ok(());
                 }
-                Some(self.gather(&c.slots(1), x)?)
+                // (The finishing may have begun or ended just now.)
+                let sum = if self.finishing.holding() { 0 } else { sum };
+                Some(self.gather_by(&c.slots(1), x, sum)?)
             }
             None => None,
         };
         // Targets.
-        let mut targets = Targets::default();
-        let mut name = 1u64;
-        let mut keeps = (false, false);
-        for (i, o) in c.targets().into_iter().chain([c.depth_target()]).enumerate() {
-            let Some(o) = o else { continue };
-            let What::Target(t, depth, stencil) = &things::of(o).what else { return Err("a target that can't be had".into()) };
-            if i < 8 {
-                targets.colors[i] = Some(*t);
-            } else {
-                targets.depth = Some(*t);
-                keeps = (*depth, *stencil);
-            }
-            name = (name ^ (t.view as *const View as u64) ^ (i as u64) << 56).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(31);
-        }
+        self.aim(&c)?;
+        let (targets, name, keeps) = (self.targets.targets, self.targets.name, self.targets.keeps);
         if self.finishing.holding() {
             finishing::drawing(self, targets.colors[4].is_some() && targets.depth.is_some());
         }
         // States.
-        // SAFETY: the engine's pointer to its device.
-        let [raster, blend, depth] = js::defaults(unsafe { rd(super::patch::base() + DEVICE) });
-        let (r, b, d) = (things::of(c.raster().unwrap_or(raster)), things::of(c.blend().unwrap_or(blend)), things::of(c.depth().unwrap_or(depth)));
-        let (What::Raster(raster, wireframe, clamp_depth), What::Blend(blend), What::Depth(depth)) = (&r.what, &b.what, &d.what) else { return Err("a state that can't be had".into()) };
+        self.stand(&c)?;
+        let (wireframe, clamp_depth) = (self.states.wireframe, self.states.clamp_depth);
+        let blend = self.states.blend.expect("a state");
         let raster = gpu::RasterState {
-            cull_front: raster.cull_front,
-            cull_back: raster.cull_back,
-            front_ccw: raster.front_ccw,
             stencil_ref: c.stencil_ref(),
-            depth_write: depth.depth_write && !keeps.0,
-            stencil_write: if keeps.1 { 0 } else { depth.stencil_write },
-            ..*depth
+            depth_write: self.states.raster.depth_write && !keeps.0,
+            stencil_write: if keeps.1 { 0 } else { self.states.raster.stencil_write },
+            ..self.states.raster
         };
         // Inputs.
         let shader = vertex.shader();
         let fetched = !shader.vertex_inputs.is_empty();
-        let mut buffers = [Bound::NONE; VERTICES];
-        let mut n = 0;
-        let mut layout = None;
-        if fetched {
-            let What::Layout(l) = &things::of(c.layout().ok_or("no input layout")?).what else { return Err("an input layout that can't be had".into()) };
-            let mut strides = [0u32; VERTICES];
-            for (i, slot) in l.slots.iter().enumerate() {
-                let Some((o, stride, offset)) = c.vertices(*slot as u64) else { continue };
-                let h = held(o)?;
-                h.first_used()?;
-                let r = h.get().ok_or("constants as vertices")?;
-                let b = r.raw_buffer().ok_or("an image as vertices")?;
-                strides[i] = stride;
-                buffers[i] = Bound::new(b, offset, (b.size as u32).saturating_sub(offset));
-                if r.followed() {
-                    self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false, apart: false });
-                }
-            }
-            n = l.slots.len();
-            layout = Some(l.with(&strides));
-        }
-        let mut indices = None;
-        if !matches!(amount, Amount::Plain { .. }) {
-            let (o, wide, offset) = c.indices().ok_or("no indices")?;
-            let h = held(o)?;
-            h.first_used()?;
-            let r = h.get().ok_or("constants as indices")?;
-            let b = r.raw_buffer().ok_or("an image as indices")?;
-            if offset != 0 {
-                self.say(format!("indices from byte {offset}"));
-            }
-            indices = Some((Bound::new(b, offset, (b.size as u32).saturating_sub(offset)), wide));
-            if r.followed() {
-                self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false, apart: false });
-            }
-        }
+        let (buffers, n, indices, layout) = self.input(&c, fetched, !matches!(amount, Amount::Plain { .. }))?;
+        // SAFETY: it is `self.inputs`', where nothing is put before this draw is recorded.
+        let layout: Option<&Arc<gpu::VertexLayout>> = layout.map(|l| unsafe { &*l });
         // (The console adds the base to what it fetches, not to the program's count of vertices.)
         let based = fetched || shader.reads_base;
         let (mut count, mut instances, mut first, mut base, mut indirect) = (0, 0, 0, 0, None);
@@ -614,19 +802,19 @@ impl Layer {
             pixel,
             targets: &targets,
             targets_name: name,
-            blend_name: b as *const _ as u64,
+            blend_name: blend as *const _ as u64,
             blend,
             blend_constants: c.blend_constants(),
             raster,
-            wireframe: *wireframe,
-            clamp_depth: *clamp_depth,
+            wireframe,
+            clamp_depth,
             viewport,
             scissor: Some(scissor),
             topology,
             words: &self.words,
             constants: &self.constants,
             uses: &self.uses,
-            layout: layout.as_ref(),
+            layout,
             vertex_buffers: &buffers[..n],
             indices,
             count,
@@ -648,7 +836,7 @@ impl Layer {
     }
 
     fn dispatch(&mut self, s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>) -> Result<(), String> {
-        let coded = coded(program.ok_or("no program")?)?;
+        let coded = self.program(program.ok_or("no program")?)?;
         // (What goes on once a frame is done with the engine's part, not with each picture.)
         let aside = coded.part.once && self.between.writing();
         if aside {
@@ -670,11 +858,11 @@ impl Layer {
         }
         self.fresh();
         // Counts that are to begin anew.
-        for e in coded.program.shader().table.iter().filter(|e| e.kind == EntryKind::Counter) {
+        for &slot in &coded.counters {
             // SAFETY: the context's counts, one for each slot.
-            let n: u32 = unsafe { rd(s.counters + e.slot as u64 * 4) };
+            let n: u32 = unsafe { rd(s.counters + slot as u64 * 4) };
             if n != KEEP {
-                self.rec.set_counter(shown(s.writable, e.slot)?.resource(), n);
+                self.rec.set_counter(shown(s.writable, slot)?.resource(), n);
             }
         }
         let p = self.gather(&s, coded)?;
@@ -729,10 +917,7 @@ impl Layer {
         let h = held(o)?;
         h.written.store(h.desc.bind & bind::CONSTANT == 0, Relaxed);
         if h.desc.bind & bind::CONSTANT != 0 {
-            // SAFETY: as in `constant`.
-            let c = unsafe { &mut *h.copy[self.lane].get() };
-            (c.mapped, c.frame) = ((from, js::version(o)), 0);
-            self.unkeep(o);
+            self.unkeep(o, Some(from));
             if let Some(r) = h.get() {
                 r.noted.store(false, Relaxed);
             }
@@ -775,10 +960,8 @@ impl Layer {
         let given = unsafe { &mut *h.given[self.lane].get() };
         if h.desc.bind & bind::CONSTANT != 0 {
             // (They are copied for the recordings that use them, as they are then.)
-            let c = unsafe { &mut *h.copy[self.lane].get() };
             let p = given.shadow.get_or_insert_with(|| vec![0u64; (h.desc.width as usize).div_ceil(8)]).as_ptr() as u64;
-            (c.mapped, c.frame) = ((p, js::version(o)), 0);
-            self.unkeep(o);
+            self.unkeep(o, Some(p));
             return Ok((p, h.desc.width, 0));
         }
         h.written.store(true, Relaxed);
@@ -862,7 +1045,7 @@ impl Layer {
         let x = self.target(a).ok_or("a copy into constants")?;
         a.written.store(true, Relaxed);
         if a.desc.bind & bind::CONSTANT != 0 {
-            self.unkeep(to);
+            self.unkeep(to, None);
         }
         if a.desc.dimension == Dimension::Buffer {
             if a.desc.width != b.desc.width && a.reads.is_some() {
@@ -875,7 +1058,7 @@ impl Layer {
                     Ok(())
                 }
                 None => {
-                    let c = self.constant(from, 3 * KEPT, None, None)?;
+                    let c = self.constant(from, None, None)?;
                     self.rec.fill_buffer(x, 0, c);
                     Ok(())
                 }
@@ -1516,6 +1699,9 @@ extern "sysv64" fn before_frame(renderer: u64, scene: u64, on: u32) {
     }
     look::note(|| format!("compute work begins, scene {scene:x}, {on}"));
     own::before_frame()(renderer, scene, on);
+    if on == 0 {
+        flow::began(scene);
+    }
 }
 /// The engine takes back what its compute work found out.
 extern "sysv64" fn take_back(renderer: u64, scene: u64) {

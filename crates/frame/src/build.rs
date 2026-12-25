@@ -107,7 +107,7 @@ impl Device {
             if shares[i].is_empty() {
                 return;
             }
-            let r = if again { self.gpu.commands_again() } else { self.gpu.commands() }.map(|mut c| {
+            let r = if again { self.gpu.commands_again() } else { self.gpu.commands_large() }.map(|mut c| {
                 let mut set = Set::default();
                 if let Some(m) = marks.filter(|_| Some(i) == first) {
                     m.begin(&mut c);
@@ -181,7 +181,7 @@ impl Device {
             }
             for &n in &l.work {
                 if let Some(w) = work[n as usize].lock().take() {
-                    self.one(w, c, set);
+                    self.one(t, w, c, set);
                 }
                 if let Some(m) = marks.filter(|m| m.fine()) {
                     m.end(step, at, c);
@@ -194,9 +194,10 @@ impl Device {
         }
     }
 
-    fn one(&'static self, w: Work, c: &mut Commands, set: &mut Set) {
+    fn one(&'static self, t: &Tape, w: Work, c: &mut Commands, set: &mut Set) {
         match w {
             Work::Dispatch(d) => {
+                let d = &t.dispatches[d as usize];
                 let Some(p) = self.compute(d.program) else { return };
                 let s = d.program.shader();
                 if c.labels() {
@@ -210,7 +211,7 @@ impl Device {
                 }
                 set.words = None;
                 if !s.constants.is_empty() {
-                    let l: Vec<(u32, &Buffer, u64, u64)> = s.constants.iter().zip(&d.constants).map(|(k, b)| self.uniform(k.binding, k.bytes, b)).collect();
+                    let l: smallvec::SmallVec<[(u32, &Buffer, u64, u64); CONSTANTS]> = s.constants.iter().zip(&t.bounds[d.bounds as usize..][..d.constants as usize]).map(|(k, b)| self.uniform(k.binding, k.bytes, b)).collect();
                     c.constants(true, &l);
                 }
                 match d.indirect.get() {
@@ -357,10 +358,11 @@ impl Device {
             set.words = Some(now);
         }
         // Constants.
+        let (vertex, constants) = t.bound(d);
         let kept = set.constants.get_or_insert([Bound::NONE; 32]);
         let mut l: [std::mem::MaybeUninit<(u32, &Buffer, u64, u64)>; CONSTANTS] = [const { std::mem::MaybeUninit::uninit() }; CONSTANTS];
         let mut n = 0;
-        for (k, at) in v.constants.iter().chain(x.iter().flat_map(|x| &x.constants)).zip(&d.constants) {
+        for (k, at) in v.constants.iter().chain(x.iter().flat_map(|x| &x.constants)).zip(constants) {
             let i = k.binding as usize & 31;
             // (Another program may read more of the same buffer.)
             let want = Bound { size: at.size.min(k.bytes.max(16)), ..*at };
@@ -396,9 +398,9 @@ impl Device {
         if self.gpu.caps.dynamic_clamp && set.draw.is_none_or(|o| o.clamp != d.clamp) {
             c.clamp_depth(d.clamp);
         }
-        for i in 0..d.vertices as usize {
-            let at = &d.vertex[i];
-            if set.draw.is_none_or(|o| o.vertices as usize <= i || o.vertex[i] != *at) {
+        let before = set.draw.map_or(&[][..], |o| t.bound(o).0);
+        for (i, at) in vertex.iter().enumerate() {
+            if before.get(i) != Some(at) {
                 c.vertex_buffer(i as u32, at.get().unwrap_or(&self.zeros), at.offset as u64);
             }
         }
