@@ -266,10 +266,57 @@ pub fn vfs_close(fd: i32) -> i32 {
     }
 }
 
+/// A line of the game's own and how often it came lately.
+#[derive(Clone, Copy)]
+struct Said {
+    sum: u64,
+    since: Option<std::time::Instant>,
+    times: u32,
+}
+/// So many times in a second the same line is kept.
+const KEPT: u32 = 5;
+static SAID: Mutex<[Said; 64]> = Mutex::new([Said { sum: 0, since: None, times: 0 }; 64]);
+
+/// Whether a line of the game's is to be written down, and how many like it weren't since the last one that was. In places it says the same thing over and over: in the ending 400,000 times a
+/// second, which goes nowhere on the console and made hundreds of megabytes here, with a thread at work on nothing else.
+fn said(line: &[u8]) -> Option<u32> {
+    let sum = line.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01B3));
+    let now = std::time::Instant::now();
+    let mut l = SAID.lock();
+    let s = &mut l[(sum >> 32) as usize % 64];
+    if s.sum == sum && s.since.is_some_and(|t| now - t < std::time::Duration::from_secs(1)) {
+        s.times += 1;
+        return (s.times <= KEPT).then_some(0);
+    }
+    let left = if s.sum == sum { s.times.saturating_sub(KEPT) } else { 0 };
+    *s = Said { sum, since: Some(now), times: 1 };
+    Some(left)
+}
+
 fn console_write(fd: i32, data: &[u8]) {
-    let s = String::from_utf8_lossy(data);
-    for line in s.trim_end_matches('\n').split('\n') {
-        crate::info!("[guest fd{fd}] {line}");
+    if !crate::log::enabled(crate::log::Level::Info) {
+        return;
+    }
+    for line in data.strip_suffix(b"\n").unwrap_or(data).split(|b| *b == b'\n') {
+        match said(line) {
+            None => {}
+            Some(0) => crate::info!("[guest fd{fd}] {}", String::from_utf8_lossy(line)),
+            Some(n) => crate::info!("[guest fd{fd}] {} ({n} more like it in between)", String::from_utf8_lossy(line)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_said {
+    #[test]
+    fn the_same_line_is_kept_a_few_times() {
+        let l = b"tests_said: Empty resource";
+        assert!((0..super::KEPT).all(|_| super::said(l) == Some(0)));
+        assert!((0..1000).all(|_| super::said(l).is_none()));
+        assert_eq!(super::said(b"tests_said: another"), Some(0));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(super::said(l), Some(1000));
+        assert_eq!(super::said(l), Some(0));
     }
 }
 
