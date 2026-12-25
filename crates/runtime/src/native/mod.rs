@@ -8,6 +8,7 @@
 //! * `frames` runs what is recorded, on a thread of its own; `flow` is what a frame needs around it; `screen` shows the picture.
 //! * `look` is for development: pictures of the targets, traces, numbers. `watching` looks at every picture of a test run.
 
+pub mod finishing;
 pub mod flow;
 pub mod frames;
 pub mod js;
@@ -202,6 +203,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
             }
         }
         ["watch", v @ ("on" | "off")] => watching::set(*v == "on"),
+        ["finish", v] => finishing::switch(v)?,
         ["watch", "rest", v] => watching::REST.store(*v == "on", Relaxed),
         ["watch", "busy", ms] => watching::busy(ms.parse().map_err(|_| "milliseconds")?),
         ["follow", text] => *look::FOLLOW.lock() = (*text != "off").then(|| (text.to_string(), Vec::new())),

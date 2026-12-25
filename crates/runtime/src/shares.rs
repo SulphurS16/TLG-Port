@@ -27,6 +27,8 @@ pub enum Goes {
     Takes,
     /// So much is added.
     Adds,
+    /// So much a second is added to something that keeps this share of itself each frame.
+    Pulls(f32),
     /// The way made in a frame, used as a speed: as long as it would have been in one of the console's.
     Way,
 }
@@ -41,6 +43,7 @@ pub fn of(v: f32, goes: Goes, k: f32) -> f32 {
         Takes if !(0.0..1.0).contains(&v) => v,
         Takes => 1.0 - (1.0 - v).powf(k),
         Adds => v * k,
+        Pulls(keeps) => v * (1.0 - keeps.powf(k)) / ((1.0 - keeps) * k),
         Way => v / k,
     }
 }
@@ -71,6 +74,8 @@ static GONE: AtomicU32 = AtomicU32::new(1);
 fn gone() -> i32 {
     GONE.load(Relaxed) as i32
 }
+/// The same in quarters of those.
+static QUARTERS: AtomicU32 = AtomicU32::new(4);
 
 /// A frame of the game's begins; how long it counts, in seconds.
 pub fn begun(seconds: f32) {
@@ -84,6 +89,12 @@ pub fn begun(seconds: f32) {
     let n = (*owed + 1e-4).floor();
     *owed -= n;
     GONE.store(n as u32, Relaxed);
+    static OWED_QUARTERS: Mutex<f32> = Mutex::new(0.0);
+    let mut owed = OWED_QUARTERS.lock();
+    *owed += k * 4.0;
+    let n = (*owed + 1e-4).floor();
+    *owed -= n;
+    QUARTERS.store(n as u32, Relaxed);
     for s in FILLED.lock().iter() {
         // SAFETY: our own slots; the game reads them in the frame that follows.
         unsafe { *(s.at as *mut [f32; 4]) = s.own.map(|v| if v == 0.0 { v } else { of(v, s.goes, k) }) };
@@ -94,6 +105,8 @@ pub fn begun(seconds: f32) {
 
 own! {
     stick(also): 0x730360 0x0, fn(f32, f32, f32, f32, u64, u64, i32, u64, u64, u64), stick;
+    swing(also): 0xe68040 0x0, fn(f32, u64), swing;
+    foresee(also): 0xb4cbc0 0x0, fn(u64), foresee;
 }
 
 /// The filter of a stick (0x730360, once a frame): how many frames it has been held, held one way and been changing, and the last ten samples of it.
@@ -131,6 +144,187 @@ extern "sysv64" fn stick(x: f32, y: f32, size: f32, step: f32, s: u64, a: u64, b
     }
 }
 
+/// What Trico and his rival foresee (0xb4cbc0, once a frame): where things will be, from the last nine frames. They choose an attack by it, and
+/// whether to look after the running boy.
+extern "sysv64" fn foresee(o: u64) {
+    if gone() >= 1 {
+        own::foresee()(o);
+    }
+}
+
+/// The scripts' engine cleans its memory up for so long in each frame: 50 ns for each KiB there is, 2 ms for 40 MiB. That is a sixteenth of the time on
+/// the console and half of it at 240 frames a second. So it gets its part of the time by the clock, and all of the frame's as soon as there is a
+/// tenth more in memory than there has to be (scripts that run once a frame leave more behind).
+fn clean(h: &Held, k: f32) {
+    const EACH: f32 = 5e-8;
+    /// The least there was lately, in KiB.
+    static LEAST: AtomicU32 = AtomicU32::new(0);
+    let there = h.get(X(0)) / EACH;
+    let least = f32::from_bits(LEAST.load(Relaxed));
+    // (It creeps up by a part in a hundred within some ten seconds: another place needs more.)
+    let least = if least == 0.0 || there < least { there } else { least + (there - least) * (0.002 * k).min(1.0) };
+    LEAST.store(least.to_bits(), Relaxed);
+    if k < 1.0 && there < least * 1.1 + 1024.0 {
+        h.set(X(0), h.get(X(0)) * k);
+    }
+}
+
+// --- Blends -----------------------------------------------------------------------------------------------------------------------
+
+/// The game's own step of the frame, in seconds.
+fn step() -> f32 {
+    crate::title_patches::frame_step().unwrap_or(1.0 / 30.0)
+}
+
+thread_local! {
+    /// How long the blend at hand had run before it began anew.
+    static EASED: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// How far such a blend is after a part `u` of its time (the curve of its node, as the game works it out: two pairs of numbers at `points`).
+unsafe fn curve(points: u64, u: f32) -> f32 {
+    // SAFETY: the caller's.
+    let p: [f32; 4] = unsafe { rd(points) };
+    let u = u.clamp(0.0, 1.0);
+    let bent = |t: f32, a: f32, b: f32| 3.0 * (1.0 - t) * (t * t * b + (1.0 - t) * t * a) + t * t * t;
+    bent(bent(u, p[0], p[2]), p[1], p[3])
+}
+
+/// A blend of the animation graphs (0x616ef0 for angles, 0xd2d9e0) begins anew whenever what it follows has changed, and its curve sets out flat. So
+/// a direction or a speed that changes with every frame was followed the later, the shorter the frames: 75 ms behind on the console, 250 at 240
+/// frames a second. With one that began anew within the last thirtieth of a second it goes on instead as if the console's frame were under way: this
+/// frame's part of what that would have gained, and from there the same curve. Returns where from it is now to go, how far, and the time it has run.
+unsafe fn eased(value: f32, way: f32, node: u64, step: f32, ran: f32) -> Option<(f32, f32, f32)> {
+    let k = length();
+    let whole = step / k;
+    // SAFETY: the caller's.
+    let time: f32 = unsafe { rd(node + 0x34) };
+    if k >= 1.0 || !(step > 0.0) || !(time > whole) || ran > whole * 1.01 {
+        return None;
+    }
+    // SAFETY: the caller's.
+    let gain = unsafe { curve(node + 0x40, whole / time) }.clamp(0.0, 0.99);
+    let left = way * (1.0 - gain).powf(k);
+    Some((value + way - left - left * gain / (1.0 - gain), left / (1.0 - gain), whole - step))
+}
+
+/// In the blend for angles, where it begins anew: r15 its state (+4 the value, +8 from where, +0x10 how far, +0x14 the time), r12 the node, r14 the
+/// graph's step at +0xc; xmm4 how far, xmm2 the time it goes on from.
+fn ease_angle(h: &Held, _: f32) {
+    let (s, node, graph) = (h.whole(15), h.whole(12), h.whole(14));
+    // SAFETY: what the game's function is at work on.
+    unsafe {
+        if let Some((from, way, ran)) = eased(rd(s + 4), h.get(X(4)), node, rd(graph + 0xc), rd(s + 0x14)) {
+            wr(s + 8, from);
+            wr(s + 0x10, way);
+            h.set(X(2), ran);
+        }
+    }
+}
+
+/// The same in the plain one: r15 its state (+4 the value, +8 what it goes to), r14 the node, r12 the graph; eax from where, xmm1 the time.
+fn ease(h: &Held, _: f32) {
+    let (s, node, graph) = (h.whole(15), h.whole(14), h.whole(12));
+    // SAFETY: as above.
+    unsafe {
+        let value: f32 = rd(s + 4);
+        if let Some((from, _, ran)) = eased(value, rd::<f32>(s + 8) - value, node, rd(graph + 0xc), EASED.get()) {
+            h.set(G(0), from);
+            h.set(X(1), ran);
+        }
+    }
+}
+
+/// The first of the clip's thirtieths this frame covers (`to`), from the time in the clip (`t`) and the step (`d`).
+fn clip_from(h: &Held, t: Reg, d: Reg, to: Reg, k: f32) {
+    if k < 1.0 {
+        let (t, d) = (h.get(t), h.get(d));
+        if t >= 0.0 && d > 0.0 {
+            h.set(to, ((t + d - d / k).max(0.0) * 30.0 + 1e-5).floor());
+        }
+    }
+}
+
+/// An animation's expression on Trico's face (0x11800b0): how far it has come goes by time, but every frame that share is laid on what the last one
+/// left. So the share itself is kept here, for each face (r10), and the game gets the one that comes to the same after a frame of the console's.
+fn face(h: &Held, now: Option<f32>) {
+    static HOW_FAR: Mutex<Option<std::collections::HashMap<u64, f32>>> = Mutex::new(None);
+    let o = h.whole(10);
+    let mut g = HOW_FAR.lock();
+    let m = g.get_or_insert_default();
+    match now {
+        None => {
+            // (Nothing there: a new one begins.)
+            if let Some(p) = m.get(&o).copied().filter(|_| h.get(X(1)) > 0.0) {
+                h.set(X(1), p);
+            }
+        }
+        Some(k) => {
+            let (p, time) = (h.get(X(0)), h.get(X(2)));
+            if m.len() > 1000 {
+                m.clear();
+            }
+            m.insert(o, p);
+            if p < 1.0 && time > 0.0 {
+                h.set(X(0), of((p + (step() / k - step()) / (2.0 * time)).min(1.0), Takes, k));
+            }
+        }
+    }
+}
+
+// --- What swings ------------------------------------------------------------------------------------------------------------------
+
+thread_local! {
+    /// The share of its speed that what swings on this thread just now keeps (told from within the game's function).
+    static FRICTION: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// What swings on the processor (`SwingExt`, 0xe68040, once a frame for each): the boy's clothes, chains, vines, branches, planted feathers. The
+/// game's v = f (v - s way + step x forces), x += step x v keeps the share f of the speed once a frame. For a frame `k` times as long it has to be
+/// v = f^k (v - A s way + A step x forces) (`force` is A). The game's own function does exactly that with other numbers going in and coming out: with
+/// q = f^k and b = sqrt((1 - q) / ((1 - f) k)), the speeds times q / (f b), s and the step times b before it, the speeds times b after it. What f is only
+/// shows within it (it goes by the wind), so the last frame's is taken.
+extern "sysv64" fn swing(step: f32, o: u64) {
+    static KNOWN: Mutex<Option<std::collections::HashMap<u64, f32>>> = Mutex::new(None);
+    /// Both speeds, a row each; how much the way of what it hangs on counts.
+    const SPEEDS: [u64; 6] = [0x100, 0x104, 0x108, 0x110, 0x114, 0x118];
+    const WAY: u64 = 0x1a0;
+    let k = length();
+    if k == 1.0 || !(step > 0.0) {
+        return own::swing()(step, o);
+    }
+    let f = KNOWN.lock().as_ref().and_then(|m| m.get(&o).copied()).unwrap_or(0.0);
+    FRICTION.set(0.0);
+    if f > 0.01 && f < 0.999 {
+        let q = f.powf(k);
+        let b = ((1.0 - q) / ((1.0 - f) * k)).sqrt();
+        // SAFETY: the object the game's function works on, before and after it.
+        unsafe {
+            let times = |by: f32| SPEEDS.iter().for_each(|at| wr(o + at, rd::<f32>(o + at) * by));
+            times(q / (f * b));
+            let way: f32 = rd(o + WAY);
+            wr(o + WAY, way * b);
+            own::swing()(step * b, o);
+            times(b);
+            // (It sets this itself for some, the first time.)
+            if rd::<f32>(o + WAY) == way * b {
+                wr(o + WAY, way);
+            }
+        }
+    } else {
+        own::swing()(step, o);
+    }
+    let now = FRICTION.get();
+    if now != f && now > 0.0 {
+        let mut g = KNOWN.lock();
+        let m = g.get_or_insert_default();
+        if m.len() > 20_000 {
+            m.clear();
+        }
+        m.insert(o, now);
+    }
+}
+
 // --- Numbers in the game's program -----------------------------------------------------------------------------------------------
 
 /// A number in the game's program: the code from..to that reads it, where it lies, what it is, what it does.
@@ -150,6 +344,56 @@ const SLOTS: &[Slot] = &[
     Slot(0x8cece9, 0x8cecf1, 0x14ef8c4, 0.95, Keeps),
     Slot(0x8cf1f6, 0x8cf1fe, 0x14ef8b0, 0.1, Takes),
     Slot(0x8cf147, 0x8cf14f, 0x14ef8c8, 0.9, Keeps),
+    // The boy under water: how fast he turns up and down by the stick, how that dies away; the last of a turn to the side.
+    Slot(0xbaf1f1, 0xbaf1f9, 0x14f0ed8, 5.0, Pulls(0.9)),
+    Slot(0xbaf37a, 0xbaf382, 0x14f0ef4, 0.9, Keeps),
+    Slot(0xbae5f2, 0xbae5fa, 0x14f0ea0, 0.05, Takes),
+    // Trico's feet: what is left of the way between where a foot was let go and where it is set, how much each leg carries, how it is drawn to the
+    // animated one.
+    Slot(0x1167990, 0x1167998, 0x14f4878, 0.85, Keeps),
+    Slot(0x115e324, 0x115e32c, 0x152eb00, 0.1, Takes),
+    Slot(0x1167ace, 0x1167ad6, 0x14f47ec, 0.1, Takes),
+    // Trico getting off a wall: two blends that lose so much a frame.
+    Slot(0x11c69b5, 0x11c69bd, 0x14f54c0, -1.0 / 30.0, Adds),
+    Slot(0x11c6fd5, 0x11c6fdd, 0x14f54c0, -1.0 / 30.0, Adds),
+    // The boy pressed against a wall: how fast he gets to his place, turns to it (what is left of the turn, and what is taken), and back.
+    Slot(0x83997a, 0x839982, 0x14ef584, 0.1, Takes),
+    Slot(0x839bb8, 0x839bc0, 0x14ef59c, 0.4, Keeps),
+    Slot(0x839be1, 0x839be9, 0x14ef590, 0.6, Takes),
+    Slot(0x839c85, 0x839c8d, 0x14ef590, 0.6, Takes),
+    Slot(0x839e8b, 0x839e93, 0x14ef590, 0.6, Takes),
+    // The boy at something he drags or carries, on land and in water; small turns with it (`turn` has the others).
+    Slot(0x7fc71b, 0x7fc723, 0x14ef14c, 0.5, Takes),
+    Slot(0x7fc529, 0x7fc531, 0x14ef14c, 0.5, Takes),
+    Slot(0x8375b4, 0x8375bc, 0x14ef554, 0.25, Takes),
+    // Ground that moves under him slower than this in a frame isn't followed.
+    Slot(0x8102ab, 0x8102b3, 0x14ef2b4, 0.00005, Adds),
+    Slot(0x810645, 0x81064d, 0x14ef2c4, 0.00005, Adds),
+    // Trico's posture: a speed, smoothed.
+    Slot(0x12ca00d, 0x12ca015, 0x14f7de8, 0.4, Keeps),
+    Slot(0x12ca015, 0x12ca01d, 0x14f7dec, 0.6, Takes),
+    // The boy hanging: how his grip lies on what he holds, how he turns to an edge.
+    Slot(0x102df9d, 0x102dfa5, 0x14f2b3c, 0.2, Takes),
+    Slot(0x101d79e, 0x101d7a6, 0x14f2a30, 0.01, Takes),
+    // Hands reaching for something, the boy's and the soldiers'.
+    Slot(0xfdcd2e, 0xfdcd36, 0x14f2360, 0.5, Keeps),
+    Slot(0x1359e1e, 0x1359e26, 0x14f9044, 0.5, Keeps),
+    // Trico's face, and the light Trico's.
+    Slot(0x1189cab, 0x1189cb3, 0x14f4b44, 0.5, Keeps),
+    Slot(0x1427edb, 0x1427ee3, 0x14fa0ac, 0.5, Keeps),
+    // What dangles on the boy.
+    Slot(0x107969d, 0x10796a5, 0x14f3278, 0.5, Keeps),
+    // Fish: how their speeds die away.
+    Slot(0x569ecb, 0x569ed3, 0x14edcb8, 0.1, Keeps),
+    Slot(0x56a090, 0x56a098, 0x14edcbc, 0.2, Keeps),
+    Slot(0x56a0e1, 0x56a0e9, 0x14edcf8, 0.9, Keeps),
+    // Soldiers setting out and slowing down.
+    Slot(0x4c4e41, 0x4c4e49, 0x14ed020, 0.03, Adds),
+    Slot(0x4c5007, 0x4c500f, 0x14ed024, -0.05, Adds),
+    // Bats gliding. The letters over the screen while soldiers carry the boy off: how they come and go.
+    Slot(0x541134, 0x54113c, 0x14ed834, 0.98, Keeps),
+    Slot(0xafa200, 0xafa208, 0x14f0570, -0.05, Adds),
+    Slot(0xc2daa6, 0xc2daae, 0x14f142c, 0.99, Keeps),
 ];
 
 struct Filled {
@@ -184,38 +428,40 @@ pub struct Held {
     vector: *mut [f32; 8],
 }
 impl Held {
-    fn whole(&mut self, r: u8) -> &mut u64 {
+    fn whole(&self, r: u8) -> u64 {
         // SAFETY: sixteen of them, as `common` put them down.
-        unsafe { &mut *self.whole.add(r as usize & 15) }
+        unsafe { *self.whole.add(r as usize & 15) }
     }
-    fn get(&mut self, r: Reg) -> f32 {
+    fn put(&self, r: u8, v: u64) {
+        // SAFETY: as above.
+        unsafe { *self.whole.add(r as usize & 15) = v }
+    }
+    fn get(&self, r: Reg) -> f32 {
         match r {
             // SAFETY: as above.
             X(r) => unsafe { (*self.vector.add(r as usize & 15))[0] },
-            G(r) => f32::from_bits(*self.whole(r) as u32),
-            H(r) => f32::from_bits((*self.whole(r) >> 32) as u32),
+            G(r) => f32::from_bits(self.whole(r) as u32),
+            H(r) => f32::from_bits((self.whole(r) >> 32) as u32),
         }
     }
-    fn set(&mut self, r: Reg, v: f32) {
-        let v32 = v.to_bits() as u64;
+    fn set(&self, r: Reg, v: f32) {
+        let bits = v.to_bits() as u64;
         match r {
             // SAFETY: as above.
             X(r) => unsafe { (*self.vector.add(r as usize & 15))[0] = v },
-            G(r) => *self.whole(r) = *self.whole(r) & !0xffff_ffff | v32,
-            H(r) => *self.whole(r) = *self.whole(r) & 0xffff_ffff | v32 << 32,
+            G(r) => self.put(r, self.whole(r) & !0xffff_ffff | bits),
+            H(r) => self.put(r, self.whole(r) & 0xffff_ffff | bits << 32),
         }
     }
-    fn change(&mut self, r: Reg, goes: Goes, k: f32) {
-        let v = of(self.get(r), goes, k);
-        self.set(r, v);
+    fn change(&self, r: Reg, goes: Goes, k: f32) {
+        self.set(r, of(self.get(r), goes, k));
     }
     /// `r` holds something times a number that lies at a register's address + `off`: as if that number were right for the frame.
-    fn times(&mut self, r: Reg, base: u8, off: u64, goes: Goes, k: f32) {
+    fn times(&self, r: Reg, base: u8, off: u64, goes: Goes, k: f32) {
         // SAFETY: the game's instruction there has just read it.
-        let m = unsafe { std::ptr::read_unaligned((*self.whole(base) + off) as *const f32) };
+        let m = unsafe { std::ptr::read_unaligned((self.whole(base) + off) as *const f32) };
         if m != 0.0 {
-            let v = self.get(r) * of(m, goes, k) / m;
-            self.set(r, v);
+            self.set(r, self.get(r) * of(m, goes, k) / m);
         }
     }
 }
@@ -223,7 +469,7 @@ impl Held {
 /// What is changed at a place: registers with numbers, or something of its own.
 pub enum Change {
     All(&'static [(Reg, Goes)]),
-    Own(fn(&mut Held, f32)),
+    Own(fn(&Held, f32)),
 }
 use Change::*;
 
@@ -234,13 +480,13 @@ pub struct Place(pub u32, pub u32, pub When, pub Change);
 const PLACES: &[Place] = &[
     // How many frames each button has been held (the player's sensor, 0x72d170): a tap and a hold are told apart by it. One on the first frame.
     Place(0x72ea11, 0x0, Before, Own(|h, _| {
-        let n = *h.whole(0) as i32;
+        let n = h.whole(0) as i32;
         if n > 1 {
-            *h.whole(0) = (n - 1 + gone()) as u32 as u64;
+            h.put(0, (n - 1 + gone()) as u32 as u64);
         }
     })),
-    // What swings on the processor (chains, vines, branches, planted feathers; `SwingExt`): the share of its speed it keeps, how fast it is shown.
-    Place(0xe69710, 0x0, After, All(&[(X(3), Keeps)])),
+    // What swings on the processor (`swing`): the share of its speed it keeps, for ours; how fast it is shown.
+    Place(0xe69710, 0x0, After, Own(|h, _| FRICTION.set(h.get(X(3))))),
     Place(0xe6a31b, 0x0, After, All(&[(X(1), Takes)])),
     // Leaves, plants and pieces of cloth of the places (`VertexCluster`): how fast they follow the wind and what pushes them, and come and go.
     Place(0xd7d916, 0x0, After, All(&[(G(7), Takes)])),
@@ -252,7 +498,7 @@ const PLACES: &[Place] = &[
     Place(0xe1aadd, 0x0, Before, All(&[(X(2), Way), (X(4), Way), (X(6), Way)])),
     // Blood, dirt and water it leaves there, so much a frame; what says so sends them once.
     Place(0xe566e5, 0x0, Before, Own(|h, k| {
-            if *h.whole(2) & 0x1000 == 0 {
+            if h.whole(2) & 0x1000 == 0 {
                 [G(0), H(0), G(1)].into_iter().for_each(|r| h.change(r, Adds, k));
             }
         })),
@@ -262,6 +508,82 @@ const PLACES: &[Place] = &[
     Place(0xe1b428, 0x0, After, Own(|h, k| h.times(X(1), 1, 0, Takes, k))),
     // What floats stirs up the water.
     Place(0x8e43b0, 0x0, Before, All(&[(X(0), Adds)])),
+    // The boy under water, turning to the side: how that dies away.
+    Place(0xbae3f3, 0x0, After, Own(|h, k| h.set(X(1), h.get(X(0)) * of(h.get(X(6)), Takes, k)))),
+    // Trico's toes and claws, how fast they open and close.
+    Place(0x119c48e, 0x0, After, All(&[(X(2), Takes)])),
+    // The boy's weight on Trico's skin and tail while he hangs on, and spears stuck there.
+    Place(0x7f03ec, 0x0, After, All(&[(X(4), Way)])),
+    Place(0x7be2f8, 0x0, After, All(&[(X(1), Adds)])),
+    // The boy at something he drags: a turn, half of what is left on either side.
+    Place(0x7fc494, 0x0, Before, Own(|h, k| h.set(X(0), h.get(X(0)) * 2.0 * of(0.5, Keeps, k)))),
+    Place(0x7fc4b5, 0x0, After, Own(|h, k| h.set(X(0), h.get(X(0)) * 2.0 * of(0.5, Takes, k)))),
+    // And in water, where it lies flat.
+    Place(0x83713d, 0x0, After, All(&[(X(0), Takes)])),
+    // Sliding on Trico's back once the stick is let go.
+    Place(0xbafb02, 0x0, Before, All(&[(X(0), Keeps)])),
+    // Steps and stairs: how fast he is lifted. The slope his walk is laid along.
+    Place(0x781f79, 0x0, After, All(&[(X(1), Takes)])),
+    Place(0x8102ff, 0x0, After, All(&[(X(3), Keeps)])),
+    // Falling: the way of a frame goes by the speed at its end, so the console's long frames fall further. The rest of that is added.
+    Place(0x7f8442, 0x0, After, Own(|h, k| {
+            let at = h.whole(14) + 0xf4;
+            // SAFETY: the parameters the game's function has in this register.
+            let more = h.get(X(7)) * unsafe { rd::<f32>(at) } * (step() / k - step()).max(0.0) / 2.0;
+            h.set(X(3), h.get(X(3)) + more);
+        })),
+    // What dangles on the boy: its forces, and the way to its rest.
+    Place(0x1079682, 0x0, Before, Own(|h, k| [2, 3, 4].into_iter().for_each(|r| h.set(X(r), h.get(X(r)) * force(0.5, k))))),
+    Place(0x10797f3, 0x0, After, All(&[(X(0), Takes)])),
+    // Blends of the animation graphs that begin anew with each new input (`ease`).
+    Place(0x6170be, 0x0, Before, Own(ease_angle)),
+    Place(0xd2db3a, 0x0, Before, Own(|h, _| {
+            // SAFETY: the node's state, its time.
+            EASED.set(unsafe { rd(h.whole(15) + 0x10) });
+        })),
+    Place(0xd2db51, 0x0, After, Own(ease)),
+    // Events within a clip count for a frame of the console's at least, as there: from a thirtieth of a second before the frame's end on.
+    Place(0x60a292, 0x0, Before, Own(|h, k| clip_from(h, X(1), X(0), X(3), k))),
+    Place(0x60a2bf, 0x0, Before, Own(|h, k| clip_from(h, X(3), X(0), X(5), k))),
+    // The light Trico's toes.
+    Place(0x143a48e, 0x0, After, All(&[(X(2), Takes)])),
+    // How an animation's expression comes into Trico's face and goes, and into the light Trico's (`face`).
+    Place(0x1180fb5, 0x0, After, Own(|h, _| face(h, None))),
+    Place(0x141f1e5, 0x0, After, Own(|h, _| face(h, None))),
+    Place(0x11810a4, 0x0, Before, Own(|h, k| face(h, Some(k)))),
+    Place(0x141f2d4, 0x0, Before, Own(|h, k| face(h, Some(k)))),
+    // The last 25 places of Trico's neck: at most 120 a second of them, so that they reach back far enough.
+    Place(0x1145ecd, 0x0, After, Own(|h, _| {
+            if QUARTERS.load(Relaxed) == 0 {
+                h.put(6, h.whole(8));
+            }
+        })),
+    // The camera: how the stick's turn sets out, how it dies away, how focus and all else is led to what a place asks for (shares made of the step).
+    Place(0x6a5f3d, 0x0, After, Own(|h, k| h.set(X(0), of((h.get(X(0)) / k).min(1.0), Takes, k)))),
+    Place(0x707ca9, 0x0, After, Own(|h, k| h.set(X(4), of((h.get(X(4)) / k).min(1.0), Takes, k)))),
+    Place(0x707da1, 0x0, After, Own(|h, k| h.set(X(3), of((h.get(X(3)) / k).min(1.0), Takes, k)))),
+    Place(0x6a6e48, 0x0, After, Own(|h, k| h.set(X(0), of((h.get(X(0)) / k).min(1.0), Takes, k)))),
+    // The water's edge in the cave hall: its sound goes by how far the water rose in a frame.
+    Place(0xc08f97, 0x0, After, All(&[(X(2), Way)])),
+    Place(0xc09adf, 0x0, After, All(&[(X(7), Way)])),
+    // Sounds whose maker is gone are taken away after three hundred frames.
+    Place(0xc05e3d, 0x0, After, Own(|h, _| {
+            let n = h.whole(0) as i32;
+            if n > 0 {
+                h.put(0, h.whole(0) & !0xffff_ffff | (n + gone() - 1).clamp(0, 299) as u64);
+            }
+        })),
+    // Bats: a new way is steered in over so many frames.
+    Place(0x5400c0, 0x0, After, All(&[(X(0), Adds)])),
+    Place(0x5400c8, 0x0, After, All(&[(X(1), Adds)])),
+    Place(0x5400d0, 0x0, After, All(&[(X(2), Adds)])),
+    Place(0x54009a, 0x0, Before, Own(|h, _| {
+            let at = h.whole(7) + 0x360;
+            // SAFETY: the bat's count of frames left, which the game's next instructions count down.
+            unsafe { wr(at, rd::<i32>(at) + 1 - gone()) };
+        })),
+    // The scripts' own cleaning up (`clean`).
+    Place(0xd129f3, 0x0, After, Own(clean)),
     // The blinking light of the core in the last tower.
     Place(0x8cf1d6, 0x0, Before, All(&[(X(1), Takes)])),
     // The camera's springs: how fast it sets out (0xba2f70 for places, distance and view, 0xba3d90 for directions).
@@ -283,10 +605,10 @@ extern "sysv64" fn change(index: u32, whole: *mut u64, vector: *mut [f32; 8]) {
     if k == 1.0 {
         return;
     }
-    let mut h = Held { whole, vector };
+    let h = Held { whole, vector };
     match p.3 {
         All(l) => l.iter().for_each(|(r, goes)| h.change(*r, *goes, k)),
-        Own(f) => f(&mut h, k),
+        Own(f) => f(&h, k),
     }
 }
 
@@ -392,7 +714,8 @@ pub fn patch(p: &mut Patcher) {
     for &Slot(lo, hi, at, value, goes) in SLOTS {
         let Some(b) = p.image.get(at as usize..at as usize + 16) else { continue };
         let own: [f32; 4] = std::array::from_fn(|i| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap()));
-        if own[0] != value {
+        // (Some are the last digit off what they are meant to be.)
+        if (own[0] - value).abs() > value.abs() * 1e-6 {
             crate::warn!("shares: +{at:#x} holds {}, not {value}; left as it is", own[0]);
             continue;
         }

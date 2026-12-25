@@ -151,6 +151,7 @@ pub fn present(renderer: u64, scene: u64) {
     let dump = look::DUMP.lock().take();
     let beside = layer::with_beside(|l| (l.counts, l.trace.take())).unwrap_or_default();
     let handed: Option<(u64, (usize, usize, usize, usize), Counts)> = layer::with(|l| {
+        super::finishing::give(l);
         let shots = picture.map_or(Vec::new(), |r| screen::shots(l, r, hdr));
         let taken = dump.map(|(name, ..)| (look::take(l), name));
         // (For the watch over the pictures: how the points of this one moved.)

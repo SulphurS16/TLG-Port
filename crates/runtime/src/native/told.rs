@@ -110,6 +110,10 @@ pub fn blocks(file: &[u8]) -> Vec<(u8, &'static Block)> {
 }
 
 impl Block {
+    /// It is the one for the finished picture.
+    pub fn picture(&self) -> bool {
+        self.with.0 == "PP_BlurParams"
+    }
     /// The block's bytes for this frame; None: they are right as they are.
     ///
     /// # Safety
@@ -143,14 +147,14 @@ const fn number(v: f32, only: &'static str) -> Number {
 }
 
 /// Feathers at rest: how much of their speed they keep, how fast they come to it and what is still a rest; how their angles, their size follow.
-const FEATHERS: [Number; 7] = [number(0.6, ""), number(0.006, ""), number(-0.0004, ""), number(0.05, ""), number(0.3, "v_mov_b32"), number(0.8, "v_mul_f32"), number(0.1, "")];
-const FEATHERS_DO: [Does; 7] = [By(Goes::Keeps), By(Goes::Takes), Square, By(Goes::Takes), By(Goes::Takes), By(Goes::Keeps), By(Goes::Takes)];
+static FEATHERS: [Number; 7] = [number(0.6, ""), number(0.006, ""), number(-0.0004, ""), number(0.05, ""), number(0.3, "v_mov_b32"), number(0.8, "v_mul_f32"), number(0.1, "")];
+static FEATHERS_DO: [Does; 7] = [By(Goes::Keeps), By(Goes::Takes), Square, By(Goes::Takes), By(Goes::Takes), By(Goes::Keeps), By(Goes::Takes)];
 /// Grass that is trodden on: how much of that it keeps, how fast it is; how many pictures it goes on without any wind.
-const GRASS: [Number; 3] = [number(0.6, ""), number(0.1, ""), number(0.19 / 32.0, "")];
-const GRASS_DO: [Does; 3] = [By(Goes::Keeps), By(Goes::Takes), By(Goes::Adds)];
+static GRASS: [Number; 3] = [number(0.6, ""), number(0.1, ""), number(0.19 / 32.0, "")];
+static GRASS_DO: [Does; 3] = [By(Goes::Keeps), By(Goes::Takes), By(Goes::Adds)];
 
 /// By the block that tells the program: its numbers.
-const WRITTEN: &[(&str, &[Number], &[Does])] = &[("cb_FurTick", &FEATHERS, &FEATHERS_DO), ("cb_AnimSpeed", &GRASS, &GRASS_DO)];
+static WRITTEN: &[(&str, &[Number], &[Does])] = &[("cb_FurTick", &FEATHERS, &FEATHERS_DO), ("cb_AnimSpeed", &GRASS, &GRASS_DO)];
 
 /// The numbers of a program that are read from a block of ours.
 pub fn numbers(blocks: &[(u8, &'static Block)]) -> &'static [Number] {
@@ -161,7 +165,7 @@ pub fn numbers(blocks: &[(u8, &'static Block)]) -> &'static [Number] {
 pub fn block(numbers: &'static [Number]) -> [f32; 8] {
     let k = length();
     let mut b = [0.0; 8];
-    let does = WRITTEN.iter().find(|w| std::ptr::eq(w.1, numbers)).map_or(&[][..], |w| w.2);
+    let does = WRITTEN.iter().find(|w| w.1 == numbers).map_or(&[][..], |w| w.2);
     for ((b, n), d) in b.iter_mut().zip(numbers).zip(does) {
         let v = f32::from_bits(n.bits);
         *b = match d {

@@ -273,6 +273,14 @@ impl Shown {
     pub fn sampled(&self, dim: Dim) -> Result<u32, String> {
         self.number(dim as usize, || Ok(self.of.view(device().gpu, &self.key(dim, false)?)?.sampled))
     }
+    /// What this would be of another image of the same kind.
+    pub fn number_of(&self, kind: shaders::EntryKind, r: &Resource) -> Result<u32, String> {
+        let shaders::EntryKind::Texture(dim, _) = kind else { return Err(format!("as {kind:?}")) };
+        if r.texture != self.of.texture {
+            return Err(format!("{} is another kind than {}", r.say(), self.of.say()));
+        }
+        Ok(r.view(device().gpu, &self.key(dim, false)?)?.sampled)
+    }
     /// The number of an image to write.
     pub fn stored(&self, dim: Dim) -> Result<u32, String> {
         self.number(dim as usize, || Ok(self.of.view(device().gpu, &self.key(dim, true)?)?.storage))

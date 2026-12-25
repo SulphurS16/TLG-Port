@@ -200,6 +200,7 @@ fn sizes() -> ((u32, u32), (u32, u32)) {
 /// finished pictures are for an HDR display.
 pub fn next_frame(l: &mut Layer, hdr: bool) {
     l.upscaling.smoothed = false;
+    l.finishing.at_once = false;
     let (render, output) = sizes();
     let k = Key { render, output, ldr: render != output, pq: hdr && render != output };
     let mut m = chosen();
@@ -316,18 +317,32 @@ pub fn surfaces(l: &mut Layer, motion: &'static Resource, depth: &'static Resour
     l.upscaling.scenes = [Some(Scene { frame: l.frame, motion, depth, jitter, at: Instant::now(), view: View::of(slots) }), l.upscaling.scenes[0]];
 }
 
-/// The motion of the scene whose picture this frame finishes, and its camera.
-pub fn motion(l: &Layer) -> Option<(&'static Resource, Option<View>)> {
-    l.upscaling.scenes.iter().flatten().find(|s| s.frame + 1 == l.frame).map(|s| (s.motion, s.view))
+/// The scene whose picture this frame finishes: its own, or the one before.
+fn finished(l: &Layer) -> Option<Scene> {
+    let frame = l.frame - !l.finishing.at_once as u64;
+    l.upscaling.scenes.iter().flatten().find(|s| s.frame == frame).copied()
+}
+/// Depth and motion of the scene before this frame's, if the last frame had one.
+pub fn before(l: &Layer) -> Option<[&'static Resource; 2]> {
+    l.upscaling.scenes[0].filter(|s| s.frame + 1 == l.frame).map(|s| [s.depth, s.motion])
+}
+/// The same of this frame's own, if it has been drawn.
+pub fn drawn(l: &Layer) -> Option<[&'static Resource; 2]> {
+    l.upscaling.scenes[0].filter(|s| s.frame == l.frame).map(|s| [s.depth, s.motion])
 }
 
-/// The effects on the last frame's scene begin: an upscaler smooths it first.
+/// The motion of the scene whose picture this frame finishes, and its camera.
+pub fn motion(l: &Layer) -> Option<(&'static Resource, Option<View>)> {
+    finished(l).map(|s| (s.motion, s.view))
+}
+
+/// The effects on a scene begin: an upscaler smooths it first.
 pub fn scene_done(l: &mut Layer, light: &'static Resource) {
     let (size, full) = sizes();
     if !active() || size != full {
         return;
     }
-    let Some(s) = l.upscaling.scenes[0].filter(|s| s.frame + 1 == l.frame) else { return };
+    let Some(s) = finished(l) else { return };
     match run(l, light, s, Format::RGBA16F) {
         Ok(out) => {
             let g = Region { mip: 0, layer: 0, layers: 1, offset: [0; 3], size: [size.0, size.1, 1] };
@@ -349,7 +364,7 @@ pub fn scales(l: &mut Layer, picture: &'static Resource, to: &'static Resource) 
     if !active() || size == full || picture.texture.is_none_or(|t| (t.width, t.height) != size) || to.texture.is_none_or(|t| (t.width, t.height) != full) {
         return false;
     }
-    let Some(s) = l.upscaling.scenes.iter().flatten().find(|s| s.frame + 1 == l.frame).copied() else { return false };
+    let Some(s) = finished(l) else { return false };
     // (Its result is copied: as many bits of each colour as there.)
     let format = if to.texture.is_some_and(|t| t.format.0 == 24) { Format(24) } else { Format::RGBA8 };
     match run(l, picture, s, format) {

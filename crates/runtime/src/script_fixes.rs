@@ -285,6 +285,9 @@ static FIXES: &[ScriptFix] = &[
             Edit { at: 41589, old: "", new: "* (TLG_W or 1) " },
             Edit { at: 42371, old: "", new: "* (TLG_W or 1) " },
             Edit { at: 44375, old: "", new: "* (TLG_W or 1) " },
+            // A wait after drawn swords
+            Edit { at: 36513, old: "", new: "(TLG_W or " },
+            Edit { at: 36514, old: "", new: ")" },
         ],
     },
     ScriptFix {
@@ -472,6 +475,9 @@ static FIXES: &[ScriptFix] = &[
             // Small elevator pulse start after 30 frames
             Edit { at: 138051, old: "", new: "(TLG_W or " },
             Edit { at: 138052, old: "", new: ")" },
+            // A check every thirty updates
+            Edit { at: 155492, old: "", new: "(TLG_W or " },
+            Edit { at: 155493, old: "", new: ")" },
         ],
     },
     ScriptFix {
@@ -504,6 +510,67 @@ static FIXES: &[ScriptFix] = &[
             Edit { at: 11297, old: "=", new: "> 0 and pulseTimer <" },
             Edit { at: 11300, old: "", new: "(TLG_W or " },
             Edit { at: 11301, old: "", new: ")" },
+        ],
+    },
+    ScriptFix {
+        chunk: "game/scripts/ai2/actions/condor/movecost/freemovecost.lua",
+        hash: 0x9d7a827d329544f1,
+        edits: &[
+            // Trico plans his way anew after so many updates
+            Edit { at: 32142, old: "", new: "(TLG_W or " },
+            Edit { at: 32143, old: "", new: ")" },
+        ],
+    },
+    ScriptFix {
+        chunk: "game/scripts/common/missionscript.lua",
+        hash: 0x93db314309dfc9f5,
+        edits: &[
+            // The boy falling limp: whether he hits something is asked thirty times a second
+            Edit { at: 50684, old: "", new: " self.TLG_HitAcc = (self.TLG_HitAcc or 0) + (TLG_W or 1) if self.TLG_HitAcc < 0.999 then return end self.TLG_HitAcc = self.TLG_HitAcc - 1" },
+        ],
+    },
+    ScriptFix {
+        chunk: "game/scripts/ai2/condor/condorcommonphysicsevent.lua",
+        hash: 0x2506d54a4b4a14ba,
+        edits: &[
+            // The chain at Trico's head: so much for each of the physics' passes, two of them on the console's frame
+            Edit { at: 8143, old: "", new: " * math.min((TLG_W or 1) * 2, 1)" },
+            Edit { at: 8213, old: "", new: " * math.min((TLG_W or 1) * 2, 1)" },
+        ],
+    },
+    ScriptFix {
+        chunk: "game/scripts/ai2/approach/aprcondor.lua",
+        hash: 0x65a7a390a99392b7,
+        edits: &[
+            // Whether the goal has moved: a way made in an update
+            Edit { at: 30239, old: "", new: " * (TLG_W or 1)" },
+        ],
+    },
+    ScriptFix {
+        chunk: "game/scripts/ai2/utils/ai2condorutils.lua",
+        hash: 0x5aadee9091a4c728,
+        edits: &[
+            // A wait before a walk along a path begins
+            Edit { at: 129013, old: "", new: "(TLG_W or " },
+            Edit { at: 129014, old: "", new: ")" },
+        ],
+    },
+    ScriptFix {
+        chunk: "game/scripts/stages/common/extension_bgm/bgm.lua",
+        hash: 0xc77058ca017a5a20,
+        edits: &[
+            // Music put off by so many updates
+            Edit { at: 13260, old: "", new: "(TLG_W or " },
+            Edit { at: 13261, old: "", new: ")" },
+        ],
+    },
+    ScriptFix {
+        chunk: "game/scripts/stages/common/extension_bgm/bgm_s12_tn.lua",
+        hash: 0xf25f24da594c8589,
+        edits: &[
+            // The rolling cage's jump and landing: by how much its speed changed in a thirtieth of a second
+            Edit { at: 7887, old: "", new: "state.TLG_VyAcc = (state.TLG_VyAcc or 0) + (TLG_W or 1) if state.TLG_VyAcc > 0.999 then state.TLG_VyAcc = state.TLG_VyAcc - 1 " },
+            Edit { at: 7925, old: "", new: " end" },
         ],
     },
 ];

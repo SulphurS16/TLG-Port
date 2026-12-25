@@ -7,7 +7,7 @@ use super::js::{Compute, Dimension, Graphics, Obj, Slots};
 use super::patch::{inside, own, rd, within, wr};
 use super::things::{self, Coded, Held, Shown, What};
 use crate::hle::libs::videoout;
-use super::{flow, frames, js, look, told, upscaling, usable};
+use super::{finishing, flow, frames, js, look, told, upscaling, usable};
 use frame::{Bound, Draw, Program, Recorder, Resource, Targets, Uses, VERTICES, bind};
 use gpu::{Format, Region, View};
 use parking_lot::Mutex;
@@ -102,6 +102,7 @@ pub struct Layer {
     said: HashMap<String, u32>,
     pub counts: Counts,
     pub upscaling: upscaling::State,
+    pub finishing: finishing::State,
     /// The dispatch at hand is one the engine waits for at once (only its line says so: ours come in order by what they touch).
     waits: bool,
 }
@@ -147,6 +148,7 @@ pub fn begin(lane: usize, rec: Recorder) {
         said: HashMap::new(),
         counts: Counts::default(),
         upscaling: Default::default(),
+        finishing: Default::default(),
         waits: false,
     });
 }
@@ -307,6 +309,9 @@ impl Layer {
                         self.live(r)?;
                         self.uses.push(v.uses(writes));
                     }
+                    if self.finishing.holding() {
+                        self.finishing.names(2 * first + i, v, e.kind);
+                    }
                     if self.trace.is_some() {
                         self.read += &format!(" {}{}={:x}", if writes { 'u' } else { 't' }, e.slot, r.name.load(Relaxed));
                     }
@@ -334,6 +339,20 @@ impl Layer {
             }
             let o = bound(s.constants, c.slot).ok_or_else(|| format!("{}: no constants in slot {}", p.name, c.slot))?;
             let at = self.constant(o, coded.told.iter().find(|t| t.0 == c.slot).map(|t| t.1))?;
+            if self.trace.is_some() {
+                let h = held(o)?;
+                // SAFETY: only this recording touches it; the engine's memory for this buffer.
+                let words = unsafe {
+                    let m = (*h.copy[self.lane].get()).mapped.0;
+                    std::slice::from_raw_parts(if m != 0 { m } else { js::contents(o) } as *const u32, h.desc.width.min(4096) as usize / 4)
+                };
+                let sum = words.iter().fold(0x811C_9DC5u32, |s, w| (s ^ w).wrapping_mul(0x0100_0193));
+                self.read += &format!(" b{}={:x}#{sum:08x}", c.slot, o.0);
+                // (What the finishing steps are told, whole: 152 numbers.)
+                if c.slot == 7 && words.len() == 152 {
+                    self.read += &words.iter().map(|w| format!("{w:08x}")).collect::<Vec<_>>().join("").replacen("", "!", 1);
+                }
+            }
             self.constants.push(at);
         }
         Ok(p)
@@ -370,6 +389,10 @@ impl Layer {
             Some(o) => {
                 let x = coded(o)?;
                 role = x.role;
+                if role != upscaling::Role::Any {
+                    // (The smoothing, and the last draw: they go on from the finishing's result.)
+                    finishing::give(self);
+                }
                 if role != upscaling::Role::Any && upscaling::leaves_out(self, role) {
                     return Ok(());
                 }
@@ -391,6 +414,9 @@ impl Layer {
                 keeps = (*depth, *stencil);
             }
             name = (name ^ (t.view as *const View as u64) ^ (i as u64) << 56).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(31);
+        }
+        if self.finishing.holding() {
+            finishing::drawing(self, targets.colors[4].is_some() && targets.depth.is_some());
         }
         // States.
         // SAFETY: the engine's pointer to its device.
@@ -514,7 +540,9 @@ impl Layer {
         let coded = coded(program.ok_or("no program")?)?;
         if coded.role == upscaling::Role::Brightness {
             if let Some(light) = upscaling::first_texture(s.resources, 0) {
-                upscaling::scene_done(self, light);
+                if !finishing::begins(self, light) {
+                    upscaling::scene_done(self, light);
+                }
             }
         }
         self.fresh();
@@ -538,6 +566,13 @@ impl Layer {
         };
         self.note(|l| format!("dispatch {} {groups:?}{}{}{}", p.name, if indirect.is_some() { " indirect" } else { "" }, l.read, if l.waits { " and waits" } else { "" }));
         self.counts.dispatches += 1;
+        if self.finishing.holding() {
+            let (words, constants, uses) = (self.words, std::mem::take(&mut self.constants), std::mem::take(&mut self.uses));
+            let picture = coded.told.iter().any(|t| t.1.picture());
+            finishing::keep(self, picture, p, &words, &constants, &uses, groups, indirect);
+            (self.constants, self.uses) = (constants, uses);
+            return Ok(());
+        }
         self.rec.dispatch(p, &self.words, &self.constants, &self.uses, groups, indirect);
         Ok(())
     }
