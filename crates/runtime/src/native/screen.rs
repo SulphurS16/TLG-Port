@@ -349,9 +349,27 @@ pub struct Shot {
     hdr: bool,
 }
 
+/// A picture wanted so many pictures after the game has next begun somewhere (`shot <name> after <n>`), with a told length of a frame the same moment each time: its name, how many are
+/// left, whether it has begun.
+pub static SHOT_LATER: Mutex<Option<(String, u32, bool)>> = Mutex::new(None);
+/// The game says it has begun somewhere.
+pub fn begun_somewhere() {
+    if let Some(s) = SHOT_LATER.lock().as_mut() {
+        s.2 = true;
+    }
+}
+
 /// The names of the pictures that are wanted of this one (`shot`, `shots`).
 fn wanted() -> Vec<String> {
     let mut names: Vec<String> = SHOT_REQUEST.lock().take().into_iter().collect();
+    let mut later = SHOT_LATER.lock();
+    if let Some(s) = later.as_mut().filter(|s| s.2) {
+        s.1 = s.1.saturating_sub(1);
+        if s.1 == 0 {
+            names.extend(later.take().map(|s| s.0));
+        }
+    }
+    drop(later);
     let mut series = SHOT_SERIES.lock();
     if let Some(s) = series.as_mut() {
         if s.frame % s.every == 0 {

@@ -115,8 +115,8 @@ impl Device {
                 for p in &shares[i] {
                     let over = match p {
                         Part::Run(s) => {
-                            self.run_work(t, *s, w, &mut c, &mut set);
-                            Some(*s)
+                            self.run_work(t, *s, w, &mut c, &mut set, marks);
+                            None
                         }
                         Part::Draws(s, n, r, first, last) => {
                             self.draws(t, *s, *n, r.clone(), *first, *last, &mut c, &mut set, &refused);
@@ -124,7 +124,7 @@ impl Device {
                         }
                     };
                     if let (Some(m), Some(s)) = (marks, over) {
-                        m.end(s, &mut c);
+                        m.end(s, 0, &mut c);
                     }
                 }
                 c.finish()
@@ -168,19 +168,28 @@ impl Device {
         let work: Vec<Mutex<Option<Work>>> = t.work.drain(..).map(Mutex::new).collect();
         let mut set = Set::default();
         for i in 0..t.order.steps.len() {
-            self.run_work(t, i, &work, c, &mut set);
+            self.run_work(t, i, &work, c, &mut set, None);
         }
     }
 
-    fn run_work(&'static self, t: &Tape, step: usize, work: &[Mutex<Option<Work>>], c: &mut Commands, set: &mut Set) {
+    fn run_work(&'static self, t: &Tape, step: usize, work: &[Mutex<Option<Work>>], c: &mut Commands, set: &mut Set, marks: Option<&Marks>) {
         let Step::Run(levels) = &t.order.steps[step] else { return };
-        for l in levels {
+        let mut at = 0;
+        for (i, l) in levels.iter().enumerate() {
             if !l.before.is_empty() {
                 c.all(&l.before);
             }
             for &n in &l.work {
-                let Some(w) = work[n as usize].lock().take() else { continue };
-                self.one(w, c, set);
+                if let Some(w) = work[n as usize].lock().take() {
+                    self.one(w, c, set);
+                }
+                if let Some(m) = marks.filter(|m| m.fine()) {
+                    m.end(step, at, c);
+                    at += 1;
+                }
+            }
+            if let Some(m) = marks.filter(|m| !m.fine()) {
+                m.end(step, i, c);
             }
         }
     }
@@ -215,6 +224,12 @@ impl Device {
             Work::CopyBuffer { from, to } => {
                 if let (Some(a), Some(b)) = (from.get(), to.get()) {
                     c.copy_buffer(a, from.offset as u64, b, to.offset as u64, from.size.min(to.size) as u64);
+                }
+            }
+            Work::CopyParts { from, to, parts } => {
+                if let (Some(a), Some(b)) = (from.get(), to.raw_buffer()) {
+                    let l: Vec<(u64, u64, u64)> = parts.iter().map(|p| (from.offset as u64 + p.0 as u64, p.1 as u64, p.2 as u64)).collect();
+                    c.copy_parts(a, b, &l);
                 }
             }
             Work::ToImage { from, row, rows, to, region, stencil } => {

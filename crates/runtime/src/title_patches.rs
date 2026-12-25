@@ -442,7 +442,8 @@ fn patch_render_size(p: &mut Patcher, w: u32, h: u32) -> Result<Option<u64>, Str
 
 /// Mouse-look data next to the module: pending pitch and yaw change
 /// (radians, f32) at +0 and +4, camera update count at +8, the pitch and
-/// yaw change applied in the current integrator pass at +12 and +16, the
+/// yaw change applied in the current integrator pass at +12 and +16, whether
+/// the last turn of the mouse was taken (1) or dropped (2) at +20, the
 /// camera object at +24 (0 = no hook).
 static CAM_SLOTS: AtomicU64 = AtomicU64::new(0);
 
@@ -501,6 +502,7 @@ fn patch_mouse_camera(p: &mut Patcher) -> Result<u64, String> {
         a.push(rcx)?;
         a.mov(rcx, slots)?;
         count(a)?;
+        a.mov(dword_ptr(rcx + 20), 1)?;
         a.pop(rcx)?;
         a.pop(rax)?;
         a.lea(rsp, ptr(rsp + 128))?;
@@ -511,12 +513,20 @@ fn patch_mouse_camera(p: &mut Patcher) -> Result<u64, String> {
         a.lea(rsp, ptr(rsp - 128))?;
         a.push(rax)?;
         a.push(rcx)?;
+        a.pushfq()?;
         a.mov(rcx, slots)?;
-        a.mov(eax, 0)?;
-        a.xchg(dword_ptr(rcx), eax)?;
-        a.mov(eax, 0)?;
-        a.xchg(dword_ptr(rcx + 4), eax)?;
+        // (With nothing pending it is only at rest: whether it is locked is as it was.)
+        for o in [0, 4] {
+            let mut none = a.create_label();
+            a.mov(eax, 0)?;
+            a.xchg(dword_ptr(rcx + o), eax)?;
+            a.test(eax, eax)?;
+            a.je(none)?;
+            a.mov(dword_ptr(rcx + 20), 2)?;
+            a.set_label(&mut none)?;
+        }
         count(a)?;
+        a.popfq()?;
         a.pop(rcx)?;
         a.pop(rax)?;
         a.lea(rsp, ptr(rsp + 128))?;
@@ -604,24 +614,37 @@ pub fn add_camera_turn(yaw: f32, pitch: f32) -> bool {
         slot(4).store(0, Ordering::Relaxed);
         return false;
     }
-    for (o, v) in [(0, pitch), (4, yaw)] {
-        if v == 0.0 {
-            continue;
-        }
-        let a = slot(o);
-        let mut cur = a.load(Ordering::Relaxed);
-        loop {
-            let new = (f32::from_bits(cur) + v).clamp(-1.0, 1.0).to_bits();
-            match a.compare_exchange_weak(cur, new, Ordering::AcqRel, Ordering::Relaxed) {
-                Ok(_) => break,
-                Err(c) => cur = c,
+    if yaw == 0.0 && pitch == 0.0 {
+        return true;
+    }
+    // (One with the count of all turning: whoever holds the two against each other finds both changed or neither.)
+    crate::native::turn::asked(yaw, pitch, || {
+        for (o, v) in [(0, pitch), (4, yaw)] {
+            let a = slot(o);
+            let mut cur = a.load(Ordering::Relaxed);
+            loop {
+                let new = (f32::from_bits(cur) + v).clamp(-1.0, 1.0).to_bits();
+                match a.compare_exchange_weak(cur, new, Ordering::AcqRel, Ordering::Relaxed) {
+                    Ok(_) => break,
+                    Err(c) => cur = c,
+                }
             }
         }
-    }
-    if yaw != 0.0 || pitch != 0.0 {
-        crate::guides::mouse_turned();
-    }
+    });
+    crate::guides::mouse_turned();
     true
+}
+
+/// The mouse's turn the game camera hasn't taken yet (yaw, pitch, radians), and whether it took the last one (or dropped it: it is locked).
+pub fn pending_turn() -> Option<([f32; 2], bool)> {
+    use std::sync::atomic::AtomicU32;
+    let s = CAM_SLOTS.load(Ordering::Relaxed);
+    if s == 0 {
+        return None;
+    }
+    // SAFETY: as in add_camera_turn.
+    let slot = |o: u64| unsafe { &*((s + o) as *const AtomicU32) }.load(Ordering::Acquire);
+    Some(([f32::from_bits(slot(4)), f32::from_bits(slot(0))], slot(20) == 1))
 }
 
 /// The title screen and its menus show: from boot (logos, title) and the
@@ -1213,6 +1236,9 @@ unsafe fn lua_print(l: u64) -> i32 {
     static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *LOG.get_or_init(|| std::env::var("TLG_LUA_LOG").is_ok_and(|v| v == "1")) {
         crate::info!("lua: {text}");
+        if text.contains("=====RESTART=====") {
+            crate::native::screen::begun_somewhere();
+        }
     }
     0
 }
@@ -1442,11 +1468,16 @@ mod tests {
         }
         // The yaw site lies between a compare and the branch on it: its stub
         // must leave the flags alone (the pitch stub too, for good measure).
-        for site in [CAM_YAW, CAM_PITCH, CAM_PASSED, CAM_IDLE] {
+        for site in [CAM_YAW, CAM_PITCH, CAM_PASSED] {
             for i in stub(&image, &tramp, base, tbase, site.0) {
                 assert_eq!(i.rflags_modified(), 0, "site +{:#x}: {i} modifies flags", site.0);
             }
         }
+        // (The idle one looks at what it drops: with the flags put away meanwhile.)
+        let idle = stub(&image, &tramp, base, tbase, CAM_IDLE.0);
+        let at = |m| idle.iter().position(|i| i.mnemonic() == m).unwrap();
+        let (away, back) = (at(iced_x86::Mnemonic::Pushfq), at(iced_x86::Mnemonic::Popfq));
+        assert!(idle.iter().enumerate().all(|(n, i)| i.rflags_modified() == 0 || (away..=back).contains(&n)));
         // Pending motion takes the gate stub to the lock checks.
         let gate = stub(&image, &tramp, base, tbase, CAM_GATE.0);
         assert!(gate.iter().any(|i| i.flow_control() == FlowControl::ConditionalBranch && i.near_branch_target() == base + CAM_GATE_CHECKS));

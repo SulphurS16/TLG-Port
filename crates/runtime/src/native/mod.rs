@@ -24,6 +24,7 @@ mod showing;
 pub mod things;
 pub mod tiling;
 pub mod told;
+pub mod turn;
 pub mod upscaling;
 pub mod view;
 pub mod watching;
@@ -180,7 +181,7 @@ pub fn start() -> Result<(), String> {
 
 /// Puts our functions in place of the game's, as its code is loaded.
 pub fn install(p: &mut crate::patch::Patcher) {
-    match patch::install(p, &[layer::table(), between::table()]) {
+    match patch::install(p, &[layer::table(), between::table(), turn::table()]) {
         Ok(n) => log(0, &format!("{n} functions of the game's graphics layer taken over")),
         Err(e) => {
             ON.store(false, Release);
@@ -210,7 +211,10 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["watch", v @ ("on" | "off")] => watching::set(*v == "on"),
         ["finish", v] => finishing::switch(v)?,
         ["between", v] => between::switch(v)?,
-        ["gpu", n] => device().profile(n.parse().map_err(|_| "how many runs")?),
+        ["gpu", n] => device().profile(n.parse().map_err(|_| "how many runs")?, false),
+        ["gpu", n, "fine"] => device().profile(n.parse().map_err(|_| "how many runs")?, true),
+        ["turn", v] => turn::command(v)?,
+        ["check", "views", v] => things::CHECK.store(*v == "on", Relaxed),
         ["blind", v] => layer::BLIND.store(*v == "on", Relaxed),
         ["watch", "rest", v] => watching::REST.store(*v == "on", Relaxed),
         ["watch", "busy", ms] => watching::busy(ms.parse().map_err(|_| "milliseconds")?),

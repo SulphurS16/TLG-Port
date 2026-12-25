@@ -176,7 +176,7 @@ impl Use {
     }
     /// Whether it may change what it touches.
     pub const fn writes(self) -> bool {
-        matches!(self.access, Access::Storage | Access::Others | Access::Color | Access::Depth | Access::DepthHalf | Access::CopyTo | Access::Build)
+        matches!(self.access, Access::Storage | Access::Apart | Access::Others | Access::Color | Access::Depth | Access::DepthHalf | Access::CopyTo | Access::Build)
     }
 }
 impl From<Access> for Use {
@@ -195,6 +195,8 @@ pub enum Access {
     Read,
     /// Read and written by shaders.
     Storage,
+    /// The same, by programs each of which writes places of its own: they may run at the same time.
+    Apart,
     /// Whatever code that isn't ours does with it (an upscaler's, which also clears and copies); in the layout for any use.
     Others,
     Color,

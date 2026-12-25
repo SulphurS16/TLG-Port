@@ -56,6 +56,7 @@ own! {
     compute_map_sized(also): 0x1471e00 0x0, fn(u64, u64, u32, u32, u32, u32, u64) -> u64, compute_map_sized;
     wait_for_compute: 0x1473180 0x0, fn(u64), wait_for_compute;
     update(also): 0x1480f90 0x0, fn(u64, u64, u32, u64, u64), update;
+    upload: 0xc458b0 0x0, fn(u64, u64, u64, u32), upload;
 
     present: 0xc4dfa0 0x0, fn(u64, u64), present;
 
@@ -74,6 +75,7 @@ own! {
     wait_fence: 0x1480e20 0x0, fn(u64, u64), wait_fence;
     async_wait_fence: 0x1472050 0x0, fn(u64, u64), async_wait_fence;
     submit_compute: 0x1472ed0 0x0, fn(u64, u64), submit_compute;
+    set_up_view(also): 0x1491080 0x0, fn(u64) -> u64, set_up_view;
 }
 
 /// Where the engine keeps its device.
@@ -94,6 +96,9 @@ pub struct Layer {
     pub read_back: bool,
     words: [u32; 32],
     constants: Vec<Bound>,
+    /// The constants last asked for in each place: the object, and what came of it.
+    kept_of: [u64; 3 * KEPT + 1],
+    kept: [Kept; 3 * KEPT + 1],
     uses: Vec<Uses>,
     /// What is recorded, line by line, while a trace runs.
     pub trace: Option<Vec<String>>,
@@ -106,6 +111,17 @@ pub struct Layer {
     pub between: between::State,
     /// The dispatch at hand is one the engine waits for at once (only its line says so: ours come in order by what they touch).
     waits: bool,
+}
+
+/// Slots of constants a stage has.
+const KEPT: usize = 16;
+/// Constants as they were bound last (`Layer::constant`).
+#[derive(Clone, Copy)]
+struct Kept {
+    version: u64,
+    number: u64,
+    at: Bound,
+    noted: u32,
 }
 
 /// Since the start: draws and dispatches recorded, buffers written by the processor.
@@ -143,6 +159,8 @@ pub fn begin(lane: usize, rec: Recorder) {
         read_back: false,
         words: [0; 32],
         constants: Vec::new(),
+        kept_of: [0; 3 * KEPT + 1],
+        kept: [Kept { version: 0, number: 0, at: Bound::NONE, noted: 0 }; 3 * KEPT + 1],
         uses: Vec::new(),
         trace: None,
         read: String::new(),
@@ -179,10 +197,7 @@ fn bound(at: u64, slot: u8) -> Option<Obj> {
 
 fn shown(at: u64, slot: u8) -> Result<&'static Shown, String> {
     let o = bound(at, slot).ok_or_else(|| format!("nothing bound to slot {slot}"))?;
-    match &things::of(o).what {
-        What::Shown(s) => Ok(s),
-        _ => Err(format!("a view in slot {slot} that can't be had")),
-    }
+    things::shown_of(o).ok_or_else(|| format!("a view in slot {slot} that can't be had"))
 }
 
 fn held(o: Obj) -> Result<&'static Held, String> {
@@ -267,15 +282,27 @@ impl Layer {
         }
     }
 
-    /// The contents of a buffer of constants as they are now, copied once for each content and recording. `told`: with numbers in it that count by the
+    /// The contents of a buffer of constants as they are now, copied once for each content and recording. `at`: where it is bound, for the next one. `told`: with numbers in it that count by the
     /// frame. `knows`: it has something of the camera or of places.
-    fn constant(&mut self, o: Obj, told: Option<&'static told::Block>, knows: Option<between::Knows>) -> Result<Bound, String> {
-        let h = held(o)?;
+    fn constant(&mut self, o: Obj, at: usize, told: Option<&'static told::Block>, knows: Option<between::Knows>) -> Result<Bound, String> {
         let version = js::version(o);
+        let knows = knows.filter(|_| self.between.on());
+        // (The same as the last draw or dispatch had there, in most cases.)
+        if self.kept_of[at] == o.0 {
+            let k = &self.kept[at];
+            if k.version == version && k.number == self.number && (knows.is_none() || k.noted != 0) {
+                let (at, noted) = (k.at, k.noted);
+                if knows.is_some() && self.between.writing() {
+                    self.between.uses(noted);
+                }
+                return Ok(at);
+            }
+        }
+        let h = held(o)?;
         // SAFETY: only this recording touches it.
         let c = unsafe { &mut *h.copy[self.lane].get() };
-        if let Some(r) = h.get().filter(|_| h.written.load(Relaxed)) {
-            self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false });
+        if let Some(r) = h.get().filter(|_| h.was_written()) {
+            self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false, apart: false });
             return Ok(Bound::new(r.raw_buffer().ok_or("an image as constants")?, 0, h.desc.width));
         }
         if c.frame != self.number || c.version != version {
@@ -294,7 +321,7 @@ impl Layer {
             .ok_or("no memory for constants")?;
             (c.frame, c.version, c.noted) = (self.number, version, 0);
         }
-        if let Some(k) = knows.filter(|_| self.between.on()) {
+        if let Some(k) = knows {
             if c.noted == 0 {
                 let from = if c.mapped.0 != 0 && c.mapped.1 == version { c.mapped.0 } else { js::contents(o) };
                 let size = h.desc.width.min(65536) as usize;
@@ -310,7 +337,13 @@ impl Layer {
                 self.between.uses(c.noted);
             }
         }
+        self.kept_of[at] = o.0;
+        self.kept[at] = Kept { version, number: self.number, at: c.at, noted: c.noted };
         Ok(c.at)
+    }
+    /// A buffer of constants has got other contents without another version.
+    fn unkeep(&mut self, o: Obj) {
+        self.kept_of.iter_mut().filter(|k| **k == o.0).for_each(|k| *k = 0);
     }
 
     /// What a stage's slots hold, in the order its program wants it. Returns the form of the program that fits.
@@ -341,8 +374,10 @@ impl Layer {
                     let writes = matches!(e.kind, EntryKind::RwTexture(..) | EntryKind::RwBuffer | EntryKind::RwTexels(_) | EntryKind::Counter);
                     let v = shown(if writes { s.writable } else { s.resources }, e.slot).map_err(wrong)?;
                     let r = v.resource();
-                    if r.followed() {
-                        self.live(r)?;
+                    if v.followed() {
+                        if v.live {
+                            self.live(r)?;
+                        }
                         self.uses.push(v.uses(writes));
                     }
                     if self.finishing.holding() {
@@ -372,7 +407,12 @@ impl Layer {
             let w = &mut self.words[first + i / 2];
             *w = if i % 2 == 0 { *w & 0xFFFF_0000 | n } else { *w & 0xFFFF | n << 16 };
         }
-        for c in &shader.constants {
+        let stage = [0, KEPT, 2 * KEPT][match shader.stage {
+            shaders::Stage::Vertex => 0,
+            shaders::Stage::Pixel => 1,
+            shaders::Stage::Compute => 2,
+        }];
+        for (n, c) in shader.constants.iter().enumerate() {
             if c.slot == shaders::NUMBERS {
                 let b = told::block(coded.numbers);
                 // SAFETY: a block of our own.
@@ -381,7 +421,8 @@ impl Layer {
                 continue;
             }
             let o = bound(s.constants, c.slot).ok_or_else(|| format!("{}: no constants in slot {}", p.name, c.slot))?;
-            let at = self.constant(o, coded.told.iter().find(|t| t.0 == c.slot).map(|t| t.1), coded.part.knows.iter().find(|k| k.0 == c.slot).map(|k| k.1))?;
+            let (told, knows) = coded.blocks.get(n).copied().unwrap_or_default();
+            let at = self.constant(o, stage + (c.slot as usize).min(KEPT - 1), told, knows)?;
             if self.trace.is_some() {
                 let h = held(o)?;
                 // SAFETY: only this recording touches it; the engine's memory for this buffer.
@@ -511,7 +552,7 @@ impl Layer {
                 strides[i] = stride;
                 buffers[i] = Bound::new(b, offset, (b.size as u32).saturating_sub(offset));
                 if r.followed() {
-                    self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false });
+                    self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false, apart: false });
                 }
             }
             n = l.slots.len();
@@ -529,7 +570,7 @@ impl Layer {
             }
             indices = Some((Bound::new(b, offset, (b.size as u32).saturating_sub(offset)), wide));
             if r.followed() {
-                self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false });
+                self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false, apart: false });
             }
         }
         // (The console adds the base to what it fetches, not to the program's count of vertices.)
@@ -637,9 +678,12 @@ impl Layer {
             }
         }
         let p = self.gather(&s, coded)?;
+        if coded.part.apart {
+            self.uses.iter_mut().for_each(|u| u.apart = u.writes);
+        }
         for u in self.uses.iter().filter(|u| u.writes) {
-            if let Some((h, _)) = things::at(u.resource.name.load(Relaxed)) {
-                h.written.store(true, Relaxed);
+            if !u.resource.noted.load(Relaxed) {
+                u.resource.noted.store(true, Relaxed);
             }
         }
         let indirect = match indirect {
@@ -688,6 +732,10 @@ impl Layer {
             // SAFETY: as in `constant`.
             let c = unsafe { &mut *h.copy[self.lane].get() };
             (c.mapped, c.frame) = ((from, js::version(o)), 0);
+            self.unkeep(o);
+            if let Some(r) = h.get() {
+                r.noted.store(false, Relaxed);
+            }
             return Ok(());
         }
         let r = h.get().ok_or("nothing to write to")?;
@@ -730,6 +778,7 @@ impl Layer {
             let c = unsafe { &mut *h.copy[self.lane].get() };
             let p = given.shadow.get_or_insert_with(|| vec![0u64; (h.desc.width as usize).div_ceil(8)]).as_ptr() as u64;
             (c.mapped, c.frame) = ((p, js::version(o)), 0);
+            self.unkeep(o);
             return Ok((p, h.desc.width, 0));
         }
         h.written.store(true, Relaxed);
@@ -762,6 +811,42 @@ impl Layer {
         Ok((p.ptr as u64, row, slice))
     }
 
+    /// New contents for the first `size` bytes of a buffer, from the engine's memory as it is now; `parts` (first byte, bytes): nothing else has changed since the last time.
+    fn fill(&mut self, o: Obj, from: u64, size: u32, parts: Option<Vec<(u32, u32)>>) -> Result<(), String> {
+        let h = held(o)?;
+        h.written.store(true, Relaxed);
+        let r = h.get().ok_or("nothing to write to")?;
+        let size = size.min(h.desc.width) & !3;
+        if let Some(l) = &h.live {
+            l.iter().for_each(|l| l.store(things::TOLD, Relaxed));
+        }
+        let whole = parts.is_none();
+        let parts = parts.unwrap_or_else(|| vec![(0, size)]);
+        let parts: Vec<(u32, u32)> = parts.into_iter().filter(|p| p.0 < size).map(|p| (p.0, p.1.min(size - p.0))).collect();
+        let bytes: u32 = parts.iter().map(|p| p.1).sum();
+        self.counts.maps += 1;
+        self.counts.map_bytes += bytes as u64;
+        self.note(|_| format!("array for {:x}, {bytes} of {size} bytes in {} parts", h.memory, parts.len()));
+        if bytes == 0 {
+            return Ok(());
+        }
+        let p = self.rec.memory(bytes, 64).ok_or("no memory for contents")?;
+        // (A map may go on from it: `give`.)
+        // SAFETY: only the recording touches it.
+        let given = unsafe { &mut *h.given[self.lane].get() };
+        (given.number, given.ptr, given.size) = if whole { (self.number, p.ptr as u64, size) } else { (0, 0, 0) };
+        let mut at = 0;
+        let mut l = Vec::with_capacity(parts.len());
+        for (first, n) in parts {
+            // SAFETY: the engine's array, as long as it says; the piece holds all parts one after the other.
+            unsafe { std::ptr::copy_nonoverlapping((from + first as u64) as *const u8, p.ptr.add(at as usize), n as usize) };
+            l.push((at, first, n));
+            at += n;
+        }
+        self.rec.fill_parts(r, p.at, l);
+        Ok(())
+    }
+
     /// What the processor finds in a resource it reads: the newest contents the device is done with.
     fn read(&mut self, o: Obj, part: u32) -> Result<(u64, u32, u32), String> {
         let h = held(o)?;
@@ -776,6 +861,9 @@ impl Layer {
         self.note(|_| format!("copy {:x} part {from_part} to {:x} part {to_part}", b.memory, a.memory));
         let x = self.target(a).ok_or("a copy into constants")?;
         a.written.store(true, Relaxed);
+        if a.desc.bind & bind::CONSTANT != 0 {
+            self.unkeep(to);
+        }
         if a.desc.dimension == Dimension::Buffer {
             if a.desc.width != b.desc.width && a.reads.is_some() {
                 // (What is missing is to read as nothing, not as what was there before.)
@@ -787,7 +875,7 @@ impl Layer {
                     Ok(())
                 }
                 None => {
-                    let c = self.constant(from, None, None)?;
+                    let c = self.constant(from, 3 * KEPT, None, None)?;
                     self.rec.fill_buffer(x, 0, c);
                     Ok(())
                 }
@@ -1392,6 +1480,28 @@ extern "sysv64" fn update(c: u64, o: u64, part: u32, area: u64, data: u64) {
     own::update()(c, o, part, area, data);
 }
 
+/// The renderer hands one of its arrays to the card, once a frame: a buffer (its object at +0x20, the frame it was last filled in at +0x38), and an array in the processor's memory (+0x40 of
+/// the kinds 1 and 2, bytes of an element, elements, where they lie at +0x50).
+extern "sysv64" fn upload(buffer: u64, _c: u64, array: u64, _flags: u32) {
+    // SAFETY: the engine's objects, as its own function reads them.
+    let (kind, each, count, frame, last) = unsafe { (rd::<u32>(array + 0x40), rd::<u32>(array + 0x44), rd::<u32>(array + 0x48), rd::<u64>(rd::<u64>(super::patch::base() + RENDERER) + 0x3C0), rd::<u64>(buffer + 0x38)) };
+    if !matches!(kind, 1 | 2) || frame == last {
+        return;
+    }
+    let size = each.wrapping_mul(count);
+    if size == 0 {
+        // (Not noted as handed over: it may be again in this frame, with something in it.)
+        return;
+    }
+    // SAFETY: as above.
+    let (o, from) = unsafe { (Obj(rd(buffer + 0x20)), rd::<u64>(array + 0x50)) };
+    record("an array for the card", |l| l.fill(o, from, size, super::leaves::changed(array, count, o.serial())));
+    // SAFETY: as above.
+    unsafe { wr(buffer + 0x38, frame) };
+}
+/// Where the engine keeps its renderer.
+const RENDERER: u64 = 0x589EED8;
+
 /// The engine waits for work of a compute context.
 extern "sysv64" fn wait_for_compute(label: u64) {
     flow::wait(label);
@@ -1418,6 +1528,13 @@ extern "sysv64" fn take_back(renderer: u64, scene: u64) {
 }
 extern "sysv64" fn submit_compute(c: u64, label: u64) {
     flow::submit(c, label);
+}
+
+/// A view whose description was changed in place becomes that.
+extern "sysv64" fn set_up_view(view: u64) -> u64 {
+    let r = own::set_up_view()(view);
+    things::changed(Obj(view));
+    r
 }
 
 // What only orders the PS4's work, or brings its targets out of their packed form: ours come in order by what they touch.

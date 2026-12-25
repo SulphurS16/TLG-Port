@@ -27,6 +27,8 @@ pub struct Uses {
     pub mips: u16,
     /// It may write it too.
     pub writes: bool,
+    /// It writes places no other program writes or reads: such programs may run at the same time.
+    pub apart: bool,
 }
 
 /// A draw, whole.
@@ -101,6 +103,12 @@ struct Last {
     blend: Option<([f32; 4], u16)>,
 }
 
+const PASSED: usize = 16;
+const NOTHING: (usize, u16, u16, Use) = (0, 0, 0, Use::NOTHING);
+fn passed(t: &Touch) -> (usize, u16, u16, Use) {
+    (t.resource as *const Resource as usize, t.mip, t.mips, t.to)
+}
+
 pub struct Recorder {
     dev: &'static Device,
     tape: Tape,
@@ -116,6 +124,10 @@ pub struct Recorder {
     last: Last,
     counting: bool,
     touches: Vec<Touch>,
+    /// What draws of the pass under way have read and written besides its targets: the last few, which needn't be put in order again. (Whatever changes how one of them stands ends
+    /// the pass.)
+    passed: [(usize, u16, u16, Use); PASSED],
+    passing: usize,
     said: HashMap<String, u32>,
     pub(crate) log: Log,
     pub(crate) keep: Option<Keep>,
@@ -144,6 +156,8 @@ impl Recorder {
             last: Last::default(),
             counting: false,
             touches: Vec::new(),
+            passed: [NOTHING; PASSED],
+            passing: 0,
             said: HashMap::new(),
             log: Log::default(),
             keep: None,
@@ -247,6 +261,7 @@ impl Recorder {
 
     fn end_pass(&mut self) {
         if self.pass.take().is_some() {
+            self.passed = [NOTHING; PASSED];
             let n = (self.tape.draws.len() as u32, self.tape.events.len() as u32);
             let d = self.tape.passes.last_mut().expect("a pass");
             (d.draws.end, d.events.end) = n;
@@ -382,7 +397,7 @@ impl Recorder {
                     Access::DepthHalf => depth_written,
                     _ => false,
                 };
-                p.name != d.targets_name || !self.clears.is_empty() || unfit || l.iter().any(|t| !fits(&self.tape.order, p.depth, t))
+                p.name != d.targets_name || !self.clears.is_empty() || unfit || l.iter().any(|t| !self.passed.contains(&passed(t)) && !fits(&self.tape.order, p.depth, t))
             }
             None => true,
         };
@@ -396,11 +411,13 @@ impl Recorder {
         }
         let depth = self.pass.as_ref().map_or(Access::Depth, |p| p.depth);
         for t in &l {
-            if depth == Access::DepthHalf && of_depth(t) {
+            if self.passed.contains(&passed(t)) || depth == Access::DepthHalf && of_depth(t) {
                 continue;
             }
             if self.tape.order.fits(t) {
                 self.tape.order.in_pass(t);
+                self.passed[self.passing % PASSED] = passed(t);
+                self.passing += 1;
             } else {
                 let s = format!("{} reads what it draws to: {}", d.pixel.map_or(&d.vertex.name, |p| &p.name), t.resource.say());
                 self.say(&s);
@@ -588,7 +605,7 @@ impl Recorder {
         let mut l = std::mem::take(&mut self.touches);
         l.clear();
         for u in uses {
-            let to = if u.writes { Use::new(Access::Storage, stages::COMPUTE) } else { u.resource.read_access().into() };
+            let to = if u.writes { Use::new(if u.apart { Access::Apart } else { Access::Storage }, stages::COMPUTE) } else { u.resource.read_access().into() };
             match l.iter_mut().find(|t| std::ptr::eq(t.resource, u.resource) && t.mip < u.mip + u.mips && u.mip < t.mip + t.mips) {
                 // (Read and written by one program: written.)
                 Some(t) if t.to != to => {
@@ -638,6 +655,21 @@ impl Recorder {
         if let Some(b) = self.buffer_at(to, offset, from.size) {
             self.work(Work::CopyBuffer { from, to: b }, &[whole(to, Access::CopyTo)]);
         }
+    }
+
+    /// The same for several places, which lie apart: from where in the piece, to where, bytes (whole words).
+    pub fn fill_parts(&mut self, to: &'static Resource, from: Bound, parts: Vec<(u32, u32, u32)>) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::FillParts { to, from, parts: parts.clone() });
+            if k == Keep::Only {
+                return;
+            }
+        }
+        let end = parts.iter().map(|p| p.1 as u64 + p.2 as u64).max().unwrap_or(0);
+        if parts.is_empty() || self.buffer_at(to, 0, end.min(u32::MAX as u64) as u32).is_none() {
+            return;
+        }
+        self.work(Work::CopyParts { from, to, parts }, &[whole(to, Access::CopyTo)]);
     }
 
     pub fn copy_buffer(&mut self, to: &'static Resource, offset: u32, from: &'static Resource, at: u32, size: u32) {

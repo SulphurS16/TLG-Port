@@ -140,6 +140,52 @@ impl Camera {
     }
 }
 
+/// How a direction or a way turns with somebody who looks `ahead` and turns to the left about the world's upright (its second axis), and up.
+pub fn turning(ahead: [f64; 3], left: f64, up: f64) -> impl Fn([f64; 3]) -> [f64; 3] {
+    // (Level, across where it looks. Straight up or down there is none, and only the turn to the left is left.)
+    let long = ahead[0].hypot(ahead[2]);
+    let across = if long > 1e-6 { [-ahead[2] / long, 0.0, ahead[0] / long] } else { [0.0; 3] };
+    let (s, c) = up.sin_cos();
+    let (sl, cl) = left.sin_cos();
+    move |v| {
+        let cross = [across[1] * v[2] - across[2] * v[1], across[2] * v[0] - across[0] * v[2], across[0] * v[1] - across[1] * v[0]];
+        let dot: f64 = (0..3).map(|i| across[i] * v[i]).sum();
+        let v: [f64; 3] = if long > 1e-6 { std::array::from_fn(|i| v[i] * c + cross[i] * s + across[i] * dot * (1.0 - c)) } else { v };
+        [v[0] * cl + v[2] * sl, v[1], v[2] * cl - v[0] * sl]
+    }
+}
+
+impl Camera {
+    /// Where it stands.
+    pub fn at(&self) -> Option<[f64; 3]> {
+        inverse(&self.to_view).map(|m| [m[3][0], m[3][1], m[3][2]])
+    }
+    /// Which way it looks: to the left from the world's third axis on, and up, in radians.
+    pub fn look(&self) -> Option<[f64; 2]> {
+        let m = inverse(&self.to_view)?;
+        let a = m[2];
+        Some([a[0].atan2(a[2]), a[1].atan2(a[0].hypot(a[2]))])
+    }
+    /// The same turned about a point: to the left about the world's upright (its second axis), and up. It goes along with that by `aside` at most, and turns on the spot from there on.
+    pub fn turned(&self, about: [f64; 3], left: f64, up: f64, aside: f64) -> Option<Camera> {
+        let mut m = inverse(&self.to_view)?;
+        let ahead: [f64; 3] = std::array::from_fn(|c| about[c] - m[3][c]);
+        let turn = turning(ahead, left, up);
+        for r in 0..3 {
+            let v = turn([m[r][0], m[r][1], m[r][2]]);
+            m[r][..3].copy_from_slice(&v);
+        }
+        let from = turn(ahead);
+        let way: [f64; 3] = std::array::from_fn(|i| ahead[i] - from[i]);
+        let far = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let share = if far > aside { aside / far } else { 1.0 };
+        for i in 0..3 {
+            m[3][i] += way[i] * share;
+        }
+        Some(Camera { to_view: inverse(&m)?, to_picture: self.to_picture })
+    }
+}
+
 /// What the card's programs are told of a moment (`moment.glsl`): where it is between the frame before and this one, where the picture before it was, how far something may go in
 /// a frame, its camera.
 pub fn numbers(part: f64, old: f64, far: f64, eye: &Camera) -> Option<[f32; 64]> {
@@ -196,6 +242,23 @@ mod tests {
     fn what_grows_goes_number_by_number() {
         let (a, b) = (turned(1, 0.0, [0.0; 3], 1.0), turned(1, 0.0, [0.0; 3], 2.0));
         assert!(near(&between(&a, &b, 0.5), &turned(1, 0.0, [0.0; 3], 1.5), 1e-9));
+    }
+
+    #[test]
+    fn turned_about_a_point() {
+        // At the middle, looking along the third axis at a point three metres ahead.
+        let c = Camera { to_view: ONE, to_picture: ONE };
+        let about = [0.0, 0.0, 3.0];
+        let look = |c: &Camera| inverse(&c.to_view).unwrap();
+        // To the left and up, going along: it still looks at the point from three metres away.
+        let t = look(&c.turned(about, 0.3, 0.2, 10.0).unwrap());
+        for i in 0..3 {
+            assert!((t[3][i] + 3.0 * t[2][i] - about[i]).abs() < 1e-9);
+        }
+        assert!((t[2][0].atan2(t[2][2]) - 0.3).abs() < 1e-9 && (t[2][1].asin() - 0.2).abs() < 1e-9);
+        // On the spot: the same look, from where it stood.
+        let s = look(&c.turned(about, 0.3, 0.2, 0.0).unwrap());
+        assert!((0..3).all(|i| (s[2][i] - t[2][i]).abs() < 1e-9 && s[3][i].abs() < 1e-9));
     }
 
     #[test]

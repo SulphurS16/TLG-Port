@@ -5,7 +5,7 @@ use gpu::{Access, Buffer, Format, FormatClass, Gpu, Image, ImageDesc, ImageKind,
 use parking_lot::Mutex;
 use std::cell::UnsafeCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 /// What a resource may be bound as (Direct3D 11's bits).
 pub mod bind {
@@ -93,12 +93,21 @@ pub struct Resource {
     pub counter: Option<Buffer>,
     /// Something writes it after it was made: its uses are put in order. (From the first write on, whatever it was made for.)
     followed: AtomicBool,
+    /// For its maker to note something about it.
+    pub noted: AtomicBool,
     views: Mutex<Vec<(ViewKey, Arc<View>)>>,
     texels: Mutex<Vec<((Format, u64, u64), Arc<Texels>)>>,
     /// Parts of a buffer, by first byte and size, with their numbers in the table.
     parts: Mutex<Vec<((u64, u64), u32, &'static Gpu)>>,
     /// How it stands in each order. Only who records in that looks at it.
     pub(crate) stand: [UnsafeCell<[Stand; MIPS]>; 2],
+}
+
+static FOLLOWS: AtomicU32 = AtomicU32::new(0);
+/// How many resources came to be followed after they were made: as long as it is the same, whoever wasn't isn't.
+#[inline]
+pub fn follows() -> u32 {
+    FOLLOWS.load(Relaxed)
 }
 
 // SAFETY: each of `stand` belongs to the one thread that records in its order; everything else is shared safely.
@@ -125,6 +134,7 @@ impl Resource {
             texture,
             counter: None,
             followed: AtomicBool::new(followed),
+            noted: AtomicBool::new(false),
             views: Mutex::new(Vec::new()),
             texels: Mutex::new(Vec::new()),
             parts: Mutex::new(Vec::new()),
@@ -140,6 +150,7 @@ impl Resource {
     }
     pub(crate) fn follow(&self) {
         self.followed.store(true, Relaxed);
+        FOLLOWS.fetch_add(1, Relaxed);
     }
 
     pub fn image(&self) -> Option<&Image> {

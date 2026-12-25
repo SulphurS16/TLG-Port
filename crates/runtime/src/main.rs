@@ -406,7 +406,12 @@ pub fn run_line(line: &str) {
             "pretend" => bytime::command(&parts.collect::<Vec<_>>()),
             "shot" => {
                 let name: String = parts.next().unwrap_or("x").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
-                *native::screen::SHOT_REQUEST.lock() = Some(name);
+                if parts.next() == Some("after") {
+                    // shot <name> after <n>: so many pictures after the game has next begun somewhere.
+                    *native::screen::SHOT_LATER.lock() = Some((name, parts.next().and_then(|v| v.parse().ok()).unwrap_or(1), false));
+                } else {
+                    *native::screen::SHOT_REQUEST.lock() = Some(name);
+                }
                 Ok(())
             }
             "shots" => {
@@ -497,7 +502,14 @@ pub fn run_line(line: &str) {
                 }
             }
             "mouse" => {
-                // mouse <dx> <dy> [ms]: raw counts as if the captured mouse moved.
+                // mouse <dx> <dy> [ms]: raw counts as if the captured mouse moved. mouse wave <counts> <period ms> <ms>: to and fro.
+                if line.split_whitespace().nth(1) == Some("wave") {
+                    let n: Vec<f64> = line.split_whitespace().skip(2).filter_map(|v| v.parse().ok()).collect();
+                    if let [counts, period, ms] = n[..] {
+                        window::inject_wave(counts, period.max(10.0), ms as u64);
+                    }
+                    return;
+                }
                 let mut n = || parts.next().and_then(|v| v.parse::<i64>().ok());
                 match (n(), n(), n()) {
                     (Some(dx), Some(dy), ms) => {

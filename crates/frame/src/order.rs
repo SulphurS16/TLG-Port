@@ -70,6 +70,11 @@ type Began = Vec<(&'static Resource, u16, Use)>;
 fn goes_on(from: Use, to: Use) -> bool {
     !to.writes() && (from == to || from.access == Access::Arguments && matches!(to.access, Access::Input | Access::Indirect) && from.stages == to.stages)
 }
+/// The same for how a level stands. Programs that write places of their own go on from each other, but not from those of an earlier frame (`base`: this one's first step): they
+/// read what those wrote.
+fn joins(s: &Stand, to: Use, base: u64) -> bool {
+    goes_on(s.now, to) || to.access == Access::Apart && s.now == to && step_of(s.since) >= base
+}
 
 /// How a level stands once it has been brought from one use to another: what could be read before can still be.
 fn stands(from: Use, to: Use) -> Use {
@@ -95,14 +100,14 @@ fn change(t: &Touch, lane: usize, at: Place, before: &mut Barriers, began: &mut 
     let mut i = 0;
     while i < s.len() {
         let from = s[i].now;
-        if goes_on(from, t.to) {
+        if joins(&s[i], t.to, base) {
             s[i].last = s[i].last.max(at);
             i += 1;
             continue;
         }
         // (Neighbours that go the same way go together.)
         let mut n = i + 1;
-        while n < s.len() && s[n].now == from {
+        while n < s.len() && s[n].now == from && !joins(&s[n], t.to, base) {
             n += 1;
         }
         match t.resource.image() {
@@ -165,7 +170,7 @@ impl Order {
         let (lane, base) = (self.lane, self.base);
         for t in touches {
             for s in stand(t, lane) {
-                need = need.max(if goes_on(s.now, t.to) { s.since } else { s.last + 1 });
+                need = need.max(if joins(s, t.to, base) { s.since } else { s.last + 1 });
             }
         }
         let mut run = self.last_run();

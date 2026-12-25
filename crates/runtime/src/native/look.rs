@@ -327,13 +327,14 @@ pub fn tell_diary() {
     }
 }
 
-/// Textures whose pixels on the card aren't those that lie in the game's memory now (`native stale`): their first levels, all layers. What arrived after
-/// a texture was made and was told to nobody shows here.
+/// Buffers and textures whose contents on the card aren't those that lie in the game's memory now (`native stale`), of textures the first levels, all layers. What arrived after one
+/// was made and was told to nobody shows here.
 pub fn stale() {
+    stale_buffers();
     let d = device();
     let (mut n, mut bad, mut bytes) = (0, 0, 0u64);
     things::each(|h| {
-        if h.desc.dimension == super::js::Dimension::Buffer || h.written.load(Relaxed) || !h.filled.load(Relaxed) {
+        if h.desc.dimension == super::js::Dimension::Buffer || h.was_written() || !h.filled.load(Relaxed) {
             return;
         }
         let Some((r, t)) = h.get().and_then(|r| r.texture.map(|t| (r, t))) else { return };
@@ -371,11 +372,45 @@ pub fn stale() {
     log(0, &format!("{n} textures compared with the game's memory, {} MiB: {bad} layers of them differ", bytes >> 20));
 }
 
+fn stale_buffers() {
+    let d = device();
+    let (mut n, mut bad, mut bytes) = (0, 0, 0u64);
+    things::each(|h| {
+        if h.desc.dimension != super::js::Dimension::Buffer || h.was_written() || !h.filled.load(Relaxed) || h.desc.width == 0 {
+            return;
+        }
+        let Some(from) = h.get().filter(|r| !r.read_back()).and_then(|r| r.raw_buffer()) else { return };
+        let one = h.desc.width as usize & !3;
+        let Ok(b) = d.gpu.readback_buffer(one as u64) else { return };
+        let sent = d.run_for(&[], None, |c| {
+            c.everything();
+            c.copy_buffer(from, 0, &b, 0, one as u64);
+            c.everything();
+        });
+        if !sent.is_ok_and(|n| d.gpu.wait(n)) {
+            return;
+        }
+        let mut now = vec![0u8; one];
+        crate::mem::copy_from_guest(&mut now, h.memory);
+        // SAFETY: mapped, as large, the card done with it.
+        let had = unsafe { std::slice::from_raw_parts(b.ptr(), one) };
+        n += 1;
+        bytes += one as u64;
+        let off = now.iter().zip(had).filter(|(a, b)| a != b).count();
+        if off != 0 {
+            bad += 1;
+            let first = now.iter().zip(had).position(|(a, b)| a != b).unwrap_or(0);
+            log(1, &format!("not as in memory: {:x} a buffer of {one} bytes, bind {:#x}, misc {:#x}, usage {}, processor {:#x}: {off} bytes differ from byte {first} on ({} zeros here, {} there)", h.memory, h.desc.bind, h.desc.misc, h.desc.usage, h.desc.cpu, had.iter().filter(|x| **x == 0).count(), now.iter().filter(|x| **x == 0).count()));
+        }
+    });
+    log(0, &format!("{n} buffers compared with the game's memory, {} MiB: {bad} of them differ", bytes >> 20));
+}
+
 /// What is known of the resource at an address: `native thing <address>`; of a texture also how much of it is nothing, here and in the game's memory.
 pub fn thing(a: u64) -> Result<(), String> {
     let (h, at) = things::at(a).ok_or("nothing there")?;
     let d = &h.desc;
-    log(0, &format!("{:x} (+{at:#x}): {:?} {}x{}x{}, {} layers, {} levels, {:?}, bind {:#x}, misc {:#x}, usage {}, processor {:#x}; written {}, filled {}; {}", h.memory, d.dimension, d.width, d.height, d.depth, d.layers, d.mips, super::js::format(d.format), d.bind, d.misc, d.usage, d.cpu, h.written.load(Relaxed), h.filled.load(Relaxed), things::pixels(h, &h.words).say()));
+    log(0, &format!("{:x} (+{at:#x}): {:?} {}x{}x{}, {} layers, {} levels, {:?}, bind {:#x}, misc {:#x}, usage {}, processor {:#x}; written {}, filled {}; {}", h.memory, d.dimension, d.width, d.height, d.depth, d.layers, d.mips, super::js::format(d.format), d.bind, d.misc, d.usage, d.cpu, h.was_written(), h.filled.load(Relaxed), things::pixels(h, &h.words).say()));
     let Some((r, t)) = h.get().and_then(|r| r.texture.map(|t| (r, t))) else { return Ok(()) };
     let image = r.image().ok_or("no image")?;
     let v = device();

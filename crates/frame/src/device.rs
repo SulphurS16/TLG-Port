@@ -95,6 +95,8 @@ pub struct Device {
     running_beside: Mutex<()>,
     /// The last submission that gave buffers their first contents: work beside the drawing comes after it.
     uploaded: AtomicU64,
+    /// Such contents that were taken for a submission which hasn't been handed over yet.
+    uploading: AtomicU64,
     pub stats: Stats,
     pub(crate) profile: Mutex<Profile>,
 }
@@ -120,6 +122,7 @@ impl Device {
             running: Mutex::new(()),
             running_beside: Mutex::new(()),
             uploaded: AtomicU64::new(0),
+            uploading: AtomicU64::new(0),
             stats: Stats::default(),
             profile: Mutex::default(),
         };
@@ -285,10 +288,13 @@ impl Device {
         })
     }
 
-    /// What was given to resources outside of recordings, to be submitted next, and whether buffers are among them.
+    /// What was given to resources outside of recordings, to be submitted next, and whether buffers are among them: whoever takes those says when they have been (`handed_over`).
     fn take_uploads(&self) -> Option<(Submission, bool)> {
         let mut u = self.uploads.lock();
         let mut c = u.cmd.take()?;
+        if u.buffers {
+            self.uploading.fetch_add(1, AcqRel);
+        }
         for r in std::mem::take(&mut u.images) {
             let to = r.read_access();
             c.image(r.image().unwrap(), Access::CopyTo, to);
@@ -299,6 +305,12 @@ impl Device {
         }
         u.full.clear();
         Some((c.finish(), buffers))
+    }
+
+    /// The first contents of buffers are part of submission `n`.
+    fn handed_over(&self, n: u64) {
+        self.uploaded.fetch_max(n, AcqRel);
+        self.uploading.fetch_sub(1, AcqRel);
     }
 
     // --- Frames' memory -----------------------------------------------------------------------------------------------
@@ -407,7 +419,7 @@ impl Device {
         let t1 = std::time::Instant::now();
         let n = self.gpu.submit(subs, &[], None)?;
         if first {
-            self.uploaded.fetch_max(n, AcqRel);
+            self.handed_over(n);
         }
         let s = &self.stats;
         for (to, v) in [(&s.draws, draws), (&s.passes, passes), (&s.work, work), (&s.steps, steps), (&s.stops, stops)] {
@@ -488,7 +500,7 @@ impl Device {
         }
         let n = self.gpu.submit(subs, &[], None)?;
         if first {
-            self.uploaded.fetch_max(n, AcqRel);
+            self.handed_over(n);
         }
         m.last = n;
         self.stats.submit_ns.fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
@@ -509,16 +521,18 @@ impl Device {
     /// first contents of buffers; that drawing still under way has no use for what it writes is for who records it to know.
     fn run_beside(&'static self, t: &mut Tape) -> Result<u64, String> {
         let _one = self.running_beside.lock();
+        // (Also what the drawing has taken along and not handed over yet: the loader moves buffers by copies here. Such a copy ran before its target's first contents, zeros, which then
+        // lay on top of it for good: whole bodies were missing after an area was loaded again, until 2026-12-25.)
         let pending = {
             let u = self.uploads.lock();
-            u.cmd.is_some() && u.buffers
+            u.cmd.is_some() && u.buffers || self.uploading.load(Acquire) != 0
         };
         if pending {
             let _drawing = self.running.lock();
             if let Some((s, buffers)) = self.take_uploads() {
                 let n = self.gpu.submit(vec![s], &[], None)?;
                 if buffers {
-                    self.uploaded.fetch_max(n, AcqRel);
+                    self.handed_over(n);
                 }
             }
         }
@@ -551,7 +565,7 @@ impl Device {
         subs.push(c.finish());
         let n = self.gpu.submit(subs, wait, signal)?;
         if first {
-            self.uploaded.fetch_max(n, AcqRel);
+            self.handed_over(n);
         }
         Ok(n)
     }

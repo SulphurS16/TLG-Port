@@ -229,14 +229,14 @@ fn run(m: &mut frame::Made, told: between::Many, shown: Shown, first: Instant, a
         let t = Instant::now();
         let mut wrong = None;
         let behind = apart * (i - 1);
-        let n = device().run_made(m, |c| wrong = told.tell(i, first + behind, c).err())?;
+        let n = device().run_made(m, |c| wrong = told.tell(i, first + behind, apart, c).err())?;
         if let Some(e) = wrong {
             super::log(1, &format!("picture {i} between two frames: {e}"));
         }
         if let Some(p) = shown.picture {
             screen::shots_of(p, shown.hdr);
         }
-        shown.send(n, Some((first + behind, behind)), Some((i < told.n).then_some(i as f32 / told.n as f32)), told.view(i));
+        shown.send(n, Some((first + behind, behind)), Some((i < told.n).then_some(i as f32 / told.n as f32)), told.view());
         let old = RUNNING.load(Relaxed);
         RUNNING.store((old * 31 + t.elapsed().as_nanos() as u64) / 32, Relaxed);
         (before, last) = (last, n);

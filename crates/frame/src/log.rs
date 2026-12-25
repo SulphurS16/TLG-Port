@@ -76,6 +76,7 @@ pub enum Call {
     Dispatch(u32),
     Clear { target: Target, color: Option<[f32; 4]>, depth: Option<f32>, stencil: Option<u8> },
     FillBuffer { to: &'static Resource, offset: u32, from: Bound },
+    FillParts { to: &'static Resource, from: Bound, parts: Vec<(u32, u32, u32)> },
     CopyBuffer { to: &'static Resource, offset: u32, from: &'static Resource, at: u32, size: u32 },
     Fill { to: &'static Resource, word: u32 },
     SetCounter { of: &'static Resource, n: u32 },
@@ -273,6 +274,7 @@ impl crate::Recorder {
             }
             Call::Clear { target, color, depth, stencil } => self.clear(target, color, depth, stencil),
             Call::FillBuffer { to, offset, from } => self.fill_buffer(to, offset, from),
+            Call::FillParts { to, from, ref parts } => self.fill_parts(to, from, parts.clone()),
             Call::CopyBuffer { to, offset, from, at, size } => self.copy_buffer(to, offset, from, at, size),
             Call::Fill { to, word } => self.fill(to, word),
             Call::SetCounter { of, n } => self.set_counter(of, n),

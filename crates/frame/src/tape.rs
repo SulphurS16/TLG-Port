@@ -137,6 +137,8 @@ pub(crate) struct Dispatched {
 pub(crate) enum Work {
     Dispatch(Box<Dispatched>),
     CopyBuffer { from: Bound, to: Bound },
+    /// Parts of a piece to places of a buffer: from where, to where, bytes.
+    CopyParts { from: Bound, to: &'static Resource, parts: Vec<(u32, u32, u32)> },
     /// From rows in a buffer to an image (or back): the row's texels and the rows of a slice, 0 for tight ones.
     ToImage { from: Bound, row: u32, rows: u32, to: &'static Resource, region: Region, stencil: bool },
     FromImage { from: &'static Resource, region: Region, to: Bound, stencil: bool },

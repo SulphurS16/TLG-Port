@@ -13,19 +13,22 @@ use shaders::{Dim, Stage};
 use std::cell::UnsafeCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU16, AtomicU32, AtomicU64, Ordering::*};
 
 /// Where an object keeps the number of ours.
 const NUMBER: u64 = 0x1C;
 
+/// (What draws ask of a view lies in its first 64 bytes: thousands of them are asked in each frame.)
+#[repr(C, align(64))]
 pub struct Thing {
     /// The object's own number.
     serial: u64,
+    pub what: What,
     /// Of views: the resource and the words that describe it, which the engine changes in place here and there.
     view: (u64, [u32; 6]),
-    pub what: What,
 }
 
+#[repr(u8)]
 pub enum What {
     Resource(Held),
     /// A shader resource or unordered access view.
@@ -55,7 +58,7 @@ pub struct Held {
     pub words: [u32; 8],
     /// Constants as last copied, for each recording (`layer`), which alone touches its own.
     pub copy: [UnsafeCell<Copied>; 2],
-    /// The engine asked for its memory to write there, or something recorded has written it.
+    /// See `was_written`. (Programs note it at the resource.)
     pub written: AtomicBool,
     /// From a file: whether its contents, loaded after it was made, have arrived here.
     pub filled: AtomicBool,
@@ -190,6 +193,10 @@ impl Held {
     pub fn get(&self) -> Option<&'static Resource> {
         self.resource.as_ref().map(fixed)
     }
+    /// The engine asked for its memory to write there, or something recorded has written it.
+    pub fn was_written(&self) -> bool {
+        self.written.load(Relaxed) || self.resource.as_ref().is_some_and(|r| r.noted.load(Relaxed))
+    }
 }
 
 /// A resource for as long as it can be named: what drops it hands it to the device, which keeps it until then.
@@ -198,16 +205,27 @@ fn fixed(r: &Arc<Resource>) -> &'static Resource {
     unsafe { &*Arc::as_ptr(r) }
 }
 
+#[repr(C)]
 pub struct Shown {
     pub of: Arc<Resource>,
-    pub shows: Shows,
-    /// Part of a buffer: first byte and size.
-    pub bytes: (u32, u32),
+    /// Numbers in the device's table plus one, by the shape a program wants; 0: not asked for yet.
+    numbers: [AtomicU16; 10],
+    /// The levels a use of it touches.
+    levels: (u16, u16),
+    /// Whether its uses have to be told: `FOLLOWED`, or how many resources had come to be when it wasn't.
+    follows: AtomicU32,
+    /// The processor writes it whenever it likes (`Held::live`).
+    pub live: bool,
+    /// Programs find plain words in it, whatever they take for an element.
+    plain: bool,
     /// It has a count of its elements.
     pub counts: bool,
-    /// Numbers in the device's table plus one, by the shape a program wants; 0: not asked for yet.
-    numbers: [AtomicU32; 10],
+    /// Part of a buffer: first byte and size.
+    pub bytes: (u32, u32),
+    pub shows: Shows,
 }
+const FOLLOWED: u32 = u32::MAX;
+const _: () = assert!(std::mem::offset_of!(Thing, what) == 8 && std::mem::offset_of!(Shown, plain) < 48);
 
 const WORDS: usize = 7;
 const TEXELS: usize = 8;
@@ -224,13 +242,13 @@ impl Shown {
                     h.first_used()?;
                 }
                 let n = make()?;
-                if n > u16::MAX as u32 {
-                    return Err(format!("number {n} in a table of 65536"));
+                if n >= u16::MAX as u32 {
+                    return Err(format!("number {n} in a table of 65535"));
                 }
-                self.numbers[i].store(n + 1, Relaxed);
+                self.numbers[i].store(n as u16 + 1, Relaxed);
                 Ok(n)
             }
-            n => Ok(n - 1),
+            n => Ok(n as u32 - 1),
         }
     }
 
@@ -297,16 +315,27 @@ impl Shown {
             Ok(if stored { t.write } else { t.read })
         })
     }
-    /// Which levels a use of it touches.
+    #[inline]
     pub fn uses(&self, writes: bool) -> Uses {
-        let (mip, mips) = match self.shows {
-            Shows::Texture { mip, mips, .. } => (mip as u16, (mips.min(self.of.mips().saturating_sub(mip)).max(1)) as u16),
-            Shows::Buffer { .. } => (0, 1),
-        };
-        Uses { resource: self.resource(), mip, mips, writes }
+        Uses { resource: self.resource(), mip: self.levels.0, mips: self.levels.1, writes, apart: false }
+    }
+    /// Whether its uses have to be told. (What is followed once stays so.)
+    #[inline]
+    pub fn followed(&self) -> bool {
+        let (n, now) = (self.follows.load(Relaxed), frame::follows());
+        if n == FOLLOWED || n == now {
+            return n == FOLLOWED;
+        }
+        let f = self.of.followed();
+        self.follows.store(if f { FOLLOWED } else { now }, Relaxed);
+        f
     }
     /// Whether its format has to convert what a program takes for elements of `stride` bytes of plain words.
+    #[inline]
     pub fn converts(&self, stride: u32) -> bool {
+        !self.plain && self.converts_from(stride)
+    }
+    fn converts_from(&self, stride: u32) -> bool {
         let Shows::Buffer { format, .. } = self.shows else { return false };
         let f = js::format(format);
         // (1 to 8, 15 to 18, 39 to 43: one to four channels of 32 bits.)
@@ -348,6 +377,8 @@ pub struct Coded {
     pub numbers: &'static [shaders::Number],
     /// What it is to the pictures between two frames.
     pub part: super::between::Part,
+    /// For each of its blocks of constants, in the order of its file: what of that is in `told`, and in `part`.
+    pub blocks: Vec<(Option<&'static super::told::Block>, Option<super::between::Knows>)>,
     forms: Mutex<Vec<((u128, u16), &'static Arc<Program>)>>,
     /// The numbers of the samplers that stand in the program itself.
     samplers: OnceLock<Vec<u32>>,
@@ -405,6 +436,28 @@ pub fn find(o: Obj) -> Option<&'static Thing> {
 
 fn view_words(o: Obj) -> (u64, [u32; 6]) {
     (o.rd(0x30), o.rd(0x40))
+}
+
+/// The same for a view programs read or write, without looking whether it was changed in place: whoever does that sets it up again (`changed`).
+#[inline]
+pub fn shown_of(o: Obj) -> Option<&'static Shown> {
+    let t = by_number(o.rd(NUMBER)).filter(|t| t.serial == o.serial()).unwrap_or_else(|| of(o));
+    if CHECK.load(Relaxed) && t.view.0 != 0 && t.view != view_words(o) {
+        log(1, &format!("a view changed in place unseen: {:x?} now {:x?}", t.view, view_words(o)));
+    }
+    match &t.what {
+        What::Shown(s) => Some(s),
+        _ => None,
+    }
+}
+/// Whether views are looked at for changes nobody told of (`native check views`).
+pub static CHECK: AtomicBool = AtomicBool::new(false);
+
+/// A view has been set up again: what is ours of it is made anew if it is another one now.
+pub fn changed(o: Obj) {
+    if by_number(o.rd(NUMBER)).is_some_and(|t| t.serial == o.serial() && t.view.0 != 0 && t.view != view_words(o)) {
+        forget(o);
+    }
 }
 
 /// Ours for an object, made now if nobody has yet.
@@ -683,7 +736,21 @@ fn shown(o: Obj, shows: Shows) -> Result<Shown, String> {
         }
         _ => (0, 0),
     };
-    Ok(Shown { of, shows, bytes, counts, numbers: [const { AtomicU32::new(0) }; 10] })
+    let levels = match shows {
+        Shows::Texture { mip, mips, .. } => (mip as u16, (mips.min(of.mips().saturating_sub(mip)).max(1)) as u16),
+        Shows::Buffer { .. } => (0, 1),
+    };
+    Ok(Shown {
+        numbers: [const { AtomicU16::new(0) }; 10],
+        levels,
+        follows: AtomicU32::new(FOLLOWED - 1),
+        live: h.live.is_some(),
+        plain: matches!(shows, Shows::Buffer { format: 0, .. }),
+        counts,
+        bytes,
+        shows,
+        of,
+    })
 }
 
 fn target(o: Obj, v: js::TargetView, depth: bool) -> Result<What, String> {
@@ -726,7 +793,8 @@ fn program(o: Obj) -> Result<Coded, String> {
     let numbers = super::told::numbers(&told);
     let program = d.program(&format!("{stage}_{sum:016x}"), file, shaders::Options { numbers, ..d.options() });
     let part = super::between::Part::of(file, stage == "vs");
-    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, part, forms: Mutex::new(Vec::new()), samplers: OnceLock::new() })
+    let blocks = program.shader().constants.iter().map(|c| (told.iter().find(|t| t.0 == c.slot).map(|t| t.1), part.knows.iter().find(|k| k.0 == c.slot).map(|k| k.1))).collect();
+    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, part, blocks, forms: Mutex::new(Vec::new()), samplers: OnceLock::new() })
 }
 
 /// What a program's file is called in notes; tools find its real name by it (`re/names.py`).

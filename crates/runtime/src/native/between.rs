@@ -27,7 +27,7 @@ use super::layer::Layer;
 use super::patch::{own, rd, wr};
 use super::things::Shown;
 use super::view::View;
-use super::{device, upscaling};
+use super::{device, turn, upscaling};
 use between::{Camera, M4, between, inverse, mul, went, wide};
 use frame::{Again, Bound, BufferDesc, Call, Cpu, Keep, Log, Memory, Piece, Resource, Uses, bind};
 use gpu::{Access, Pipeline, Region};
@@ -35,7 +35,7 @@ use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Pictures between two frames: so many, or as many as there is room for (`AUTO`). (u32::MAX: not asked yet.)
 static WANTED: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -118,6 +118,8 @@ pub struct Part {
     pub knows: Vec<(u8, Knows)>,
     /// It goes on once a frame.
     pub once: bool,
+    /// It writes places of its own in what others of its kind write too: each particle its own. (The console runs them without a wait between them.)
+    pub apart: bool,
     /// It goes on from the last frame's results, by that frame's camera.
     pub history: bool,
     /// Where it writes the corners of a mesh, for the frame's drawing and (skins) as they lie in the world.
@@ -148,6 +150,7 @@ impl Part {
             false => Reads::Nothing,
         };
         Part {
+            apart: !vertex && has(&["CB_UpdateParticleCommon", "CB_StaticParticleCommon"]),
             once: has(&["CB_UpdateParticleCommon", "CB_StaticParticleCommon", "WetConstants", "ForceWetConstants", "GlobalWetConstants"]) || !vertex && has(&["VSC_Particle"]) && l.len() == 1,
             history: has(&["LightVolumeConstants"]) && has(&["ConstantBufferNode"]),
             corners: if has(&["SkinningConstants"]) { Some((2, Some(0))) } else if has(&["CB_ApplyCluster"]) { Some((0, None)) } else { None },
@@ -665,7 +668,7 @@ impl Moved {
         a.uses.iter_mut().filter(|u| std::ptr::eq(u.resource, engine.resource)).for_each(|u| u.resource = s.resource);
         // (One nobody wrote after it was made isn't among the uses.)
         if !a.uses.iter().any(|u| std::ptr::eq(u.resource, s.resource)) {
-            a.uses.push(Uses { resource: s.resource, mip: 0, mips: 1, writes: false });
+            a.uses.push(Uses { resource: s.resource, mip: 0, mips: 1, writes: false, apart: false });
         }
         Ok(())
     }
@@ -704,6 +707,9 @@ fn open(planes: Planes, whole: &M4) -> Planes {
     if !(way < 2.0) || !(dot(&ahead, &looked) > 0.8) {
         return planes;
     }
+    // (Pictures are turned to where the mouse is by then: left, right, up, down.)
+    let wider = turn::margins(&at);
+    let aside = if wider == [0.0; 4] { 0.05 } else { 0.05 + turn::ASIDE };
     std::array::from_fn(|i| {
         let normal = |p: &[f32; 4]| -> [f64; 3] { std::array::from_fn(|c| p[c] as f64) };
         let (n, o) = (normal(&planes[i]), normal(&old[i]));
@@ -712,11 +718,12 @@ fn open(planes: Planes, whole: &M4) -> Planes {
             return [planes[i][0], planes[i][1], planes[i][2], planes[i][3].min(old[i][3]) - way as f32];
         }
         let n = if dot(&o, &ahead) < dot(&n, &ahead) { o } else { n };
-        // Three tenths of a degree more.
-        let n: [f64; 3] = std::array::from_fn(|c| n[c] - 0.0052 * ahead[c]);
-        let l = dot(&n, &n).sqrt();
-        let n = n.map(|x| x / l);
-        [n[0] as f32, n[1] as f32, n[2] as f32, ((-dot(&n, &at)).min(-dot(&n, &stood)) - 0.05) as f32]
+        // Three tenths of a degree more, and what the mouse may ask for: turned away from where it looks.
+        let across: [f64; 3] = std::array::from_fn(|c| ahead[c] - dot(&n, &ahead) * n[c]);
+        let l = dot(&across, &across).sqrt().max(1e-9);
+        let (s, c) = (0.0052 + wider[i - 2]).sin_cos();
+        let n: [f64; 3] = std::array::from_fn(|k| n[k] * c - across[k] / l * s);
+        [n[0] as f32, n[1] as f32, n[2] as f32, ((-dot(&n, &at)).min(-dot(&n, &stood)) - aside) as f32]
     })
 }
 
@@ -741,7 +748,7 @@ struct Moment {
     /// Where between the last frame and this one: the picture, the one before it.
     part: f64,
     old: f64,
-    /// How many pictures the frame has.
+    /// How many times the way from the picture before is what goes on in a frame: as many as the frame has pictures, where they come evenly.
     pictures: f32,
     is_eye: Camera,
     /// The engine's camera of this frame, the moment's, that of the picture before: from the world to the view, from there to the picture, both in one, and back.
@@ -771,11 +778,20 @@ impl Eye {
 }
 
 impl Moment {
-    /// `shift`: by how much the whole picture is shifted, in its own units (from -1 to 1), for an upscaler. The camera before is shifted alike: what stands has no motion.
-    fn new(before: &Camera, now: &Camera, i: u32, n: u32, shift: (f64, f64)) -> Option<Moment> {
-        let (part, old) = if ZERO.load(Relaxed) { ((i - 1) as f64, 0.0) } else { (i as f64 / n as f64, (i - 1) as f64 / n as f64) };
-        let is_eye = Camera::between(before, now, part)?.shifted(shift);
-        let (is, was, end) = (Eye::of(&is_eye)?, Eye::of(&Camera::between(before, now, old)?.shifted(shift))?, Eye::of(now)?);
+    /// Where picture `i` of `n` is between the two frames, and where the one before it.
+    fn parts(i: u32, n: u32) -> (f64, f64) {
+        if ZERO.load(Relaxed) { ((i - 1) as f64, 0.0) } else { (i as f64 / n as f64, (i - 1) as f64 / n as f64) }
+    }
+    /// `eyes`: the picture's camera and that of the one before, if they are others than those on the way from one frame's to the other's. `shift`: by how much the whole picture is
+    /// shifted, in its own units (from -1 to 1), for an upscaler. The camera before is shifted alike: what stands has no motion.
+    fn new(before: &Camera, now: &Camera, i: u32, n: u32, eyes: Option<(Camera, Camera)>, shift: (f64, f64)) -> Option<Moment> {
+        let (part, old) = Moment::parts(i, n);
+        let (is_eye, was_eye) = match eyes {
+            Some(e) => e,
+            None => (Camera::between(before, now, part)?, Camera::between(before, now, old)?),
+        };
+        let is_eye = is_eye.shifted(shift);
+        let (is, was, end) = (Eye::of(&is_eye)?, Eye::of(&was_eye.shifted(shift))?, Eye::of(now)?);
         Some(Moment {
             part,
             old,
@@ -888,7 +904,7 @@ fn retell(k: Knows, b: &mut [f32], m: &Moment, before: &Eye) -> bool {
 
 /// The numbers a block has where they can be checked: what is told anew for the engine's own moment has to be what the engine told.
 fn check(l: &mut Layer, before: &Camera, now: &Camera) {
-    let Some(m) = Moment::new(before, now, 1, 1, (0.0, 0.0)) else { return };
+    let Some(m) = Moment::new(before, now, 1, 1, None, (0.0, 0.0)) else { return };
     let mut worst: std::collections::BTreeMap<(String, usize), (f64, f32, f32, u32)> = Default::default();
     let mut b = [0f32; 1104];
     for k in &l.between.blocks {
@@ -970,7 +986,7 @@ fn strays(l: &mut Layer, log: &Log, now: &Camera, far: f64) {
 
 /// Names what of the scene is drawn with nothing told anew but the camera's own numbers, or not even those.
 fn untold(l: &mut Layer, log: &Log, before: &Camera, now: &Camera) {
-    let Some(m) = Moment::new(before, now, 1, 2, (0.0, 0.0)) else { return };
+    let Some(m) = Moment::new(before, now, 1, 2, None, (0.0, 0.0)) else { return };
     let b = &l.between;
     let mut b1 = [0f32; 1104];
     let mut kinds: HashMap<(usize, u32), (Knows, bool, bool)> = HashMap::new();
@@ -1056,7 +1072,7 @@ impl Anew {
             }
         }
         if any {
-            a.uses.push(Uses { resource: told, mip: 0, mips: 1, writes: false });
+            a.uses.push(Uses { resource: told, mip: 0, mips: 1, writes: false, apart: false });
         }
     }
 }
@@ -1106,7 +1122,13 @@ pub struct Many {
     told: &'static Resource,
     /// By how much each is shifted for an upscaler, in texels of the scene; none: there is no upscaler.
     shifts: Vec<(f32, f32)>,
+    /// The game's camera at both frames, while it takes the mouse: each picture is turned to where that is by then.
+    turns: Option<(turn::Update, turn::Update)>,
+    /// The camera the last frame's last picture had: what that left is found by it.
+    history: Mutex<Option<Camera>>,
 }
+/// The camera of the last picture that went to the card, what it would have been without a late turn, and when the picture is shown.
+static SHOWN: Mutex<Option<(Camera, Camera, Instant)>> = Mutex::new(None);
 // SAFETY: the memory is the recording's, which is run by whoever has this.
 unsafe impl Send for Many {}
 
@@ -1329,7 +1351,15 @@ impl Pictures {
         COUNTS[3].fetch_add(ns, Relaxed);
         let old = RECORDING.load(Relaxed);
         RECORDING.store(if old == 0 { ns } else { (old * 31 + ns) / 32 }, Relaxed);
-        Ok(Many { before: self.before, now: self.now, n: self.n, far: self.far, blocks: std::mem::take(&mut self.blocks), numbers, bytes: self.bytes, piece, each, moment, told, shifts: upscaling::shifts(l, self.n) })
+        Ok(Many { before: self.before, now: self.now, n: self.n, far: self.far, blocks: std::mem::take(&mut self.blocks), numbers, bytes: self.bytes, piece, each, moment, told, shifts: upscaling::shifts(l, self.n), turns: self.turns(), history: Mutex::new(None) })
+    }
+
+    fn turns(&self) -> Option<(turn::Update, turn::Update)> {
+        let l = self.before.at().and_then(|a| turn::at(&a)).zip(self.now.at().and_then(|a| turn::at(&a)));
+        if l.is_none() {
+            turn::COUNTS[2].fetch_add(self.n as u64, Relaxed);
+        }
+        l
     }
 
     /// Records it as it was written down.
@@ -1352,13 +1382,22 @@ impl Pictures {
 }
 
 impl Many {
-    /// Picture `i` (from 1 on) goes to the card next, to be shown at `at`: its numbers, and what brings them to where the programs read them.
-    pub fn tell(&self, i: u32, at: Instant, c: &mut gpu::Commands) -> Result<(), String> {
+    /// Picture `i` (from 1 on) goes to the card next, to be shown at `at`, `apart` after the one before it where they come evenly: its numbers, and what brings them to where the programs
+    /// read them.
+    pub fn tell(&self, i: u32, at: Instant, apart: Duration, c: &mut gpu::Commands) -> Result<(), String> {
         let jitter = self.shifts.get(i as usize - 1).copied().unwrap_or((0.0, 0.0));
-        *upscaling::PICTURE.lock() = (!self.shifts.is_empty()).then(|| upscaling::Picture { jitter, view: self.view(i), at });
         let (w, h) = crate::sizes::scene_size();
         let shift = (2.0 * jitter.0 as f64 / w.max(1) as f64, -2.0 * jitter.1 as f64 / h.max(1) as f64);
-        let m = Moment::new(&self.before, &self.now, i, self.n, shift).ok_or("a camera nobody can look through")?;
+        let before = SHOWN.lock().as_ref().map(|s| at.saturating_duration_since(s.2));
+        let eyes = self.eyes(i, at).ok_or("a camera nobody can look through")?;
+        *upscaling::PICTURE.lock() = (!self.shifts.is_empty()).then(|| upscaling::Picture { jitter, view: seen(&eyes.0), at });
+        let mut m = Moment::new(&self.before, &self.now, i, self.n, Some(eyes), shift).ok_or("a camera nobody can look through")?;
+        // (A camera that is turned to the moment has turned further in a picture that comes later. What blurs with that goes by how fast it is, not by how far it went.)
+        if let (Some(t), true) = (before.filter(|_| self.turns.is_some()), apart > Duration::ZERO) {
+            m.pictures *= (apart.as_secs_f32() / t.as_secs_f32().max(1e-4)).clamp(0.2, 2.0);
+        }
+        // (What goes on from the last frame's results goes on from its last picture. Where that wasn't turned the engine's own numbers for it stay.)
+        let history = (*self.history.lock()).as_ref().and_then(Eye::of);
         let numbers = between::numbers(m.part, m.old, self.far, &m.is_eye).ok_or("a camera nobody can look through")?;
         let first = (i - 1) * self.each;
         // SAFETY: a picture's part of the memory asked for in `record`, which nobody else writes.
@@ -1369,8 +1408,11 @@ impl Many {
             let n = k.size.min(b.len());
             let old = &self.numbers[k.from..k.from + n];
             b[..n].copy_from_slice(old);
-            retell(k.knows, &mut b[..n], &m, &m.was);
-            if k.goes_on {
+            retell(k.knows, &mut b[..n], &m, history.as_ref().filter(|_| k.goes_on).unwrap_or(&m.was));
+            if let (Knows::Picture, Some(h)) = (k.knows, &history) {
+                put(&mut b, 0x200, &h.whole);
+            }
+            if k.goes_on && history.is_none() {
                 // (The camera before is the last frame's, as the engine has it.)
                 for r in [0x1b0..0x1f0, 0x210..0x230, 0x270..0x2b0usize] {
                     b[r.start / 4..r.end / 4].copy_from_slice(&old[r.start / 4..r.end / 4]);
@@ -1391,14 +1433,47 @@ impl Many {
         Ok(())
     }
 
-    /// The camera of picture `i`.
-    pub fn view(&self, i: u32) -> Option<View> {
-        let c = Camera::between(&self.before, &self.now, i as f64 / self.n as f64)?;
-        let from = inverse(&c.to_view)?;
-        let f = |m: &M4| m.map(|r| r.map(|x| x as f32));
-        let row = |r: usize| std::array::from_fn(|c| from[r][c] as f32);
-        Some(View { to_screen: f(&c.whole()), to_camera: f(&c.to_view), to_picture: f(&c.to_picture), at: row(3), direction: row(2) })
+    /// The cameras of picture `i`, which is shown at `at`, and of the one before it, turned to where the mouse is.
+    fn eyes(&self, i: u32, at: Instant) -> Option<(Camera, Camera)> {
+        let (part, old) = Moment::parts(i, self.n);
+        let plain = Camera::between(&self.before, &self.now, part)?;
+        let turned = self.turns.as_ref().filter(|_| !ZERO.load(Relaxed)).and_then(|(a, b)| {
+            let [left, up] = turn::late(a, b, part, at);
+            let about = std::array::from_fn(|c| a.about[c] + (b.about[c] - a.about[c]) * part);
+            plain.turned(about, left, up, turn::ASIDE)
+        });
+        let is = turned.unwrap_or(plain);
+        let mut shown = SHOWN.lock();
+        let was = match (&*shown, i) {
+            // (The last frame's last picture, if this frame goes on from that one's camera.)
+            (Some((is, plain, _)), 1) if plain.to_view == self.before.to_view => {
+                *self.history.lock() = (is.to_view != plain.to_view).then_some(*is);
+                *is
+            }
+            (_, 1) => self.before,
+            (Some((is, ..)), _) => *is,
+            _ => Camera::between(&self.before, &self.now, old)?,
+        };
+        *shown = Some((is, plain, at));
+        if turn::LOG.load(Relaxed) {
+            let look = |c: &Camera| c.look().unwrap_or_default().map(f64::to_degrees);
+            let ([a, b], [x, y]) = (look(&plain), look(&is));
+            crate::info!("turn: picture {i} of {}: looks {a:.3} {b:.3}, turned to {x:.3} {y:.3}; the mouse at {}; shown in {:.2} ms; {}", self.n, turn::asked_so_far(), at.saturating_duration_since(Instant::now()).as_secs_f64() * 1e3, self.turns.as_ref().map_or_else(String::new, |t| format!("frames have {} and {}", t.0.say(), t.1.say())));
+        }
+        Some((is, was))
     }
+
+    /// The camera of the picture told last.
+    pub fn view(&self) -> Option<View> {
+        SHOWN.lock().as_ref().and_then(|s| seen(&s.0))
+    }
+}
+/// A camera as the engine's programs name it.
+fn seen(c: &Camera) -> Option<View> {
+    let from = inverse(&c.to_view)?;
+    let f = |m: &M4| m.map(|r| r.map(|x| x as f32));
+    let row = |r: usize| std::array::from_fn(|c| from[r][c] as f32);
+    Some(View { to_screen: f(&c.whole()), to_camera: f(&c.to_view), to_picture: f(&c.to_picture), at: row(3), direction: row(2) })
 }
 
 /// What the card moved, for the moment and for the picture before it. `moment`: the number of that buffer in the table.
@@ -1506,7 +1581,7 @@ static RECORDING: AtomicU64 = AtomicU64::new(0);
 pub fn status() -> Option<String> {
     let c = COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
     let each = |x: u64| x as f64 / c[0].max(1) as f64;
-    (c[0] + c[1] > 0).then(|| format!("{} frames with pictures between, {} without, {} pictures, {:.2} ms to record a frame's, {:.0} places in it ({:.0} by other cameras), {} things moved untold", c[0], c[1], c[2], each(c[3]) / 1e6, each(c[4]), each(c[5]), c[6]))
+    (c[0] + c[1] > 0).then(|| format!("{} frames with pictures between, {} without, {} pictures, {:.2} ms to record a frame's, {:.0} places in it ({:.0} by other cameras), {} things moved untold; {}", c[0], c[1], c[2], each(c[3]) / 1e6, each(c[4]), each(c[5]), c[6], turn::status()))
 }
 
 #[cfg(test)]

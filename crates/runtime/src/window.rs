@@ -170,6 +170,24 @@ pub fn inject_mouse(dx: i64, dy: i64, ms: u64) {
     });
 }
 
+/// Debug (control `mouse wave <counts> <period ms> <ms>`): a hand that swings to and fro, by so many counts to each side, as a mouse says it a thousand times a second.
+pub fn inject_wave(counts: f64, period: f64, ms: u64) {
+    INJECTED_UNTIL.store(crate::log::elapsed_ms() as i64 + ms as i64 + 500, Ordering::Relaxed);
+    let _ = std::thread::Builder::new().name("mouse-inject".into()).spawn(move || {
+        let t = std::time::Instant::now();
+        let mut sent = 0i64;
+        while t.elapsed().as_millis() < ms as u128 {
+            let to = (counts * (t.elapsed().as_secs_f64() * 1e3 / period * std::f64::consts::TAU).sin()).round() as i64;
+            if to != sent {
+                crate::input::mouse_motion(to - sent, 0);
+                sent = to;
+            }
+            std::thread::sleep(std::time::Duration::from_micros(900));
+        }
+        crate::input::mouse_motion(-sent, 0);
+    });
+}
+
 /// Debug (control `mousebtn <mask> [wheel]`): a PC page's mouse buttons
 /// held (bit 0 left, 1 right) and wheel notches, as if the mouse did that.
 pub fn inject_mouse_buttons(mask: u32, wheel: i32) {
