@@ -17,8 +17,9 @@ impl Work {
     }
 }
 
-/// How often the engine's own frames come at least, in milliseconds: sixty a second, twice what the console has.
-const SLOWEST: f64 = 16.7;
+/// How often the engine's own frames come, in milliseconds: sixty a second at least, twice what the console has; or half again what that has, where a good part more is seen for it.
+const STEADY: f64 = 16.7;
+const SLOWEST: f64 = 22.2;
 /// What the card and the threads may be asked for of the time there is.
 const FULL: f64 = 0.94;
 
@@ -26,7 +27,7 @@ const FULL: f64 = 0.94;
 /// card and the threads that record and make commands; no more than `limit` pictures a second are shown. `now`: how many there are.
 ///
 /// Under a limit the engine makes as many of the pictures itself as it can: what a player does is seen soonest that way. Without one, or where the limit is out of reach, as many
-/// as there is room for while the engine's own frames still come sixty times a second, or as often as they would alone.
+/// as there is room for while the engine's own frames still come often enough (`STEADY`, `SLOWEST`), or as often as they would alone.
 pub fn room(now: u32, own: f64, works: &[Work], limit: Option<f64>, most: u32) -> (u32, f64) {
     // (What there is stays where it wouldn't come.)
     let ease = |n: u32| if n == now { 1.06 } else { 1.0 };
@@ -37,10 +38,11 @@ pub fn room(now: u32, own: f64, works: &[Work], limit: Option<f64>, most: u32) -
             return (n, step(n));
         }
     }
-    let longest = SLOWEST.max(own * 1.12);
-    let n = (1..=most).rev().find(|&n| needs(n) <= longest * ease(n)).unwrap_or(1);
-    // Worth it where a good part more is seen with them than the engine shows alone.
     let shown = |n: u32| n as f64 / needs(n);
+    let most_in = |longest: f64| (1..=most).rev().find(|&n| needs(n) <= longest.max(own * 1.12) * ease(n)).unwrap_or(1);
+    let (few, many) = (most_in(STEADY), most_in(SLOWEST));
+    let n = if shown(many) >= shown(few) * if now == many { 1.3 } else { 1.5 } { many } else { few };
+    // Worth it where a good part more is seen with them than the engine shows alone.
     if n > 1 && shown(n) >= shown(1) * if now > 1 { 1.1 } else { 1.25 } {
         (n, limit.map_or(needs(n), |l| needs(n).max(n as f64 * 1e3 / l)))
     } else {
@@ -103,9 +105,9 @@ mod tests {
 
     #[test]
     fn under_a_limit_the_engine_does_what_it_can() {
-        // An engine that takes 9 ms: 60 and 100 a second are its own, 120, 144 and 165 two for each of its frames, 240 three.
+        // An engine that takes 9 ms: 60 and 100 a second are its own, 120, 144 and 165 two for each of its frames, 240 four (three don't fit into 12.5 ms).
         let of = |l: f64| room(1, 9.0, &[CARD, RECORDED], Some(l), 8).0;
-        assert_eq!([60.0, 100.0, 120.0, 144.0, 165.0, 240.0].map(of), [1, 1, 2, 2, 2, 3]);
+        assert_eq!([60.0, 100.0, 120.0, 144.0, 165.0, 240.0].map(of), [1, 1, 2, 2, 2, 4]);
         assert!((room(1, 9.0, &[CARD, RECORDED], Some(120.0), 8).1 - 2e3 / 120.0).abs() < 1e-9);
         // A quick one needs none.
         assert_eq!(room(1, 3.0, &[Work { once: 0.5, each: 2.0 }], Some(240.0), 8).0, 1);
@@ -118,6 +120,9 @@ mod tests {
         assert!(step < 16.8 && step > 16.0, "{step}");
         // A card that is busy with the engine's own frame: none.
         assert_eq!(room(1, 9.0, &[Work { once: 4.0, each: 14.0 }], None, 8).0, 1);
+        // A slower one: three take 21.3 ms, for which nearly twice as much is seen. Two in 21.7 ms wouldn't be worth it.
+        assert_eq!(room(1, 9.0, &[Work { once: 8.0, each: 4.0 }], None, 8).0, 3);
+        assert_eq!(room(1, 9.0, &[Work { once: 8.0, each: 6.2 }], None, 8).0, 1);
         // An engine that takes 40 ms gets what fits into that.
         assert_eq!(room(1, 40.0, &[CARD, RECORDED], None, 15).0, 11);
         // A limit out of reach: what there is room for, no more than the limit.
