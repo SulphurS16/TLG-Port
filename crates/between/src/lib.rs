@@ -117,6 +117,14 @@ impl Camera {
     pub fn whole(&self) -> M4 {
         mul(&self.to_view, &self.to_picture)
     }
+    /// The same with the whole picture shifted, in its own units (from -1 to 1 across and up).
+    pub fn shifted(mut self, by: (f64, f64)) -> Camera {
+        for r in &mut self.to_picture {
+            r[0] += r[3] * by.0;
+            r[1] += r[3] * by.1;
+        }
+        self
+    }
     /// Between two: it stands on the way from one place to the other and turns as a thing does.
     pub fn between(before: &Camera, now: &Camera, part: f64) -> Option<Camera> {
         if part == 1.0 {

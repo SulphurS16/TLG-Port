@@ -147,7 +147,7 @@ fn name(t: &Tape, s: &Step) -> (String, usize) {
             for &n in l.iter().flat_map(|l| &l.work) {
                 let w = match t.work.get(n as usize).and_then(|w| w.as_ref()) {
                     Some(Work::Dispatch(d)) => d.program.name.clone(),
-                    Some(Work::Other(_)) => "ours".into(),
+                    Some(Work::Other(_) | Work::Each(_)) => "ours".into(),
                     Some(Work::CopyImage { .. } | Work::FromImage { .. } | Work::ToImage { .. } | Work::CopyBuffer { .. }) => "copy".into(),
                     Some(_) => "clear".into(),
                     None => continue,

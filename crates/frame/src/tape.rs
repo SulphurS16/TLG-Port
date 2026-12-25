@@ -145,7 +145,11 @@ pub(crate) enum Work {
     ClearDepth { to: &'static Resource, mip: u32, layer: u32, layers: u32, depth: Option<f32>, stencil: Option<u8> },
     Fill { to: Bound, word: u32 },
     Other(Box<dyn FnOnce(&mut Commands) + Send>),
+    /// Recorded anew each time the tape runs, in a run of its own.
+    Each(Each),
 }
+/// Work that is told which run of its tape it is recorded for, from 1 on.
+pub type Each = Arc<dyn Fn(u32, &mut Commands) + Send + Sync>;
 
 /// Bytes that are to be taken from `from` only when the tape is run: their writer may still be at it.
 pub(crate) struct Late {

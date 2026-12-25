@@ -3,9 +3,10 @@
 use crate::device::Device;
 use crate::order::Step;
 use crate::profile::Marks;
-use crate::tape::{Amount, Bound, CONSTANTS, Drawn, Event, PassDone, Start, Tape, Work};
-use gpu::{Buffer, Commands, Load, Pass, Pipeline, Submission};
+use crate::tape::{Amount, Bound, CONSTANTS, Drawn, Each, Event, PassDone, Start, Tape, Work};
+use gpu::{Barriers, Buffer, Commands, Load, Pass, Pipeline, Submission};
 use parking_lot::Mutex;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::*};
 
 /// Draws a share has about; a piece of other work counts as `WORK` of them.
@@ -18,6 +19,13 @@ enum Part {
     Run(usize),
     /// Draws of a pass: its step, its number, from which to which; whether the pass begins and ends here.
     Draws(usize, u32, std::ops::Range<u32>, bool, bool),
+}
+
+/// A piece of a tape's commands, in order.
+pub(crate) enum Piece {
+    Made(Submission),
+    /// Recorded for each run, after these barriers.
+    Each(Barriers, Each),
 }
 
 /// What is bound and set in a recording so far.
@@ -36,12 +44,32 @@ struct Set<'a> {
 
 impl Device {
     /// Makes the commands of a tape, after what `subs` holds; `again`: to be run more than once. Returns how many stops there are in them.
-    pub(crate) fn build(&'static self, t: &mut Tape, subs: &mut Vec<Submission>, again: bool, marks: Option<&Marks>) -> Result<usize, String> {
+    pub(crate) fn build(&'static self, t: &mut Tape, out: &mut Vec<Piece>, again: bool, marks: Option<&Marks>) -> Result<usize, String> {
         let mut shares: Vec<Vec<Part>> = vec![Vec::new()];
         let (mut held, mut stops) = (0u32, 0usize);
+        // What is recorded for each run stands in a run of its own (`Recorder::each`): before the share of this number.
+        let mut each: Vec<(usize, Barriers, Each)> = Vec::new();
         for (i, s) in t.order.steps.iter().enumerate() {
             match s {
                 Step::Run(l) if l.is_empty() => {}
+                Step::Run(l) if l.iter().flat_map(|l| &l.work).any(|n| matches!(t.work[*n as usize], Some(Work::Each(_)))) => {
+                    let mut before = Barriers::default();
+                    for l in l {
+                        before.add(&l.before);
+                        for n in &l.work {
+                            if let Some(Work::Each(f)) = t.work[*n as usize].take() {
+                                shares.push(Vec::new());
+                                each.push((shares.len() - 1, std::mem::take(&mut before), f));
+                            }
+                        }
+                    }
+                    if !before.is_empty() {
+                        shares.push(Vec::new());
+                        each.push((shares.len() - 1, before, Arc::new(|_, _| {})));
+                    }
+                    held = 0;
+                    continue;
+                }
                 Step::Run(l) => {
                     stops += l.iter().filter(|l| !l.before.is_empty()).count();
                     shares.last_mut().unwrap().push(Part::Run(i));
@@ -70,15 +98,18 @@ impl Device {
                 held = 0;
             }
         }
-        shares.retain(|s| !s.is_empty());
         let mut work: Vec<Mutex<Option<Work>>> = t.work.drain(..).map(Mutex::new).collect();
         let done: Vec<Mutex<Option<Result<Submission, String>>>> = shares.iter().map(|_| Mutex::new(None)).collect();
+        let first = shares.iter().position(|s| !s.is_empty());
         let (t, w) = (&*t, &work);
         let refused = AtomicU64::new(0);
         self.crew.run(shares.len(), &|i| {
+            if shares[i].is_empty() {
+                return;
+            }
             let r = if again { self.gpu.commands_again() } else { self.gpu.commands() }.map(|mut c| {
                 let mut set = Set::default();
-                if let Some(m) = marks.filter(|_| i == 0) {
+                if let Some(m) = marks.filter(|_| Some(i) == first) {
                     m.begin(&mut c);
                 }
                 for p in &shares[i] {
@@ -100,12 +131,36 @@ impl Device {
             });
             *done[i].lock() = Some(r);
         });
-        for d in done {
-            subs.push(d.into_inner().unwrap_or(Err("a share of the frame was left out".into()))?);
+        let mut each = each.into_iter().peekable();
+        for (i, d) in done.into_iter().enumerate() {
+            while let Some((_, b, f)) = each.next_if(|e| e.0 == i) {
+                out.push(Piece::Each(b, f));
+            }
+            if !shares[i].is_empty() {
+                out.push(Piece::Made(d.into_inner().unwrap_or(Err("a share of the frame was left out".into()))?));
+            }
         }
         work.clear();
         self.stats.refused.fetch_add(refused.load(Relaxed), Relaxed);
         Ok(stops)
+    }
+
+    /// The recordings of run `run` of a tape's pieces, behind what `subs` holds.
+    pub(crate) fn pieces(&'static self, l: &[Piece], run: u32, subs: &mut Vec<Submission>) -> Result<(), String> {
+        for p in l {
+            subs.push(match p {
+                Piece::Made(s) => s.clone(),
+                Piece::Each(b, f) => {
+                    let mut c = self.gpu.commands()?;
+                    if !b.is_empty() {
+                        c.all(b);
+                    }
+                    f(run, &mut c);
+                    c.finish()
+                }
+            });
+        }
+        Ok(())
     }
 
     /// Makes the commands of a tape that draws nothing.
@@ -195,6 +250,10 @@ impl Device {
             }
             Work::Other(f) => {
                 f(c);
+                *set = Set::default();
+            }
+            Work::Each(f) => {
+                f(1, c);
                 *set = Set::default();
             }
         }

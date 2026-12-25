@@ -553,11 +553,10 @@ impl Layer {
                 }
             }
         }
-        // (The scene's own draws shift by a part of a texel from frame to frame while an upscaler is at work.)
-        if targets.depth.is_some() {
-            if let Some((x, y)) = crate::sizes::scene_jitter(viewport.width, viewport.height, raster.depth_test) {
-                (viewport.x, viewport.y) = (viewport.x + x, viewport.y + y);
-            }
+        // (The scene's own draws shift by a part of a texel from picture to picture while an upscaler is at work. Of a frame that is written down each picture's camera does that.)
+        let shift = if targets.depth.is_some() { crate::sizes::scene_jitter(viewport.width, viewport.height, raster.depth_test) } else { None };
+        if let Some((x, y)) = shift.filter(|_| !self.between.writing()) {
+            (viewport.x, viewport.y) = (viewport.x + x, viewport.y + y);
         }
         self.note(|l| {
             let t: Vec<String> = targets.colors.iter().chain([&targets.depth]).map(|t| t.as_ref().map_or("-".into(), |t| format!("{:x}.{}", t.resource.name.load(Relaxed), t.mip))).collect();
@@ -595,6 +594,7 @@ impl Layer {
             base,
             first_instance: 0,
             indirect,
+            mark: shift.is_some(),
         });
         if self.between.noting() {
             let n = self.rec.log().draws.len() as u32 - 1;

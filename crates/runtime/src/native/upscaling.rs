@@ -158,7 +158,7 @@ struct Made {
     method: Method,
     key: Key,
     backend: Option<Box<dyn Backend>>,
-    /// The frame it has evaluated last, when that one's scene was begun, its camera, and by how much that had turned.
+    /// The number of the picture it was given last, when that one's scene was begun, its camera, and by how much that had turned.
     last: Option<(u64, Instant, Option<View>)>,
     turned: f32,
     told: bool,
@@ -183,7 +183,20 @@ pub struct State {
     making: Option<(Method, Key, Making)>,
     /// The upscaler's own images, by what they are for.
     images: [Option<Arc<Resource>>; 4],
+    /// Pictures it has been given, or will have been when all that is recorded has run.
+    count: u64,
 }
+
+/// A picture between two frames, or the last of those: what an upscaler is told of it instead of its frame's.
+#[derive(Clone, Copy)]
+pub struct Picture {
+    pub jitter: (f32, f32),
+    pub view: Option<View>,
+    /// When it is to be shown.
+    pub at: Instant,
+}
+/// The one that is made ready for the card now. (On the thread for frames.)
+pub static PICTURE: Mutex<Option<Picture>> = Mutex::new(None);
 const COLOR: usize = 0;
 const MOTION: usize = 1;
 const DEPTH: usize = 2;
@@ -233,7 +246,7 @@ pub fn next_frame(l: &mut Layer, hdr: bool) {
         log(0, &format!("anti-aliasing: {}", if m == Method::Off { "the game's own".into() } else { m.name_for(k.render, k.output) }));
     }
     if m != Method::Off {
-        advance_jitter(l.frame as u32, ratio);
+        advance_jitter(l.upscaling.count, ratio);
     } else if !crate::sizes::JITTER_DEBUG.load(Relaxed) {
         crate::sizes::JITTER.store(0, Relaxed);
     }
@@ -295,13 +308,29 @@ fn halton(mut i: u32, base: u32) -> f32 {
     r - 0.5
 }
 
-/// Sets the scene's shift for the next frame, in texels. `ratio`: the picture's size over the scene's. There are 8 shifts at the same size,
-/// 8 times the ratio squared when scaling up (the makers' guides).
-fn advance_jitter(frame: u32, ratio: f32) {
-    let shifts = ((8.0 * ratio * ratio).ceil() as u32).clamp(8, 128);
-    let i = frame % shifts + 1;
-    let (x, y) = (halton(i, 2), halton(i, 3));
+/// The scene's shift for a picture, in texels, by its number. `ratio`: the picture's size over the scene's. There are 8 shifts at the same size, 8 times the ratio squared when
+/// scaling up (the makers' guides).
+fn shift(picture: u64, ratio: f32) -> (f32, f32) {
+    let shifts = ((8.0 * ratio * ratio).ceil() as u64).clamp(8, 128);
+    let i = (picture % shifts) as u32 + 1;
+    (halton(i, 2), halton(i, 3))
+}
+/// Sets it for the next frame.
+fn advance_jitter(picture: u64, ratio: f32) {
+    let (x, y) = shift(picture, ratio);
     crate::sizes::JITTER.store(((x.to_bits() as u64) << 32 | y.to_bits() as u64).max(1), Relaxed);
+}
+
+/// The shifts of a frame's pictures, `n` of them, if an upscaler is at work: by the numbers they will have.
+pub fn shifts(l: &Layer, n: u32) -> Vec<(f32, f32)> {
+    if !active() {
+        return Vec::new();
+    }
+    let (render, output) = sizes();
+    let ratio = output.0 as f32 / render.0.max(1) as f32;
+    // (They have been counted when the upscaler was recorded.)
+    let first = l.upscaling.count.saturating_sub(n as u64);
+    (0..n as u64).map(|i| shift(first + i, ratio)).collect()
 }
 
 // --- In the frame --------------------------------------------------------------------------------------------------------------------
@@ -413,6 +442,8 @@ struct Work {
     images: [&'static Resource; 4],
     /// Near plane, field of view from top to bottom.
     camera: (f32, f32),
+    /// The number of the first picture it is given.
+    number: u64,
 }
 
 /// Records the upscaler in use. Returns where it writes.
@@ -424,10 +455,13 @@ fn run(l: &mut Layer, picture: &'static Resource, scene: Scene, result: Format) 
     }
     let images = [own(l, COLOR, Format::RGBA16F, k.render)?, own(l, MOTION, Format(34), k.render)?, own(l, DEPTH, Format(41), k.render)?, own(l, RESULT, result, k.output)?];
     let (near, _, fov) = crate::title_patches::render_camera().unwrap_or((0.1, 2000.0, 1.0));
-    let w = Work { made, scene, picture, images, camera: (near, fov) };
+    // (Of a frame that is written down each picture is given to it.)
+    let number = l.upscaling.count;
+    l.upscaling.count += if l.between.writing() { l.between.pictures() as u64 } else { 1 };
+    let w = Work { made, scene, picture, images, camera: (near, fov), number };
     let mut uses = vec![(picture, Access::Read), (scene.depth, Access::Read), (scene.motion, Access::Read)];
     uses.extend(images.map(|i| (i, Access::Others)));
-    l.rec.other(&uses, move |c| w.run(c));
+    l.rec.each(&uses, Arc::new(move |i, c| w.run(i, c)));
     Ok(images[RESULT])
 }
 
@@ -455,9 +489,15 @@ fn inputs() -> Result<&'static Inputs, String> {
 }
 
 impl Work {
-    fn run(&self, c: &mut gpu::Commands) {
+    /// For the frame's picture `i`, from 1 on.
+    fn run(&self, i: u32, c: &mut gpu::Commands) {
         let mut m = self.made.lock();
-        let Err(e) = self.evaluate(&mut m, c) else { return };
+        let mut s = self.scene;
+        s.frame = self.number + i as u64 - 1;
+        if let Some(p) = *PICTURE.lock() {
+            (s.jitter, s.view, s.at) = (p.jitter, p.view, p.at);
+        }
+        let Err(e) = self.evaluate(s, &mut m, c) else { return };
         fail(m.method, &e);
         // (The picture as it is, then.)
         let (Some(a), Some(b)) = (self.picture.image(), self.images[RESULT].image()) else { return };
@@ -471,8 +511,8 @@ impl Work {
         c.barriers();
     }
 
-    fn evaluate(&self, m: &mut Made, c: &mut gpu::Commands) -> Result<(), String> {
-        let (k, s, p) = (m.key, self.scene, inputs()?);
+    fn evaluate(&self, s: Scene, m: &mut Made, c: &mut gpu::Commands) -> Result<(), String> {
+        let (k, p) = (m.key, inputs()?);
         let from = |r: &'static Resource| -> Result<u32, String> { Ok(view(r, r.texture.ok_or("a buffer")?.format.color(), gpu::usage::SAMPLED)?.sampled) };
         let to = |r: &'static Resource| -> Result<u32, String> { Ok(view(r, r.texture.ok_or("a buffer")?.format, gpu::usage::STORAGE)?.storage) };
         let pair = |a: &'static Resource, b: usize| -> Result<u32, String> { Ok(from(a)? | to(self.images[b])? << 16) };

@@ -7,8 +7,8 @@
 use crate::programs::Program;
 use crate::recorder::{Draw, Uses};
 use crate::resource::Resource;
-use crate::tape::{Bound, CONSTANTS, Target, Targets, VERTICES};
-use gpu::{Blend, RasterState, Rect, Region, Topology, VertexLayout, Viewport};
+use crate::tape::{Bound, CONSTANTS, Each, Target, Targets, VERTICES};
+use gpu::{Access, Blend, RasterState, Rect, Region, Topology, VertexLayout, Viewport};
 use std::sync::Arc;
 
 /// What becomes of the calls that are written down.
@@ -50,6 +50,8 @@ pub struct Drew {
     base: i32,
     first_instance: u32,
     indirect: Option<(&'static Resource, u32)>,
+    /// What its maker wanted to know of it now.
+    pub mark: bool,
 }
 
 impl Drew {
@@ -82,8 +84,8 @@ pub enum Call {
     BufferToImage { to: &'static Resource, g: Region, from: &'static Resource, offset: u32, row: u32, rows: u32 },
     ImageToBuffer { to: &'static Resource, offset: u32, from: &'static Resource, g: Region, stencil: bool },
     CopyImage { to: &'static Resource, b: Region, from: &'static Resource, a: Region },
-    /// A place its writer marks (`Recorder::mark`).
-    Mark(u32),
+    /// Number in the log's list.
+    Each(u32),
 }
 
 #[derive(Default)]
@@ -95,6 +97,7 @@ pub struct Log {
     blends: Vec<(u64, ([Blend; 8], bool))>,
     bounds: Vec<Bound>,
     uses: Vec<Uses>,
+    each: Vec<(Vec<(&'static Resource, Access)>, Each)>,
 }
 
 /// What can be told anew of a draw or a dispatch before it is recorded again.
@@ -116,6 +119,11 @@ impl Log {
         self.blends.clear();
         self.bounds.clear();
         self.uses.clear();
+        self.each.clear();
+    }
+    pub(crate) fn each(&mut self, uses: &[(&'static Resource, Access)], f: &Each) {
+        self.calls.push(Call::Each(self.each.len() as u32));
+        self.each.push((uses.to_vec(), f.clone()));
     }
 
     pub(crate) fn draw(&mut self, d: &Draw) {
@@ -157,6 +165,7 @@ impl Log {
             base: d.base,
             first_instance: d.first_instance,
             indirect: d.indirect,
+            mark: d.mark,
         });
     }
 
@@ -202,12 +211,6 @@ impl crate::Recorder {
     pub fn take_log(&mut self, with: Log) -> Log {
         std::mem::replace(&mut self.log, with)
     }
-    /// Notes a place.
-    pub fn mark(&mut self, n: u32) {
-        if self.keep.is_some() {
-            self.log.calls.push(Call::Mark(n));
-        }
-    }
 
     /// Records a call of a log's once more. `change` may tell a draw's or a dispatch's numbers anew, or have it left out (false). `lists`: for its
     /// own use, to be kept between calls.
@@ -252,6 +255,7 @@ impl crate::Recorder {
                     base: d.base,
                     first_instance: d.first_instance,
                     indirect: d.indirect,
+                    mark: d.mark,
                 });
             }
             Call::Dispatch(n) => {
@@ -277,7 +281,10 @@ impl crate::Recorder {
             Call::BufferToImage { to, g, from, offset, row, rows } => self.buffer_to_image(to, g, from, offset, row, rows),
             Call::ImageToBuffer { to, offset, from, g, stencil } => self.image_to_buffer(to, offset, from, g, stencil),
             Call::CopyImage { to, b, from, a } => self.copy_image(to, b, from, a),
-            Call::Mark(_) => {}
+            Call::Each(n) => {
+                let (uses, f) = &l.each[n as usize];
+                self.each(uses, f.clone());
+            }
         }
     }
 }

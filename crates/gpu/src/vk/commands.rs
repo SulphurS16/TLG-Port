@@ -107,6 +107,7 @@ pub struct Barriers {
 }
 // SAFETY: plain numbers and the names of images their makers keep.
 unsafe impl Send for Barriers {}
+unsafe impl Sync for Barriers {}
 
 impl Barriers {
     /// An image's levels `mip..mip + mips` (all: u32::MAX) go from one use to another.
@@ -120,6 +121,14 @@ impl Barriers {
         self.memory.src_access_mask |= a0 & WRITES;
         self.memory.dst_stage_mask |= s1;
         self.memory.dst_access_mask |= a1;
+    }
+    /// Others besides.
+    pub fn add(&mut self, o: &Barriers) {
+        self.images.extend_from_slice(&o.images);
+        self.memory.src_stage_mask |= o.memory.src_stage_mask;
+        self.memory.src_access_mask |= o.memory.src_access_mask;
+        self.memory.dst_stage_mask |= o.memory.dst_stage_mask;
+        self.memory.dst_access_mask |= o.memory.dst_access_mask;
     }
     pub fn is_empty(&self) -> bool {
         self.images.is_empty() && self.memory.src_stage_mask.is_empty() && self.memory.dst_stage_mask.is_empty()

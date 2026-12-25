@@ -1,5 +1,6 @@
 //! What outlives a frame: resources and what they are made of, the memory frames write into, programs, and the running of tapes.
 
+use crate::build::Piece;
 use crate::crew::Crew;
 use crate::profile::{Marks, Profile};
 use crate::programs::{Helpers, Programs};
@@ -58,7 +59,8 @@ fn mean(m: &AtomicU64, ns: u64) {
 
 /// The commands of a tape that is run several times.
 pub struct Made {
-    subs: Vec<Submission>,
+    pieces: Vec<Piece>,
+    runs: u32,
     /// Asked by its last run.
     marks: Option<Marks>,
     /// The frame's memory it names; its number, and those that end with it.
@@ -387,7 +389,10 @@ impl Device {
         }
         let (draws, passes, work, steps) = t.counts();
         let marks = self.marks(t);
-        let stops = self.build(t, &mut subs, false, marks.as_ref())?;
+        let mut l = Vec::new();
+        let stops = self.build(t, &mut l, false, marks.as_ref())?;
+        self.pieces(&l, 1, &mut subs)?;
+        drop(l);
         if let Some(a) = begun {
             let mut c = self.gpu.commands()?;
             match self.gpu.query(gpu::Query::Time) {
@@ -426,10 +431,10 @@ impl Device {
             unsafe { std::ptr::copy_nonoverlapping(l.from, l.to, l.size) };
         }
         let (draws, passes, work, steps) = t.counts();
-        let mut subs = Vec::new();
+        let mut pieces = Vec::new();
         let marks = self.marks(&t);
-        let stops = self.build(&mut t, &mut subs, true, marks.as_ref());
-        let m = Made { subs, marks, chunks: std::mem::take(&mut t.chunks), numbers: t.holds.drain(..).chain((t.number != 0).then_some(t.number)).collect(), last: 0, kind: t.kind };
+        let stops = self.build(&mut t, &mut pieces, true, marks.as_ref());
+        let m = Made { pieces, runs: 0, marks, chunks: std::mem::take(&mut t.chunks), numbers: t.holds.drain(..).chain((t.number != 0).then_some(t.number)).collect(), last: 0, kind: t.kind };
         t.number = 0;
         t.clear();
         self.tapes.lock().push(t);
@@ -455,7 +460,7 @@ impl Device {
     pub fn run_made(&'static self, m: &mut Made, before: impl FnOnce(&mut Commands)) -> Result<u64, String> {
         let _one = self.running.lock();
         let t0 = std::time::Instant::now();
-        let mut subs = Vec::with_capacity(m.subs.len() + 3);
+        let mut subs = Vec::with_capacity(m.pieces.len() + 3);
         let mut first = false;
         if let Some((s, buffers)) = self.take_uploads() {
             subs.push(s);
@@ -468,7 +473,8 @@ impl Device {
         }
         before(&mut c);
         subs.push(c.finish());
-        subs.extend(m.subs.iter().cloned());
+        m.runs += 1;
+        self.pieces(&m.pieces, m.runs, &mut subs)?;
         if let Some(a) = begun {
             match self.gpu.query(gpu::Query::Time) {
                 Some(b) => {
@@ -495,7 +501,7 @@ impl Device {
         if let Some(q) = m.marks.filter(|_| m.last != 0) {
             self.asked(q, m.kind, m.last);
         }
-        drop(m.subs);
+        drop(m.pieces);
         m.numbers.iter().for_each(|&n| self.graveyard.end(n));
     }
 

@@ -331,8 +331,7 @@ pub struct State {
 
 /// A frame begins to be recorded.
 pub fn frame_begins(l: &mut Layer) {
-    // (Upscalers need calls of their own in every picture: not yet.)
-    let n = if upscaling::active() { 0 } else { NOW.load(Relaxed) };
+    let n = NOW.load(Relaxed);
     let hold = if n > 0 { Some(l.rec.hold()) } else { None };
     let b = &mut l.between;
     b.n = n;
@@ -364,6 +363,10 @@ impl State {
     }
     pub fn writing(&self) -> bool {
         self.writing
+    }
+    /// How many pictures the frame under way gets.
+    pub fn pictures(&self) -> u32 {
+        self.n + 1
     }
     /// How many recordings on from the one under way that of the scene is.
     pub fn ahead(&self) -> u64 {
@@ -768,10 +771,11 @@ impl Eye {
 }
 
 impl Moment {
-    fn new(before: &Camera, now: &Camera, i: u32, n: u32) -> Option<Moment> {
+    /// `shift`: by how much the whole picture is shifted, in its own units (from -1 to 1), for an upscaler. The camera before is shifted alike: what stands has no motion.
+    fn new(before: &Camera, now: &Camera, i: u32, n: u32, shift: (f64, f64)) -> Option<Moment> {
         let (part, old) = if ZERO.load(Relaxed) { ((i - 1) as f64, 0.0) } else { (i as f64 / n as f64, (i - 1) as f64 / n as f64) };
-        let is_eye = Camera::between(before, now, part)?;
-        let (is, was, end) = (Eye::of(&is_eye)?, Eye::of(&Camera::between(before, now, old)?)?, Eye::of(now)?);
+        let is_eye = Camera::between(before, now, part)?.shifted(shift);
+        let (is, was, end) = (Eye::of(&is_eye)?, Eye::of(&Camera::between(before, now, old)?.shifted(shift))?, Eye::of(now)?);
         Some(Moment {
             part,
             old,
@@ -884,7 +888,7 @@ fn retell(k: Knows, b: &mut [f32], m: &Moment, before: &Eye) -> bool {
 
 /// The numbers a block has where they can be checked: what is told anew for the engine's own moment has to be what the engine told.
 fn check(l: &mut Layer, before: &Camera, now: &Camera) {
-    let Some(m) = Moment::new(before, now, 1, 1) else { return };
+    let Some(m) = Moment::new(before, now, 1, 1, (0.0, 0.0)) else { return };
     let mut worst: std::collections::BTreeMap<(String, usize), (f64, f32, f32, u32)> = Default::default();
     let mut b = [0f32; 1104];
     for k in &l.between.blocks {
@@ -966,7 +970,7 @@ fn strays(l: &mut Layer, log: &Log, now: &Camera, far: f64) {
 
 /// Names what of the scene is drawn with nothing told anew but the camera's own numbers, or not even those.
 fn untold(l: &mut Layer, log: &Log, before: &Camera, now: &Camera) {
-    let Some(m) = Moment::new(before, now, 1, 2) else { return };
+    let Some(m) = Moment::new(before, now, 1, 2, (0.0, 0.0)) else { return };
     let b = &l.between;
     let mut b1 = [0f32; 1104];
     let mut kinds: HashMap<(usize, u32), (Knows, bool, bool)> = HashMap::new();
@@ -1100,6 +1104,8 @@ pub struct Many {
     each: u32,
     moment: &'static Resource,
     told: &'static Resource,
+    /// By how much each is shifted for an upscaler, in texels of the scene; none: there is no upscaler.
+    shifts: Vec<(f32, f32)>,
 }
 // SAFETY: the memory is the recording's, which is run by whoever has this.
 unsafe impl Send for Many {}
@@ -1151,12 +1157,25 @@ pub fn frame_ends(l: &mut Layer) -> Option<Pictures> {
     l.between.writing = false;
     let mut lists = std::mem::take(&mut l.between.lists);
     for c in &log.calls {
-        l.rec.again(&log, c, &mut lists, &mut |_, _| true);
+        l.rec.again(&log, c, &mut lists, &mut |c, mut a| shifted(c, &log, &mut a));
     }
     l.between.lists = lists;
     copies(l);
     put_back(l, log);
     None
+}
+
+/// A frame that was written down is recorded as one picture after all: its draws shift for an upscaler as they would have.
+fn shifted(c: &Call, log: &Log, a: &mut Again) -> bool {
+    if let Call::Draw(d) = c {
+        let d = &log.draws[*d as usize];
+        if d.mark {
+            if let Some((x, y)) = crate::sizes::scene_jitter(a.viewport.width, a.viewport.height, true) {
+                (a.viewport.x, a.viewport.y) = (a.viewport.x + x, a.viewport.y + y);
+            }
+        }
+    }
+    true
 }
 
 /// What holds everything the frame named, for the last of its tapes.
@@ -1310,7 +1329,7 @@ impl Pictures {
         COUNTS[3].fetch_add(ns, Relaxed);
         let old = RECORDING.load(Relaxed);
         RECORDING.store(if old == 0 { ns } else { (old * 31 + ns) / 32 }, Relaxed);
-        Ok(Many { before: self.before, now: self.now, n: self.n, far: self.far, blocks: std::mem::take(&mut self.blocks), numbers, bytes: self.bytes, piece, each, moment, told })
+        Ok(Many { before: self.before, now: self.now, n: self.n, far: self.far, blocks: std::mem::take(&mut self.blocks), numbers, bytes: self.bytes, piece, each, moment, told, shifts: upscaling::shifts(l, self.n) })
     }
 
     /// Records it as it was written down.
@@ -1320,7 +1339,7 @@ impl Pictures {
             l.rec.again(&shade.log, &Call::Draw(*d), &mut lists, &mut |_, _| true);
         }
         for c in &self.log.calls {
-            l.rec.again(&self.log, c, &mut lists, &mut |_, _| true);
+            l.rec.again(&self.log, c, &mut lists, &mut |c, mut a| shifted(c, &self.log, &mut a));
         }
         (l.between.shade, l.between.lists) = (shade, lists);
     }
@@ -1333,9 +1352,13 @@ impl Pictures {
 }
 
 impl Many {
-    /// Picture `i` (from 1 on) goes to the card next: its numbers, and what brings them to where the programs read them.
-    pub fn tell(&self, i: u32, c: &mut gpu::Commands) -> Result<(), String> {
-        let m = Moment::new(&self.before, &self.now, i, self.n).ok_or("a camera nobody can look through")?;
+    /// Picture `i` (from 1 on) goes to the card next, to be shown at `at`: its numbers, and what brings them to where the programs read them.
+    pub fn tell(&self, i: u32, at: Instant, c: &mut gpu::Commands) -> Result<(), String> {
+        let jitter = self.shifts.get(i as usize - 1).copied().unwrap_or((0.0, 0.0));
+        *upscaling::PICTURE.lock() = (!self.shifts.is_empty()).then(|| upscaling::Picture { jitter, view: self.view(i), at });
+        let (w, h) = crate::sizes::scene_size();
+        let shift = (2.0 * jitter.0 as f64 / w.max(1) as f64, -2.0 * jitter.1 as f64 / h.max(1) as f64);
+        let m = Moment::new(&self.before, &self.now, i, self.n, shift).ok_or("a camera nobody can look through")?;
         let numbers = between::numbers(m.part, m.old, self.far, &m.is_eye).ok_or("a camera nobody can look through")?;
         let first = (i - 1) * self.each;
         // SAFETY: a picture's part of the memory asked for in `record`, which nobody else writes.

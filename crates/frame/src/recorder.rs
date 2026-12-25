@@ -6,7 +6,7 @@ use crate::say as log;
 use crate::order::{Step, Touch};
 use crate::programs::{Kept, Look, Plain, PipelineKey, Program};
 use crate::resource::{Resource, TextureDesc};
-use crate::tape::{Amount, Bound, CONSTANTS, Dispatched, Drawn, Event, Late, Memory, PassDone, Start, Tape, Target, Targets, VERTICES, Work};
+use crate::tape::{Amount, Bound, CONSTANTS, Dispatched, Drawn, Each, Event, Late, Memory, PassDone, Start, Tape, Target, Targets, VERTICES, Work};
 use gpu::{Access, Blend, Format, RasterState, Rect, Region, Topology, Use, VertexLayout, View, Viewport, stages};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -60,6 +60,8 @@ pub struct Draw<'a> {
     pub first_instance: u32,
     /// Arguments in a buffer instead.
     pub indirect: Option<(&'static Resource, u32)>,
+    /// For its maker, when it is recorded again (`Drew::mark`).
+    pub mark: bool,
 }
 
 /// The pass under way.
@@ -753,6 +755,20 @@ impl Recorder {
     pub fn other(&mut self, uses: &[(&'static Resource, Access)], f: impl FnOnce(&mut gpu::Commands) + Send + 'static) {
         let l: Vec<Touch> = uses.iter().map(|u| whole(u.0, u.1)).collect();
         self.work(Work::Other(Box::new(f)), &l);
+    }
+
+    /// The same for work that is recorded anew each time the tape runs, and told which time that is.
+    pub fn each(&mut self, uses: &[(&'static Resource, Access)], f: Each) {
+        if let Some(k) = self.keep {
+            self.log.each(uses, &f);
+            if k == Keep::Only {
+                return;
+            }
+        }
+        let l: Vec<Touch> = uses.iter().map(|u| whole(u.0, u.1)).collect();
+        self.stop();
+        self.work(Work::Each(f), &l);
+        self.stop();
     }
 
     /// Everything that comes after stands in steps of its own: nothing is put in front of what is recorded so far.

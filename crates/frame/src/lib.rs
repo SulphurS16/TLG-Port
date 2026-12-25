@@ -26,7 +26,7 @@ pub use log::{Again, Call, Dispatched, Drew, Keep, Log};
 pub use programs::{Helpers, Plain, Program};
 pub use recorder::{Draw, Piece, Recorder, Uses};
 pub use resource::{BufferDesc, Cpu, Resource, TextureDesc, ViewKey, bind};
-pub use tape::{Bound, CONSTANTS, KINDS, Memory, Tape, Target, Targets, VERTICES};
+pub use tape::{Bound, CONSTANTS, Each, KINDS, Memory, Tape, Target, Targets, VERTICES};
 
 pub(crate) fn say(level: u8, text: &str) {
     gpu::say(level, text);
