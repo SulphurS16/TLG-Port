@@ -306,12 +306,13 @@ fn advance_jitter(frame: u32, ratio: f32) {
 
 // --- In the frame --------------------------------------------------------------------------------------------------------------------
 
-/// A draw into the scene's surfaces (five or more, the last one motion): whose motion and depth they are, and by what camera (`slots`: its vertex
+/// The scene of the frame under way has begun.
+pub fn begun(l: &Layer) -> bool {
+    l.upscaling.scenes[0].is_some_and(|s| s.frame == l.frame)
+}
+/// The first draw into the scene's surfaces (five or more, the last one motion): whose motion and depth they are, and by what camera (`slots`: its vertex
 /// program's).
 pub fn surfaces(l: &mut Layer, motion: &'static Resource, depth: &'static Resource, slots: &js::Slots) {
-    if l.upscaling.scenes[0].is_some_and(|s| s.frame == l.frame) || motion.texture.is_none_or(|t| t.format.0 != 34) {
-        return;
-    }
     let b = crate::sizes::JITTER.load(Relaxed);
     let jitter = if b == 0 { (0.0, 0.0) } else { (f32::from_bits((b >> 32) as u32), f32::from_bits(b as u32)) };
     l.upscaling.scenes = [Some(Scene { frame: l.frame, motion, depth, jitter, at: Instant::now(), view: View::of(slots) }), l.upscaling.scenes[0]];
@@ -329,6 +330,13 @@ pub fn before(l: &Layer) -> Option<[&'static Resource; 2]> {
 /// The same of this frame's own, if it has been drawn.
 pub fn drawn(l: &Layer) -> Option<[&'static Resource; 2]> {
     l.upscaling.scenes[0].filter(|s| s.frame == l.frame).map(|s| [s.depth, s.motion])
+}
+
+/// The cameras of this frame's scene and of the one of the frame before.
+pub fn views(l: &Layer) -> Option<(View, View)> {
+    let [a, b] = &l.upscaling.scenes;
+    let (a, b) = (a.as_ref()?, b.as_ref()?);
+    if a.frame == l.frame && b.frame + 1 == a.frame { Some((a.view?, b.view?)) } else { None }
 }
 
 /// The motion of the scene whose picture this frame finishes, and its camera.

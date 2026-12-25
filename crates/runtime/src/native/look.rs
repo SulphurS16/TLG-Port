@@ -204,6 +204,9 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
         let l: Vec<String> = super::flow::TIMES.iter().zip(super::flow::TIME_NAMES).map(|(t, name)| format!("{name} {:.2}", t.0.swap(0, Relaxed) as f64 / 1e6 / t.1.swap(0, Relaxed).max(1) as f64)).collect();
         log(0, &format!("milliseconds each: {}", l.join(", ")));
     }
+    if let Some(b) = super::between::status() {
+        log(0, &b);
+    }
     *g = Some(Last { at: std::time::Instant::now(), frames, counts: c, ns });
 }
 

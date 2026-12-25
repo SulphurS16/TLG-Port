@@ -3,7 +3,7 @@
 //! drawn costs no more than the next, unless it comes before the helpers got there.
 
 use crate::device::Device;
-use crate::log;
+use crate::say as log;
 use gpu::{Blend, Format, Part, Pipeline, PipelineDesc, Topology, VertexLayout};
 use parking_lot::{Condvar, Mutex, RwLock};
 use shaders::{Options, Shader, Stage};

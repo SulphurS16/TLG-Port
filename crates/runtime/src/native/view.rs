@@ -4,9 +4,10 @@
 use super::js::{self, Slots};
 use super::patch::rd;
 
-/// Its fields that count here, by their places: WorldToScreen, WorldToCamera, CameraPosition, CameraDirection. Matrices are for columns, row by row.
+/// Its fields that count here, by their places: WorldToScreen, WorldToCamera, CameraToScreen, CameraPosition, CameraDirection. Matrices are for points as rows in front of them.
 const TO_SCREEN: u64 = 0x10;
 const TO_CAMERA: u64 = 0x50;
+const TO_PICTURE: u64 = 0x90;
 const POSITION: u64 = 0x150;
 const DIRECTION: u64 = 0x160;
 
@@ -14,6 +15,8 @@ const DIRECTION: u64 = 0x160;
 pub struct View {
     pub to_screen: [[f32; 4]; 4],
     pub to_camera: [[f32; 4]; 4],
+    /// From the camera to the screen.
+    pub to_picture: [[f32; 4]; 4],
     pub at: [f32; 3],
     pub direction: [f32; 3],
 }
@@ -28,7 +31,7 @@ impl View {
                 return None;
             }
             let c = js::contents(js::Obj(o));
-            View { to_screen: rd(c + TO_SCREEN), to_camera: rd(c + TO_CAMERA), at: rd(c + POSITION), direction: rd(c + DIRECTION) }
+            View { to_screen: rd(c + TO_SCREEN), to_camera: rd(c + TO_CAMERA), to_picture: rd(c + TO_PICTURE), at: rd(c + POSITION), direction: rd(c + DIRECTION) }
         };
         let l = v.direction.iter().map(|x| x * x).sum::<f32>();
         (v.at.iter().all(|x| x.is_finite()) && (0.9..1.1).contains(&l)).then_some(v)
@@ -55,7 +58,7 @@ mod tests {
 
     fn looking(yaw: f32, at: [f32; 3]) -> View {
         let (s, c) = yaw.to_radians().sin_cos();
-        View { to_screen: [[0.0; 4]; 4], to_camera: [[c, 0.0, s, 0.0], [0.0, 1.0, 0.0, 0.0], [-s, 0.0, c, 0.0], [0.0, 0.0, 0.0, 1.0]], at, direction: [s, 0.0, c] }
+        View { to_screen: [[0.0; 4]; 4], to_picture: [[0.0; 4]; 4], to_camera: [[c, 0.0, s, 0.0], [0.0, 1.0, 0.0, 0.0], [-s, 0.0, c, 0.0], [0.0, 0.0, 0.0, 1.0]], at, direction: [s, 0.0, c] }
     }
 
     #[test]

@@ -27,6 +27,14 @@ impl Bound {
     pub fn new(buffer: &Buffer, offset: u32, size: u32) -> Bound {
         Bound { buffer, offset, size }
     }
+    /// The same place, for as many bytes as another part had.
+    pub fn sized(self, size: u32) -> Bound {
+        Bound { size, ..self }
+    }
+    /// Where it is, for tables.
+    pub fn key(&self) -> (usize, u32) {
+        (self.buffer as usize, self.offset)
+    }
     pub(crate) fn get(&self) -> Option<&Buffer> {
         // SAFETY: kept by the device for as long as a tape can name it.
         unsafe { self.buffer.as_ref() }
@@ -160,13 +168,38 @@ pub struct Tape {
     pub(crate) beside: bool,
     /// Its number among those that name things (`Device::bury`); 0: nothing is in it yet.
     pub(crate) number: u64,
+    /// Numbers of the same kind that end with its own (`Memory`).
+    pub(crate) holds: Vec<u64>,
 }
 // SAFETY: the addresses in it are kept until it has run. While it is run, several threads only read it (its pieces of work are
 // taken out before that, and handed out one by one).
 unsafe impl Send for Tape {}
 unsafe impl Sync for Tape {}
 
+/// What several tapes in a row name: pieces of the frame's memory, and whatever is let go from when this was begun (`Recorder::hold`). It has to be given to the last of
+/// them.
+#[must_use]
+pub struct Memory {
+    chunks: Vec<u32>,
+    pub(crate) hold: u64,
+}
+
+impl Memory {
+    pub(crate) fn new(hold: u64) -> Memory {
+        Memory { chunks: Vec::new(), hold }
+    }
+}
+
 impl Tape {
+    /// The frame's memory it holds, for tapes that are run after it and name it too.
+    pub fn lend_memory(&mut self, m: &mut Memory) {
+        m.chunks.append(&mut self.chunks);
+    }
+    /// It goes when this tape has run.
+    pub fn give_memory(&mut self, m: Memory) {
+        self.chunks.extend(m.chunks);
+        self.holds.push(m.hold);
+    }
     pub(crate) fn clear(&mut self) {
         self.order.steps.clear();
         self.draws.clear();

@@ -147,6 +147,8 @@ pub struct Copied {
     pub frame: u64,
     pub version: u64,
     pub at: Bound,
+    /// Its numbers are noted for the pictures between (`between`).
+    pub noted: bool,
     /// Where the engine was told to write its next contents, which isn't where its descriptor points, and the version that was for.
     pub mapped: (u64, u64),
 }
@@ -344,6 +346,8 @@ pub struct Coded {
     /// Its blocks of constants with numbers that count by the frame, by slot, and such numbers of its own (`told`).
     pub told: Vec<(u8, &'static super::told::Block)>,
     pub numbers: &'static [shaders::Number],
+    /// What it is to the pictures between two frames.
+    pub part: super::between::Part,
     forms: Mutex<Vec<((u128, u16), &'static Arc<Program>)>>,
     /// The numbers of the samplers that stand in the program itself.
     samplers: OnceLock<Vec<u32>>,
@@ -575,7 +579,7 @@ pub fn sampler(d: &SamplerDesc) -> Result<u32, String> {
 fn buffer(o: Obj) -> Result<Held, String> {
     let desc = js::Resource::of(o).ok_or("a resource of an unknown kind")?;
     let memory = js::memory(o);
-    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) }));
+    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, noted: false, mapped: (0, 0) }));
     let live = desc.usage == usage::DYNAMIC && desc.bind == bind::SHADER;
     let later = desc.misc & usage::MISC_LATER != 0;
     let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
@@ -642,7 +646,7 @@ fn texture(o: Obj) -> Result<Held, String> {
     };
     r.name.store(js::memory(o), Relaxed);
     let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
-    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, mapped: (0, 0) }));
+    let copy = [(); 2].map(|_| UnsafeCell::new(Copied { frame: 0, version: 0, at: Bound::NONE, noted: false, mapped: (0, 0) }));
     Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, copy, written: AtomicBool::new(written), filled: AtomicBool::new(!later || drawn), live: None, reads, given: Default::default() })
 }
 
@@ -721,7 +725,8 @@ fn program(o: Obj) -> Result<Coded, String> {
     let told = super::told::blocks(file);
     let numbers = super::told::numbers(&told);
     let program = d.program(&format!("{stage}_{sum:016x}"), file, shaders::Options { numbers, ..d.options() });
-    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, forms: Mutex::new(Vec::new()), samplers: OnceLock::new() })
+    let part = super::between::Part::of(file, stage == "vs");
+    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, part, forms: Mutex::new(Vec::new()), samplers: OnceLock::new() })
 }
 
 /// What a program's file is called in notes; tools find its real name by it (`re/names.py`).

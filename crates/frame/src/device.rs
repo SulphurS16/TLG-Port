@@ -121,6 +121,7 @@ impl Device {
         if t.number != 0 {
             self.graveyard.end(std::mem::take(&mut t.number));
         }
+        t.holds.drain(..).for_each(|n| self.graveyard.end(n));
     }
 
     /// `count`: elements appended to it so far, for a buffer that counts them.
@@ -467,7 +468,7 @@ impl Device {
         // (Dropped outside of its lock: what goes may let other things go.)
         let Due { over, lost } = self.graveyard.due(|| [0; 2], [0; 2], std::time::Instant::now());
         if let Some(n) = lost {
-            crate::log(1, &format!("tape {n} wasn't run for half a minute: what was let go since doesn't wait for it any longer"));
+            crate::say(1, &format!("tape {n} wasn't run for half a minute: what was let go since doesn't wait for it any longer"));
         }
         drop(over);
         // Large pieces nobody has wanted for a while are given back.

@@ -7,8 +7,8 @@ use super::js::{Compute, Dimension, Graphics, Obj, Slots};
 use super::patch::{inside, own, rd, within, wr};
 use super::things::{self, Coded, Held, Shown, What};
 use crate::hle::libs::videoout;
-use super::{finishing, flow, frames, js, look, told, upscaling, usable};
-use frame::{Bound, Draw, Program, Recorder, Resource, Targets, Uses, VERTICES, bind};
+use super::{between, finishing, flow, frames, js, look, told, upscaling, usable};
+use frame::{Bound, Draw, Keep, Program, Recorder, Resource, Targets, Uses, VERTICES, bind};
 use gpu::{Format, Region, View};
 use parking_lot::Mutex;
 use shaders::{EntryKind, FIXED_SAMPLERS, region};
@@ -103,6 +103,7 @@ pub struct Layer {
     pub counts: Counts,
     pub upscaling: upscaling::State,
     pub finishing: finishing::State,
+    pub between: between::State,
     /// The dispatch at hand is one the engine waits for at once (only its line says so: ours come in order by what they touch).
     waits: bool,
 }
@@ -149,6 +150,7 @@ pub fn begin(lane: usize, rec: Recorder) {
         counts: Counts::default(),
         upscaling: Default::default(),
         finishing: Default::default(),
+        between: Default::default(),
         waits: false,
     });
 }
@@ -210,7 +212,13 @@ impl Layer {
 
     /// Hands what is recorded so far over, to be run. Returns its number.
     pub fn hand_over(&mut self, after: Option<frames::After>) -> u64 {
-        let n = frames::send(self.lane != 0, self.rec.finish(), after);
+        self.hand_over_as(after, |_| {})
+    }
+    /// The same; `change` has the recording before it goes.
+    pub fn hand_over_as(&mut self, after: Option<frames::After>, change: impl FnOnce(&mut frame::Tape)) -> u64 {
+        let mut tape = self.rec.finish();
+        change(&mut tape);
+        let n = frames::send(self.lane != 0, tape, after);
         debug_assert_eq!(n, self.number);
         self.number = n + 1;
         self.read_back = false;
@@ -234,7 +242,8 @@ impl Layer {
         match &h.reads {
             Some(r) => {
                 self.read_back = true;
-                Some(r.to_write(self.number))
+                // (Of a frame that is written down the last recording does it.)
+                Some(r.to_write(self.number + self.between.ahead()))
             }
             None => h.get(),
         }
@@ -248,8 +257,8 @@ impl Layer {
     }
 
     /// The contents of a buffer of constants as they are now, copied once for each content and recording. `told`: with numbers in it that count by the
-    /// frame.
-    fn constant(&mut self, o: Obj, told: Option<&'static told::Block>) -> Result<Bound, String> {
+    /// frame. `knows`: it has something of the camera or of places.
+    fn constant(&mut self, o: Obj, told: Option<&'static told::Block>, knows: Option<between::Knows>) -> Result<Bound, String> {
         let h = held(o)?;
         let version = js::version(o);
         // SAFETY: only this recording touches it.
@@ -272,7 +281,19 @@ impl Layer {
                 }
             }
             .ok_or("no memory for constants")?;
-            (c.frame, c.version) = (self.number, version);
+            (c.frame, c.version, c.noted) = (self.number, version, false);
+        }
+        if let Some(k) = knows.filter(|_| self.between.on() && !c.noted) {
+            c.noted = true;
+            let from = if c.mapped.0 != 0 && c.mapped.1 == version { c.mapped.0 } else { js::contents(o) };
+            let size = h.desc.width.min(65536) as usize;
+            // SAFETY: as above.
+            unsafe {
+                match told.and_then(|t| t.told(from as *const u8, size)) {
+                    Some(b) => self.between.told(c.at, k, b.as_ptr() as *const u8, size),
+                    None => self.between.told(c.at, k, from as *const u8, size),
+                }
+            }
         }
         Ok(c.at)
     }
@@ -312,6 +333,13 @@ impl Layer {
                     if self.finishing.holding() {
                         self.finishing.names(2 * first + i, v, e.kind);
                     }
+                    if coded.part.may_move(e.slot) && self.between.noting() && matches!(e.kind, EntryKind::Buffer | EntryKind::Texels(_)) {
+                        let format = match (e.kind, v.shows) {
+                            (EntryKind::Texels(_), js::Shows::Buffer { format, .. }) => format,
+                            _ => 0,
+                        };
+                        self.between.reads(2 * first + i, e.slot, format, coded.part.particles(), v);
+                    }
                     if self.trace.is_some() {
                         self.read += &format!(" {}{}={:x}", if writes { 'u' } else { 't' }, e.slot, r.name.load(Relaxed));
                     }
@@ -338,7 +366,7 @@ impl Layer {
                 continue;
             }
             let o = bound(s.constants, c.slot).ok_or_else(|| format!("{}: no constants in slot {}", p.name, c.slot))?;
-            let at = self.constant(o, coded.told.iter().find(|t| t.0 == c.slot).map(|t| t.1))?;
+            let at = self.constant(o, coded.told.iter().find(|t| t.0 == c.slot).map(|t| t.1), coded.part.knows.iter().find(|k| k.0 == c.slot).map(|k| k.1))?;
             if self.trace.is_some() {
                 let h = held(o)?;
                 // SAFETY: only this recording touches it; the engine's memory for this buffer.
@@ -382,7 +410,25 @@ impl Layer {
     }
 
     fn draw(&mut self, c: Graphics, amount: Amount) -> Result<(), String> {
+        if !upscaling::begun(self) {
+            if let Some((motion, depth)) = surfaces(&c) {
+                upscaling::surfaces(self, motion, depth, &c.slots(0));
+                if self.between.on() {
+                    between::scene_begins(self);
+                }
+            }
+        }
         self.fresh();
+        // (Into a shadow map, before the scene.)
+        let map = if self.between.on() && !self.between.writing() && c.targets().iter().all(|t| t.is_none()) {
+            c.depth_target().and_then(|o| match &things::of(o).what {
+                What::Target(t, ..) => Some(t.resource),
+                _ => None,
+            })
+        } else {
+            None
+        };
+        self.between.begins_draw(map.is_some());
         let vertex = self.gather(&c.slots(0), coded(c.vertex().ok_or("no vertex program")?)?)?;
         let mut role = upscaling::Role::Any;
         let pixel = match c.pixel() {
@@ -485,9 +531,6 @@ impl Layer {
             let size = targets.colors[0].map_or([1; 3], |t| t.resource.texture.map_or([1; 3], |x| x.size(0)));
             (viewport, scissor) = interface(viewport, scissor, size[0] as f32, size[1] as f32);
         }
-        if let (Some(m), Some(z), true) = (targets.colors[4..].iter().flatten().last(), targets.depth, targets.colors[4].is_some()) {
-            upscaling::surfaces(self, m.resource, z.resource, &c.slots(0));
-        }
         if role == upscaling::Role::Sprite && targets.depth.is_none() {
             if let (Some(t), Some(p)) = (targets.colors[0], upscaling::first_texture(c.slots(1).resources, 0)) {
                 if videoout::is_display_buffer(t.resource.name.load(Relaxed)) && upscaling::scales(self, p, t.resource) {
@@ -506,6 +549,11 @@ impl Layer {
             format!("draw {} {} {count}x{instances} from {first} base {base}{} to {} view {}x{} reads{}", vertex.name, pixel.map_or("-", |p| &p.name), if indirect.is_some() { " indirect" } else { "" }, t.join(" "), viewport.width, viewport.height, l.read)
         });
         self.counts.draws += 1;
+        if let Some(m) = map {
+            between::shadow_begins(self, m);
+        } else if self.between.on() && !self.between.writing() && self.between.shaded(&self.uses) {
+            between::shadows_now(self);
+        }
         self.rec.draw(&Draw {
             vertex,
             pixel,
@@ -533,11 +581,30 @@ impl Layer {
             first_instance: 0,
             indirect,
         });
+        if self.between.noting() {
+            let n = self.rec.log().draws.len() as u32 - 1;
+            self.between.drew(n);
+            if map.is_some() {
+                self.rec.keep(None);
+            }
+        }
         Ok(())
     }
 
     fn dispatch(&mut self, s: Slots, program: Option<Obj>, groups: [u32; 3], indirect: Option<(Obj, u32)>) -> Result<(), String> {
         let coded = coded(program.ok_or("no program")?)?;
+        // (What goes on once a frame is done with the engine's part, not with each picture.)
+        let aside = coded.part.once && self.between.writing();
+        if aside {
+            self.rec.keep(None);
+        }
+        let r = self.dispatch_as(s, coded, groups, indirect);
+        if aside {
+            self.rec.keep(Some(Keep::Only));
+        }
+        r
+    }
+    fn dispatch_as(&mut self, s: Slots, coded: &'static Coded, groups: [u32; 3], indirect: Option<(Obj, u32)>) -> Result<(), String> {
         if coded.role == upscaling::Role::Brightness {
             if let Some(light) = upscaling::first_texture(s.resources, 0) {
                 if !finishing::begins(self, light) {
@@ -573,7 +640,27 @@ impl Layer {
             (self.constants, self.uses) = (constants, uses);
             return Ok(());
         }
+        if self.between.on() && !self.between.writing() && self.between.shaded(&self.uses) {
+            between::shadows_now(self);
+        }
         self.rec.dispatch(p, &self.words, &self.constants, &self.uses, groups, indirect);
+        if self.between.on() {
+            if coded.part.feathers {
+                if let Ok(v) = shown(s.writable, 0) {
+                    self.between.moved_feathers(v.resource());
+                }
+            }
+            if let Some((corners, world)) = coded.part.corners {
+                if let Ok(v) = shown(s.writable, corners) {
+                    let world = world.and_then(|w| shown(s.writable, w).ok()).map(|v| v.resource());
+                    self.between.wrote(v.resource(), world, self.frame);
+                }
+            }
+            if coded.part.history && self.between.writing() {
+                let n = self.rec.log().dispatches.len() as u32 - 1;
+                self.between.goes_on(n);
+            }
+        }
         Ok(())
     }
 
@@ -685,7 +772,7 @@ impl Layer {
                     Ok(())
                 }
                 None => {
-                    let c = self.constant(from, None)?;
+                    let c = self.constant(from, None, None)?;
                     self.rec.fill_buffer(x, 0, c);
                     Ok(())
                 }
@@ -762,6 +849,19 @@ impl Layer {
         }
         Ok(())
     }
+}
+
+/// The scene's surfaces, if a draw goes into them: five targets or more, the last one how points moved, and depth.
+fn surfaces(c: &Graphics) -> Option<(&'static Resource, &'static Resource)> {
+    let l = c.targets();
+    l[4]?;
+    let target = |o: Obj| match &things::of(o).what {
+        What::Target(t, ..) => Some(t.resource),
+        _ => None,
+    };
+    let motion = l[4..].iter().flatten().filter_map(|o| target(*o)).last()?;
+    motion.texture.filter(|t| t.format.0 == 34)?;
+    Some((motion, target(c.depth_target()?)?))
 }
 
 /// The game's interface (menus, prompts, subtitles) is lists of triangles drawn over the finished picture. It goes into an area of its

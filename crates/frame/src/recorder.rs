@@ -1,11 +1,12 @@
 //! The recording of a frame, by one thread.
 
 use crate::device::{CHUNK, Device};
-use crate::log;
+use crate::log::{Call, Keep, Log};
+use crate::say as log;
 use crate::order::{Step, Touch};
 use crate::programs::{Kept, Look, Plain, PipelineKey, Program};
 use crate::resource::{Resource, TextureDesc};
-use crate::tape::{Amount, Bound, CONSTANTS, Dispatched, Drawn, Event, Late, PassDone, Start, Tape, Target, Targets, VERTICES, Work};
+use crate::tape::{Amount, Bound, CONSTANTS, Dispatched, Drawn, Event, Late, Memory, PassDone, Start, Tape, Target, Targets, VERTICES, Work};
 use gpu::{Access, Blend, Format, RasterState, Rect, Region, Topology, Use, VertexLayout, View, Viewport, stages};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -114,6 +115,8 @@ pub struct Recorder {
     counting: bool,
     touches: Vec<Touch>,
     said: HashMap<String, u32>,
+    pub(crate) log: Log,
+    pub(crate) keep: Option<Keep>,
     /// Names for whatever follows are wanted, for frame debuggers and traces.
     pub named: bool,
 }
@@ -140,6 +143,8 @@ impl Recorder {
             counting: false,
             touches: Vec::new(),
             said: HashMap::new(),
+            log: Log::default(),
+            keep: None,
             named: false,
         };
         r.tape.order.begin(1);
@@ -163,6 +168,11 @@ impl Recorder {
         if matches!(*n, 1 | 100 | 10000) {
             log(1, &format!("{what} ({n} times)"));
         }
+    }
+
+    /// Whatever is let go from here on waits until the tape has run that this is given to.
+    pub fn hold(&self) -> Memory {
+        Memory::new(self.dev.begun())
     }
 
     /// Ends the frame: the tape, to be run.
@@ -255,6 +265,12 @@ impl Recorder {
 
     /// Clears of targets and of depth are held back until something is drawn to them, and are then how that begins.
     pub fn clear(&mut self, target: Target, color: Option<[f32; 4]>, depth: Option<f32>, stencil: Option<u8>) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::Clear { target, color, depth, stencil });
+            if k == Keep::Only {
+                return;
+            }
+        }
         self.names();
         if let Some(p) = &self.pass {
             let v = target.view as *const View as usize;
@@ -272,6 +288,11 @@ impl Recorder {
             return;
         }
         self.clears.push(Clear { target, color, depth, stencil });
+    }
+
+    /// Of the clears that are held back those that fit, as calls: they are for what is recorded next, wherever that goes.
+    pub fn take_clears(&mut self, fits: impl Fn(&Target) -> bool) -> Vec<Call> {
+        self.clears.extract_if(.., |c| fits(&c.target)).map(|c| Call::Clear { target: c.target, color: c.color, depth: c.depth, stencil: c.stencil }).collect()
     }
 
     fn begin_pass(&mut self, t: &Targets, name: u64, depth: Access, viewport: Option<&Viewport>) {
@@ -317,6 +338,12 @@ impl Recorder {
     // --- Drawing ------------------------------------------------------------------------------------------------------
 
     pub fn draw(&mut self, d: &Draw) {
+        if let Some(k) = self.keep {
+            self.log.draw(d);
+            if k == Keep::Only {
+                return;
+            }
+        }
         if d.indirect.is_none() && (d.count == 0 || d.instances == 0) || !d.vertex.usable() || d.pixel.is_some_and(|p| !p.usable()) {
             return;
         }
@@ -536,6 +563,12 @@ impl Recorder {
 
     /// A dispatch, of so many groups or of as many as a buffer says.
     pub fn dispatch(&mut self, program: &'static Arc<Program>, words: &[u32; 32], constants: &[Bound], uses: &[Uses], groups: [u32; 3], indirect: Option<(&'static Resource, u32)>) {
+        if let Some(k) = self.keep {
+            self.log.dispatch(program, words, constants, uses, groups, indirect);
+            if k == Keep::Only {
+                return;
+            }
+        }
         if indirect.is_none() && groups.contains(&0) || !program.usable() {
             return;
         }
@@ -583,6 +616,12 @@ impl Recorder {
 
     /// New contents for part of a buffer, from the frame's memory.
     pub fn fill_buffer(&mut self, to: &'static Resource, offset: u32, from: Bound) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::FillBuffer { to, offset, from });
+            if k == Keep::Only {
+                return;
+            }
+        }
         let from = Bound { size: from.size & !3, ..from };
         if from.size == 0 {
             return;
@@ -593,6 +632,12 @@ impl Recorder {
     }
 
     pub fn copy_buffer(&mut self, to: &'static Resource, offset: u32, from: &'static Resource, at: u32, size: u32) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::CopyBuffer { to, offset, from, at, size });
+            if k == Keep::Only {
+                return;
+            }
+        }
         if std::ptr::eq(to, from) {
             return self.say("a copy within one buffer");
         }
@@ -604,6 +649,12 @@ impl Recorder {
 
     /// Words of the same value.
     pub fn fill(&mut self, to: &'static Resource, word: u32) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::Fill { to, word });
+            if k == Keep::Only {
+                return;
+            }
+        }
         let size = to.raw_buffer().map_or(0, |b| b.size as u32);
         if let Some(b) = self.buffer_at(to, 0, size) {
             self.work(Work::Fill { to: b, word }, &[whole(to, Access::CopyTo)]);
@@ -612,6 +663,12 @@ impl Recorder {
 
     /// The number of elements appended to a buffer: set, or copied into another buffer.
     pub fn set_counter(&mut self, of: &'static Resource, n: u32) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::SetCounter { of, n });
+            if k == Keep::Only {
+                return;
+            }
+        }
         let Some(c) = &of.counter else { return };
         let Some(p) = self.memory(4, 16) else { return };
         // SAFETY: four bytes, as asked for.
@@ -619,6 +676,12 @@ impl Recorder {
         self.work(Work::CopyBuffer { from: p.at, to: Bound::new(c, 0, 4) }, &[whole(of, Access::CopyTo)]);
     }
     pub fn copy_counter(&mut self, to: &'static Resource, offset: u32, of: &'static Resource) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::CopyCounter { to, offset, of });
+            if k == Keep::Only {
+                return;
+            }
+        }
         let Some(c) = &of.counter else { return self.say("the count of a buffer that has none") };
         if let Some(b) = self.buffer_at(to, offset, 4) {
             self.work(Work::CopyBuffer { from: Bound::new(c, 0, 4), to: b }, &[whole(of, Access::CopyFrom), whole(to, Access::CopyTo)]);
@@ -627,20 +690,44 @@ impl Recorder {
 
     /// Rows of the frame's memory into a box of an image. `row`: texels from row to row, `rows`: rows from slice to slice; 0: tight.
     pub fn fill_image(&mut self, to: &'static Resource, g: Region, from: Bound, row: u32, rows: u32) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::FillImage { to, g, from, row, rows });
+            if k == Keep::Only {
+                return;
+            }
+        }
         self.work(Work::ToImage { from, row, rows, to, region: g, stencil: false }, &[level(to, g.mip, Access::CopyTo)]);
     }
     pub fn buffer_to_image(&mut self, to: &'static Resource, g: Region, from: &'static Resource, offset: u32, row: u32, rows: u32) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::BufferToImage { to, g, from, offset, row, rows });
+            if k == Keep::Only {
+                return;
+            }
+        }
         let Some(b) = from.raw_buffer() else { return };
         self.work(Work::ToImage { from: Bound::new(b, offset, b.size as u32 - offset), row, rows, to, region: g, stencil: false }, &[whole(from, Access::CopyFrom), level(to, g.mip, Access::CopyTo)]);
     }
     /// A box of an image into a buffer, as tight rows.
     pub fn image_to_buffer(&mut self, to: &'static Resource, offset: u32, from: &'static Resource, g: Region, stencil: bool) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::ImageToBuffer { to, offset, from, g, stencil });
+            if k == Keep::Only {
+                return;
+            }
+        }
         let Some(b) = to.raw_buffer() else { return };
         self.work(Work::FromImage { from, region: g, to: Bound::new(b, offset, b.size as u32 - offset), stencil }, &[level(from, g.mip, Access::CopyFrom), whole(to, Access::CopyTo)]);
     }
 
     /// A box of one image into another of the same size.
     pub fn copy_image(&mut self, to: &'static Resource, b: Region, from: &'static Resource, a: Region) {
+        if let Some(k) = self.keep {
+            self.log.calls.push(Call::CopyImage { to, b, from, a });
+            if k == Keep::Only {
+                return;
+            }
+        }
         if std::ptr::eq(to, from) && a.mip == b.mip {
             return self.say("a copy within one level of an image");
         }

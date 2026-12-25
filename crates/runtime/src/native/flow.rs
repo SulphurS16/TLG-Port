@@ -3,7 +3,7 @@
 
 use super::layer::{self, Counts};
 use super::patch::{base, rd, wr};
-use super::{device, frames, look, screen, things, watching};
+use super::{between, device, frames, look, screen, things, watching};
 use crate::pacing::{self, FRAMES};
 use gpu::Access;
 use parking_lot::{Condvar, Mutex};
@@ -122,15 +122,19 @@ pub fn begins() {
 /// How late a frame may be and still keep the limit's even steps (the next one then comes that much sooner).
 const LATE: Duration = Duration::from_millis(4);
 
-/// When the frame that is finished now is to be shown, by the limit in force.
-fn due(f: &mut Flow, now: Instant) -> Instant {
+/// When the pictures of the frame that is finished now are to be shown, by the limit in force: the first one, and the time from one to the next. `apart`: that time without
+/// a limit, for so many pictures.
+fn due(f: &mut Flow, now: Instant, pictures: u32, apart: Duration) -> (Instant, Duration) {
     let step = pacing::frame_interval();
     let at = f.next.filter(|t| *t > now).unwrap_or(now);
-    f.next = Some(match f.next {
+    let next = match f.next {
         Some(t) if now < t + LATE => t + step,
         _ => now + step,
-    });
-    at
+    };
+    let even = step / pictures;
+    let apart = if apart < even + even / 25 { even } else { apart };
+    f.next = Some(if pictures > 1 { next.max(at + apart * pictures) } else { next });
+    (at, apart)
 }
 
 /// The engine's frame is recorded (on its render thread).
@@ -147,50 +151,83 @@ pub fn present(renderer: u64, scene: u64) {
     let hdr = screen::is_hdr(renderer);
     let t0 = Instant::now();
     let mut f = FLOW.lock();
-    let at = due(&mut f, t0);
     let dump = look::DUMP.lock().take();
     let beside = layer::with_beside(|l| (l.counts, l.trace.take())).unwrap_or_default();
-    let handed: Option<(u64, (usize, usize, usize, usize), Counts)> = layer::with(|l| {
+    // (When its first picture is due; the number of its last recording; what that was made of.)
+    let handed: Option<(Instant, u64, (usize, usize, usize, usize), Counts)> = layer::with(|l| {
         super::finishing::give(l);
-        let shots = picture.map_or(Vec::new(), |r| screen::shots(l, r, hdr));
-        let taken = dump.map(|(name, ..)| (look::take(l), name));
-        // (For the watch over the pictures: how the points of this one moved.)
-        let (motion, view) = if watching::on() { super::upscaling::motion(l).unzip() } else { (None, None) };
-        let view = view.flatten();
-        if let Some(r) = picture {
-            let mut uses = vec![(r, Access::CopyFrom)];
-            uses.extend(motion.map(|m| (m, Access::Read)));
-            l.rec.other(&uses, |_| {});
+        let pictures = between::frame_ends(l);
+        let many = pictures.as_ref().map_or(1, |p| p.n);
+        let (first, apart) = due(&mut f, t0, many, Duration::from_secs_f64(pictures.as_ref().map_or(0.0, |p| p.apart)));
+        // What all of them name goes when the last one has run.
+        let mut hold = between::hold(l);
+        if pictures.is_some() {
+            // (What the engine did before its scene.)
+            l.hand_over_as(None, |t| hold.iter_mut().for_each(|h| t.lend_memory(h)));
         }
-        let (counts, mut lines, frame) = (l.counts.and(&beside.0), l.next_trace(), l.frame);
-        if let (Some(l), Some(b)) = (&mut lines, beside.1) {
-            l.extend(b.into_iter().map(|x| format!("{x} [beside]")));
+        let (mut n, mut steps) = (0, Default::default());
+        let mut counts = l.counts;
+        for i in 1..=many {
+            if let Some(p) = &pictures {
+                p.record(l, i);
+            }
+            let (last, at) = (i == many, first + apart * (i - 1));
+            let shots = picture.map_or(Vec::new(), |r| screen::shots(l, r, hdr));
+            // (For the watch over the pictures: how the points of this one moved.)
+            let (motion, mut view) = if watching::on() { super::upscaling::motion(l).unzip() } else { (None, None) };
+            if let Some(p) = pictures.as_ref().filter(|_| view.is_some()) {
+                view = Some(p.view(i));
+            }
+            let (view, between) = (view.flatten(), (!last).then_some(i as f32 / many as f32));
+            if let Some(r) = picture {
+                let mut uses = vec![(r, Access::CopyFrom)];
+                uses.extend(motion.map(|m| (m, Access::Read)));
+                l.rec.other(&uses, |_| {});
+            }
+            let mut told = None;
+            if last {
+                let taken = dump.as_ref().map(|(name, ..)| (look::take(l), name.clone()));
+                counts = l.counts.and(&beside.0);
+                let mut lines = l.next_trace();
+                if let (Some(l), Some(b)) = (&mut lines, &beside.1) {
+                    l.extend(b.iter().map(|x| format!("{x} [beside]")));
+                }
+                told = Some((taken, lines, l.frame));
+                l.frame += 1;
+                super::upscaling::next_frame(l, hdr);
+            }
+            steps = l.rec.counts();
+            let hold = if last { hold.take() } else { None };
+            let after = move |submission| {
+                screen::write(shots, submission);
+                if let Some((taken, lines, frame)) = told {
+                    if let Some(lines) = lines {
+                        look::trace(lines, frame, taken.as_ref().map(|t| t.1.as_str()));
+                    }
+                    if let Some((shots, name)) = taken {
+                        device().gpu.wait(submission);
+                        look::write(shots, &name);
+                    }
+                }
+                if let Some(p) = picture {
+                    watching::shown(p, motion, between, view);
+                }
+                shown(picture, hdr, at, t0);
+            };
+            n = l.hand_over_as(Some(Box::new(after)), |t| hold.into_iter().for_each(|h| t.give_memory(h)));
         }
-        l.frame += 1;
-        super::upscaling::next_frame(l, hdr);
-        let steps = l.rec.counts();
-        let n = l.hand_over(Some(Box::new(move |submission| {
-            screen::write(shots, submission);
-            if let Some(lines) = lines {
-                look::trace(lines, frame, taken.as_ref().map(|t| t.1.as_str()));
-            }
-            if let Some((shots, name)) = taken {
-                device().gpu.wait(submission);
-                look::write(shots, &name);
-            }
-            if let Some(p) = picture {
-                watching::shown(p, motion, None, view);
-            }
-            shown(picture, hdr, at, t0);
-        })));
-        (n, steps, counts)
+        if let Some(p) = pictures {
+            p.done(l);
+        }
+        between::frame_begins(l);
+        (first, n, steps, counts)
     });
     if layer::with(|l| l.trace.is_some()).unwrap_or(false) {
         layer::with_beside(|l| l.trace = Some(Vec::new()));
     }
     layer::look_at_met();
     device().end_frame();
-    let Some((n, steps, counts)) = handed else { return };
+    let Some((at, n, steps, counts)) = handed else { return };
     // Two frames are under way at most: one being made into commands and shown, one on the device.
     let [before, last] = f.frames;
     f.frames = [last, n];

@@ -18,6 +18,7 @@ gpu = { path = "../gpu" }
 frame = { path = "../frame" }
 upscale = { path = "../upscale" }
 watch = { path = "../watch" }
+between = { path = "../between" }
 shaders = { path = "../shaders" }
 parking_lot = "0.12"
 smallvec = "1.16"

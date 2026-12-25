@@ -1,0 +1,67 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+// What moved, for another moment: between where it was a frame before and where it is. Three kinds of elements.
+// 0, corners of a mesh, eight words: where (three numbers), two directions packed in bytes with a sign (words 3 and 5, their last byte a hand), three words that go from one
+// thing to another (which picture of a leaf it shows): those of the frame before, up to this frame's own moment.
+// 1, rows of numbers, eight words: twice four, each on its way for itself (what leaves, grass and feathers are placed by).
+// 2, particles, 28 words: where each is, where it was a frame before (its streak: that stays as long as it is), the rest as it is. They know both themselves.
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 3, std430) buffer Words { uint w[]; } buffers[];
+layout(push_constant) uniform Constants {
+    uint before;    // buffers: a frame before, this frame, for the moment
+    uint now;
+    uint to;
+    uint count;     // elements; from bit 30: their kind
+    float part;     // 0 before, 1 now
+    float most;     // what went further than this, squared, was put somewhere else: it stays as it is now
+};
+vec4 row(uint b, uint i) {
+    return vec4(uintBitsToFloat(buffers[b].w[i]), uintBitsToFloat(buffers[b].w[i + 1]), uintBitsToFloat(buffers[b].w[i + 2]), uintBitsToFloat(buffers[b].w[i + 3]));
+}
+void put(uint i, vec3 v) {
+    for (uint k = 0; k < 3; k++) buffers[to].w[i + k] = floatBitsToUint(v[k]);
+}
+void same(uint i, uint n) {
+    for (uint k = i; k < i + n; k++) buffers[to].w[k] = buffers[now].w[k];
+}
+uint direction(uint a, uint b) {
+    vec3 v = mix(unpackSnorm4x8(a).xyz, unpackSnorm4x8(b).xyz, part);
+    float l = dot(v, v);
+    if (a == b || l < 1e-4) return b;
+    return packSnorm4x8(vec4(v * inversesqrt(l), 0.0)) & 0x00FFFFFFu | b & 0xFF000000u;
+}
+void main() {
+    uint i = gl_GlobalInvocationID.x, kind = count >> 30;
+    if (i >= (count & 0x3FFFFFFFu)) return;
+    if (kind == 2) {
+        i *= 28;
+        vec3 b = row(now, i).xyz, a = row(now, i + 3).xyz, d = b - a;
+        same(i, 28);
+        if (dot(d, d) <= most) {
+            put(i, a + d * part);
+            put(i + 3, a - d * (1.0 - part));
+        }
+        return;
+    }
+    i *= 8;
+    if (kind == 1) {
+        for (uint r = i; r < i + 8; r += 4) {
+            vec4 a = row(before, r), b = row(now, r), d = b - a;
+            // (No number, or too far: as it is now.)
+            vec4 p = dot(d, d) <= most ? a + d * part : b;
+            for (uint k = 0; k < 4; k++) buffers[to].w[r + k] = floatBitsToUint(p[k]);
+        }
+        return;
+    }
+    vec3 a = row(before, i).xyz, b = row(now, i).xyz, d = b - a;
+    bool there = dot(d, d) <= most;
+    same(i, 8);
+    if (there) {
+        put(i, a + d * part);
+        buffers[to].w[i + 4] = buffers[before].w[i + 4];
+        buffers[to].w[i + 6] = buffers[before].w[i + 6];
+        buffers[to].w[i + 7] = buffers[before].w[i + 7];
+        buffers[to].w[i + 3] = direction(buffers[before].w[i + 3], buffers[now].w[i + 3]);
+        buffers[to].w[i + 5] = direction(buffers[before].w[i + 5], buffers[now].w[i + 5]);
+    }
+}
