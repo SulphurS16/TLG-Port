@@ -14,6 +14,7 @@ pub mod flow;
 pub mod frames;
 pub mod js;
 pub mod layer;
+pub mod leaves;
 pub mod look;
 pub mod patch;
 pub mod pixels;

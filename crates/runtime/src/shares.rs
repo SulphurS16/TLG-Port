@@ -488,10 +488,7 @@ const PLACES: &[Place] = &[
     // What swings on the processor (`swing`): the share of its speed it keeps, for ours; how fast it is shown.
     Place(0xe69710, 0x0, After, Own(|h, _| FRICTION.set(h.get(X(3))))),
     Place(0xe6a31b, 0x0, After, All(&[(X(1), Takes)])),
-    // Leaves, plants and pieces of cloth of the places (`VertexCluster`): how fast they follow the wind and what pushes them, and come and go.
-    Place(0xd7d916, 0x0, After, All(&[(G(7), Takes)])),
-    Place(0xd7d923, 0x0, After, All(&[(G(2), Takes)])),
-    Place(0xd7d949, 0x0, Before, All(&[(G(7), Takes), (G(2), Takes)])),
+    // Leaves, plants and pieces of cloth of the places (`VertexCluster`): how fast they come and go. (The rest is in `native::leaves`.)
     Place(0xd7d705, 0x0, After, Own(|h, k| h.times(X(1), 14, 0x60, Takes, k))),
     // What moves through grass, feathers and leaves pushes them by its way in a frame (`WindSendExt`).
     Place(0xe5662d, 0x0, Before, All(&[(X(5), Way), (X(6), Way), (X(7), Way), (G(0), Way), (G(1), Way), (G(2), Way)])),

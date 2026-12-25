@@ -143,6 +143,7 @@ pub fn apply(p: &mut Patcher, name: &str) {
         Err(e) => crate::warn!("the game's step: {name}: {e}; its movement stays in whole 1/360 s"),
     }
     crate::shares::patch(p);
+    crate::native::leaves::patch(p);
     let (w, h) = crate::window::render_size();
     // (A picture wider or taller than 16:9: the game's interface keeps a
     // 16:9 area in its middle.)

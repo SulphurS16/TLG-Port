@@ -88,6 +88,25 @@ fn one(p: &mut crate::patch::Patcher, r: &Replace) -> Result<(), String> {
     Ok(())
 }
 
+/// Puts `ours` in place of the game's code from `at` up to `on`, where it goes on: `make` writes what is run there, with the address to go on at. `code` is the
+/// sum of the first bytes that are replaced, as many as `sum` takes. (Nothing may jump into the middle of the first five bytes.)
+pub fn instead(p: &mut crate::patch::Patcher, at: u32, code: u32, on: u32, make: impl FnOnce(&mut iced_x86::code_asm::CodeAssembler, u64) -> Result<(), iced_x86::IcedError>) -> Result<(), String> {
+    let o = at as usize;
+    let have = p.image.get(o..o + CHECKED).map(sum).unwrap_or(0);
+    if have != code {
+        return Err(format!("other code at +{at:#x} ({have:#010x})"));
+    }
+    let to = p.next_trampoline();
+    let mut a = iced_x86::code_asm::CodeAssembler::new(64).map_err(|e| e.to_string())?;
+    make(&mut a, p.base + on as u64).map_err(|e| e.to_string())?;
+    let made = a.assemble(to).map_err(|e| e.to_string())?;
+    p.emit_trampoline(&made).ok_or("no room near the game's code")?;
+    let way = i32::try_from(to as i64 - (p.base as i64 + at as i64 + 5)).map_err(|_| "out of reach")?;
+    p.image[o] = 0xE9;
+    p.image[o + 1..o + 5].copy_from_slice(&way.to_le_bytes());
+    Ok(())
+}
+
 /// The first whole instructions of the function at `ip` (in `code`) that cover a jump (5 bytes), and their length.
 fn prologue(code: &[u8], ip: u64) -> Result<(Vec<iced_x86::Instruction>, usize), String> {
     use iced_x86::{Decoder, DecoderOptions, FlowControl};
@@ -158,8 +177,12 @@ pub fn callers(n: usize) -> Vec<u64> {
     let (from, to) = (base(), base() + CODE);
     let mut here = 0u64;
     let at = &raw mut here as u64;
-    // SAFETY: this thread's own stack, upwards from here.
-    (1..512).map(|i| unsafe { rd::<u64>(at + i * 8) }).filter(|a| (from..to).contains(a)).take(n).map(|a| a - from).collect()
+    let (mut low, mut end) = (0usize, 0usize);
+    // SAFETY: plain call; the game's threads run on stacks of the system's.
+    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(&mut low, &mut end) };
+    let words = (end as u64).saturating_sub(at) / 8;
+    // SAFETY: this thread's own stack, upwards from here to its end.
+    (1..words.min(512)).map(|i| unsafe { rd::<u64>(at + i * 8) }).filter(|a| (from..to).contains(a)).take(n).map(|a| a - from).collect()
 }
 /// The game's code lies before this offset.
 const CODE: u64 = 0x1500000;

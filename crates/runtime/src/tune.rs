@@ -98,8 +98,11 @@ pub const REV_DB: usize = 16;
 /// windows of N seconds of rendered audio, each window's start logged with
 /// its frame in the audio dump (`TLG_REV_AB`, 0).
 pub const REV_AB: usize = 17;
+/// A thread that polls with the engine's 100 us timers tries again after a fraction of a microsecond, then after longer and longer pauses, before it waits for a timer
+/// (`TLG_HRT_FAST`, 1; 0: each poll by a timer): `equeue`, "Poll".
+pub const HRT_FAST: usize = 18;
 
-const TABLE: [(&str, &str, i64); 18] = [
+const TABLE: [(&str, &str, i64); 19] = [
     ("sema_wake", "TLG_SEMA_WAKE", 1),
     ("mutex_spins", "TLG_MUTEX_SPINS", 4000),
     ("kick_wait", "TLG_KICK_WAIT", 100),
@@ -118,6 +121,7 @@ const TABLE: [(&str, &str, i64); 18] = [
     ("ngs2_rev8", "TLG_NGS2_REV8", 3),
     ("rev_db", "TLG_REV_DB", 0),
     ("rev_ab", "TLG_REV_AB", 0),
+    ("hrt_fast", "TLG_HRT_FAST", 1),
 ];
 const UNSET: i64 = i64::MIN;
 static VALUES: [AtomicI64; TABLE.len()] = [const { AtomicI64::new(UNSET) }; TABLE.len()];

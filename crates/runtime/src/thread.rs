@@ -187,6 +187,13 @@ pub fn cpu_report() {
         hrt[1] as f64 / hrt[0].max(1) as f64,
         hrt[2] as f64 / 1e3 / secs
     );
+    let polls: Vec<String> = crate::hle::kernel::equeue::POLLS.iter().map(|p| format!("{:.0}", p.swap(0, Ordering::Relaxed) as f64 / secs)).collect();
+    let mut long: Vec<_> = std::mem::take(&mut *crate::hle::kernel::equeue::LONG.lock()).into_iter().collect();
+    long.sort_by_key(|x| std::cmp::Reverse(x.1));
+    if !long.is_empty() {
+        crate::info!("long waits a second: {}", long.iter().take(12).map(|(at, n)| format!("{:x?} {:.0}", at, *n as f64 / secs)).collect::<Vec<_>>().join(", "));
+    }
+    crate::info!("polls a second by their number in a row, the last by the timer: {}", polls.join(" "));
     *last = Some((std::time::Instant::now(), now.into_iter().map(|(k, v)| (k, v.1)).collect()));
 }
 

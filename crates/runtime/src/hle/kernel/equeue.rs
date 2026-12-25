@@ -172,6 +172,56 @@ pub unsafe fn from_handle<'a>(h: u64) -> Option<&'a Equeue> {
 // before the deadline, then a spin that also notices earlier timers added
 // meanwhile.
 
+//
+// Most of these polls are locks: whoever finds one taken adds a timer, waits for it, deletes it and tries again. (On the PS4 that is how a thread steps back; the lock itself is free
+// after a few microseconds.) So a thread that begins to poll tries again after a fraction of a microsecond, then after longer and longer pauses (`Poll`), without a timer or a call
+// of the system; only what isn't there after some 60 us is waited for by the timer, 100 us at a time as the engine has it.
+
+/// A thread's polling: the timer it has asked for and not waited for yet, when its last poll ended, how many came right after another.
+#[derive(Clone, Copy)]
+struct Poll {
+    queue: u64,
+    ident: u64,
+    udata: u64,
+    ns: u64,
+    ended: u64,
+    row: u32,
+}
+thread_local! {
+    static POLL: std::cell::Cell<Poll> = const { std::cell::Cell::new(Poll { queue: 0, ident: 0, udata: 0, ns: 0, ended: 0, row: 0 }) };
+}
+/// Pauses of the processor before each try, one after another (some 40 ns each on this kind of processor).
+const PAUSES: [u32; 9] = [8, 16, 32, 64, 96, 128, 256, 384, 512];
+/// Ticks of the processor's clock within which a poll counts as the next try of the one before: some 5 us.
+const NEXT: u64 = 20_000;
+/// How many polls ended at each of these tries, the last for those that went to the timer.
+pub static POLLS: [std::sync::atomic::AtomicU64; PAUSES.len() + 1] = [const { std::sync::atomic::AtomicU64::new(0) }; PAUSES.len() + 1];
+
+/// Where the game waits by the timer, by the return address and the one above it (`tune hrt_fast 2`; told by the `cpu` command).
+pub static LONG: Mutex<std::collections::BTreeMap<Vec<u64>, u64>> = Mutex::new(std::collections::BTreeMap::new());
+
+fn quick_polls() -> bool {
+    crate::tune::get(crate::tune::HRT_FAST) != 0
+}
+#[cfg(target_arch = "x86_64")]
+fn ticks() -> u64 {
+    // SAFETY: every x86-64 processor has it.
+    unsafe { core::arch::x86_64::_rdtsc() }
+}
+#[cfg(not(target_arch = "x86_64"))]
+fn ticks() -> u64 {
+    static T: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    T.get_or_init(Instant::now).elapsed().as_nanos() as u64 * 4
+}
+/// The thread's next try, if it is one of the short ones: how many pauses.
+fn try_again(p: &mut Poll) -> Option<u32> {
+    let now = ticks();
+    p.row = if now.wrapping_sub(p.ended) < NEXT { p.row + 1 } else { 0 };
+    let i = (p.row as usize).min(PAUSES.len());
+    POLLS[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    PAUSES.get(i).copied()
+}
+
 struct Timer {
     at: Instant,
     queue: u64,
@@ -200,6 +250,16 @@ fn precise_timers() -> bool {
         1 => true,
         _ => crate::pacing::frame_cap() != crate::config::FrameCap::Game,
     }
+}
+
+/// A one-shot timer of a queue's, for the thread that fires them.
+fn add_timer(q: &Equeue, h: u64, ident: u64, ns: u64, udata: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let timer_gen = TIMER_GEN.fetch_add(1, Relaxed);
+    HRT_STATS[0].fetch_add(1, Relaxed);
+    HRT_STATS[1].fetch_add(ns / 1000, Relaxed);
+    q.add_timed(ident, EVFILT_HRTIMER, EV_ONESHOT, udata, timer_gen);
+    schedule_timer(h, ident, timer_gen, Instant::now() + Duration::from_nanos(ns));
 }
 
 fn schedule_timer(queue: u64, ident: u64, timer_gen: u64, at: Instant) {
@@ -273,6 +333,23 @@ sysv! {
     fn sceKernelWaitEqueue(h: u64, ev: *mut Kevent, num: i32, out: *mut i32, timeout: *const u32) -> i32 {
         let Some(q) = from_handle(h) else { return sce(EBADF) };
         if ev.is_null() || num < 1 { return sce(EINVAL); }
+        let mut p = POLL.get();
+        if p.queue == h {
+            // (Its own timer, which nothing else knows of.)
+            let pauses = try_again(&mut p);
+            p.queue = 0;
+            if let Some(n) = pauses {
+                for _ in 0..n { std::hint::spin_loop(); }
+                *ev = Kevent { ident: p.ident, filter: EVFILT_HRTIMER, flags: EV_ONESHOT, fflags: 0, data: 1, udata: p.udata };
+                if !out.is_null() { *out = 1; }
+                p.ended = ticks();
+                POLL.set(p);
+                return 0;
+            }
+            POLL.set(p);
+            if crate::tune::get(crate::tune::HRT_FAST) == 2 { *LONG.lock().entry(crate::native::patch::callers(3)).or_default() += 1; }
+            add_timer(q, h, p.ident, p.ns, p.udata);
+        }
         let deadline = if timeout.is_null() { None } else { Some(Instant::now() + Duration::from_micros(*timeout as u64)) };
         let buf = std::slice::from_raw_parts_mut(ev, num as usize);
         let me = crate::thread::current().map_or(0, |t| t.id);
@@ -283,6 +360,10 @@ sysv! {
             if let Some(i) = w.iter().position(|&(t, qh)| t == me && qh == h) { w.swap_remove(i); }
         }
         if !out.is_null() { *out = n as i32; }
+        // (The next poll goes on from this one.)
+        let mut p = POLL.get();
+        p.ended = ticks();
+        POLL.set(p);
         if n == 0 { sce(ETIMEDOUT) } else { 0 }
     }
     fn sceKernelAddUserEvent(h: u64, id: i32) -> i32 {
@@ -309,15 +390,30 @@ sysv! {
         if ts.is_null() { return sce(EINVAL); }
         let (sec, nsec) = (*ts, *ts.add(1));
         if sec < 0 || !(0..1_000_000_000).contains(&nsec) { return sce(EINVAL); }
-        let timer_gen = TIMER_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        HRT_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        HRT_STATS[1].fetch_add(sec as u64 * 1_000_000 + nsec as u64 / 1000, std::sync::atomic::Ordering::Relaxed);
-        q.add_timed(id as u64, EVFILT_HRTIMER, EV_ONESHOT, udata, timer_gen);
-        schedule_timer(h, id as u64, timer_gen, Instant::now() + Duration::new(sec as u64, nsec as u32));
+        let ns = sec as u64 * 1_000_000_000 + nsec as u64;
+        let mut p = POLL.get();
+        // (A second one before the first was waited for isn't a poll.)
+        if quick_polls() && ns <= 200_000 && p.queue == 0 && !q.has(id as u64, EVFILT_HRTIMER) {
+            (p.queue, p.ident, p.udata, p.ns) = (h, id as u64, udata, ns);
+            POLL.set(p);
+            return 0;
+        }
+        if p.queue != 0 {
+            if let Some(o) = from_handle(p.queue) { add_timer(o, p.queue, p.ident, p.ns, p.udata); }
+            p.queue = 0;
+            POLL.set(p);
+        }
+        add_timer(q, h, id as u64, ns, udata);
         0
     }
     fn sceKernelDeleteHRTimerEvent(h: u64, id: i32) -> i32 {
         let Some(q) = from_handle(h) else { return sce(EBADF) };
+        let mut p = POLL.get();
+        if p.queue == h && p.ident == id as u64 {
+            p.queue = 0;
+            POLL.set(p);
+            return 0;
+        }
         if q.remove(id as u64, EVFILT_HRTIMER) { 0 } else { sce(ENOENT) }
     }
     fn sceKernelGetEventId(ev: *const Kevent) -> u64 { (*ev).ident }
