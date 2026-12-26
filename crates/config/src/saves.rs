@@ -260,6 +260,7 @@ pub fn take_along(from: &Path, to: &Path) -> std::io::Result<()> {
 /// A stage of the game's as a place's name: `s02_TricosCave` is Tricos Cave.
 pub fn place(stage: &str) -> String {
     let name = stage.split_once('_').map_or(stage, |(a, b)| if a.starts_with('s') && a[1..].bytes().all(|c| c.is_ascii_digit()) { b } else { stage });
+    let name = &name.replace("Tricos", "Trico's");
     let mut out = String::new();
     for (i, c) in name.chars().enumerate() {
         let before = name.chars().nth(i.wrapping_sub(1));

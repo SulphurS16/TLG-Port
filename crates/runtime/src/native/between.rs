@@ -928,7 +928,7 @@ fn open(planes: Planes, whole: &M4, both: bool) -> Planes {
         return planes;
     }
     let (old, stood, way) = if both { (old, stood, way) } else { (planes, at, 0.0) };
-    let aside = if wider == [0.0; 4] { 0.05 } else { 0.05 + turn::aside(&at) };
+    let aside = if wider == [0.0; 4] { 0.05 } else { 0.05 + turn::ASIDE };
     std::array::from_fn(|i| {
         let normal = |p: &[f32; 4]| -> [f64; 3] { std::array::from_fn(|c| p[c] as f64) };
         let (n, o) = (normal(&planes[i]), normal(&old[i]));
@@ -1471,7 +1471,7 @@ impl Late {
     pub fn tell(self, at: Instant, step: Duration) {
         let (a, b) = &self.turns;
         let [left, up] = turn::late(a, b, 1.0, at, 0, Duration::ZERO);
-        let is = self.now.turned(b.about, left, up, turn::aside(&b.eye)).unwrap_or(self.now);
+        let is = self.now.turned(b.about, left, up, turn::ASIDE).unwrap_or(self.now);
         if turn::LOG.load(Relaxed) {
             crate::info!("turn: a frame's one picture is turned by {:.3} {:.3}, frames have {} and {}, the mouse at {}, {} blocks", left.to_degrees(), up.to_degrees(), a.say(), b.say(), turn::asked_so_far(), self.blocks.len());
         }
@@ -1489,7 +1489,7 @@ impl Late {
         let Some(mut m) = Moment::new(&self.before, &self.now, 1, 1, Some((is, was)), (0.0, 0.0)) else { return };
         // (As in `Many::tell`: what blurs with the camera goes by how fast that turns, not by how far it went.)
         if since > Duration::ZERO && step > Duration::ZERO {
-            m.pictures = (step.as_secs_f32() / since.as_secs_f32().max(1e-4)).clamp(0.2, 2.0) * turn::blur(was.angle(&is), since, step);
+            m.pictures = (step.as_secs_f32() / since.as_secs_f32().max(1e-4)).clamp(0.2, 2.0) * turn::blur(was.angle(&is), since, step, is.to_picture[0][0].abs());
         }
         let mut b = [0f32; 1104];
         for &(knows, from, size, to) in &self.blocks {
@@ -1758,7 +1758,7 @@ impl Many {
         let mut m = Moment::new(&self.before, &self.now, i, self.n, Some(eyes), shift).ok_or("a camera nobody can look through")?;
         // (A camera that is turned to the moment has turned further in a picture that comes later. What blurs with that goes by how fast it is, not by how far it went.)
         if let (Some(t), true) = (before.filter(|_| self.turns.is_some()), apart > Duration::ZERO) {
-            m.pictures *= (apart.as_secs_f32() / t.as_secs_f32().max(1e-4)).clamp(0.2, 2.0) * turn::blur(angle, t, apart);
+            m.pictures *= (apart.as_secs_f32() / t.as_secs_f32().max(1e-4)).clamp(0.2, 2.0) * turn::blur(angle, t, apart, self.now.to_picture[0][0].abs());
         }
         // (What goes on from the last frame's results goes on from its last picture. Where that wasn't turned the engine's own numbers for it stay.)
         let history = (*self.history.lock()).as_ref().and_then(Eye::of);
@@ -1804,7 +1804,7 @@ impl Many {
         let turned = self.turns.as_ref().filter(|_| !ZERO.load(Relaxed)).and_then(|(a, b)| {
             let [left, up] = turn::late(a, b, part, at, self.n - i, apart);
             let about = std::array::from_fn(|c| a.about[c] + (b.about[c] - a.about[c]) * part);
-            plain.turned(about, left, up, turn::aside(&b.eye))
+            plain.turned(about, left, up, turn::ASIDE)
         });
         let is = turned.unwrap_or(plain);
         let mut shown = SHOWN.lock();

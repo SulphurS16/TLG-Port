@@ -35,7 +35,7 @@ const ITEMS: [(&str, &str, bool); 8] = [
     ("shortcuts.txt", "shortcuts", true),
     ("saves", "saves", true),
     ("save-backups", "save backups", true),
-    ("native-pipelines.bin", "shader cache", false),
+    ("programs", "shader cache", false),
 ];
 
 /// An earlier version's profile.
@@ -204,7 +204,7 @@ mod tests {
         put(&old.join("user").join("settings.txt"), "frame_cap = 60\n");
         put(&old.join("user").join("input.txt"), "walk = Alt\n");
         put(&old.join("user").join("saves").join("1").join("CUSA03627").join("sdmemory").join("memory.dat"), "save");
-        put(&old.join("user").join("native-pipelines.bin"), "cache");
+        put(&old.join("user").join("programs").join("a").join("programs.bin"), "cache");
         put(&old.join("user").join("game").join(BASE_DIR).join("eboot.bin"), "");
         put(&old.join("user").join("game").join(UPDATE_DIR).join("eboot.bin"), "");
         // (Another port's folder without a profile, and a stray folder.)

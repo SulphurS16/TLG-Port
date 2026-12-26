@@ -10,6 +10,7 @@
 use crate::shares::{Goes, force, gone, length, of};
 use parking_lot::Mutex;
 use shaders::{Number, Program};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// A block of constants whose numbers count by the frame.
 pub struct Block {
@@ -116,8 +117,17 @@ fn dries(b: &mut [f32], k: f32) {
     b[0] *= turns as f32 / k;
 }
 
+/// The part of one of the console's frames the engine's shutter is open, as it told last. (Half of it is what cameras do; nothing told yet.)
+static SHUTTER: AtomicU32 = AtomicU32::new(0x3f00_0000);
+pub fn shutter() -> f32 {
+    f32::from_bits(SHUTTER.load(Relaxed)).clamp(0.05, 2.0)
+}
+
 /// The finished picture: how much of a frame's way the shutter is open, and how much of the last picture stays in the shafts of light.
 fn picture(b: &mut [f32], k: f32) {
+    if let Some(v) = b.get(at(0x1c0)) {
+        SHUTTER.store(v.to_bits(), Relaxed);
+    }
     one(b, 0x1c0, Goes::Way, k);
     one(b, 0x1f8, Goes::Keeps, k);
 }

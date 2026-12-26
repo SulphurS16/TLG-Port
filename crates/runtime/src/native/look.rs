@@ -278,11 +278,14 @@ pub fn words(at: &str, count: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether the results the engine is about to take back fit the lists they belong to: each names the place of its object there. (With
-/// the diary: results of another frame once ended the game.)
-pub fn check_results(renderer: u64, scene: u64) {
+/// The results the engine is about to take back name the place of their object in lists of the scene's. They have to fit them: as an area is taken down a list gets shorter while the card is still at work for
+/// the longer one, and the engine took whatever lay behind the end (0xc4c570; it ended the game once in some hundred changes of area, with a place in nothing, 2026-12-26). Results that don't fit are
+/// dropped for this frame, all of their kind: what they are for (where rays, steps and paws meet the ground) is asked for again in the next.
+pub fn fit_results(renderer: u64, scene: u64) {
     use super::js::Obj;
-    use super::patch::rd;
+    use super::patch::{rd, wr};
+    /// So many the engine takes at the most.
+    const MOST: u32 = 0x2000;
     // SAFETY: the engine's renderer and scene; the fields its own function reads next.
     unsafe {
         let word: u64 = rd(renderer + 0x2C0);
@@ -307,26 +310,26 @@ pub fn check_results(renderer: u64, scene: u64) {
                 continue;
             }
             let (Some(c), Some(e)) = (slot(count), slot(entries)) else { continue };
-            let found = rd::<u32>(c.newest()).min(1024) as u64;
+            if c.newest() == 0 || e.newest() == 0 {
+                continue;
+            }
+            let found = rd::<u32>(c.newest()).min(MOST) as u64;
             let objects: u64 = rd(scene + list);
             let order = slot(0x28A8);
+            let (entries, order_at) = (e.newest(), order.map(|o| o.newest()).filter(|_| name == "tracking"));
             for i in 0..found {
-                let k = if name != "tracking" { i } else { order.map_or(i, |o| rd::<u32>(o.newest() + i * 4) as u64) };
-                let place: u16 = rd(e.newest() + k * size + at as u64);
-                if place as u32 >= n || rd::<u64>(objects + place as u64 * 8) == 0 {
-                    log(
-                        2,
-                        &format!(
-                            "results that don't fit: {name}, entry {i} of {found} (number {k}) names object {place} of {n}; count written by {}; entries by {}; order by {}; the word {:#x}",
-                            c.say(),
-                            e.say(),
-                            order.map_or(String::new(), |o| o.say()),
-                            rd::<u64>(word)
-                        ),
-                    );
-                    tell_diary();
-                    break;
+                let k = order_at.map_or(i, |o| rd::<u32>(o + i * 4) as u64);
+                let place = if k < MOST as u64 { rd::<u16>(entries + k * size + at as u64) as u32 } else { u32::MAX };
+                if place < n && rd::<u64>(objects + place as u64 * 8) != 0 {
+                    continue;
                 }
+                static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                if SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
+                    log(1, &format!("results that don't fit are dropped: {name}, entry {i} of {found} names object {place} of {n}; count written by {}; entries by {}", c.say(), e.say()));
+                    tell_diary();
+                }
+                wr(c.newest(), 0u32);
+                break;
             }
         }
     }

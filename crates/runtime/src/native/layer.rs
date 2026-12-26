@@ -1836,10 +1836,8 @@ extern "sysv64" fn before_frame(renderer: u64, scene: u64, on: u32) {
 }
 /// The engine takes back what its compute work found out.
 extern "sysv64" fn take_back(renderer: u64, scene: u64) {
-    if look::diary() {
-        look::note(|| format!("results taken back, scene {scene:x}"));
-        look::check_results(renderer, scene);
-    }
+    look::note(|| format!("results taken back, scene {scene:x}"));
+    look::fit_results(renderer, scene);
     own::take_back()(renderer, scene);
     look::note(|| format!("results taken, scene {scene:x}"));
 }
