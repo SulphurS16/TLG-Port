@@ -15,6 +15,7 @@ use std::cell::UnsafeCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU16, AtomicU32, AtomicU64, Ordering::*};
+use std::time::{Duration, Instant};
 
 /// Where an object keeps the number of ours.
 const NUMBER: u64 = 0x1C;
@@ -63,9 +64,12 @@ pub struct Held {
     pub written: AtomicBool,
     /// From a file: whether its contents, loaded after it was made, have arrived here.
     pub filled: AtomicBool,
+    filling: Mutex<()>,
     /// The processor keeps a buffer's address and writes there whenever it likes (the pools of bone matrices); the recording its
     /// contents were last asked for, or `TOLD`.
     pub live: Option<[AtomicU64; 2]>,
+    /// Its memory has been given back (`spare`).
+    pub spared: AtomicBool,
     /// How much of such a one is in use, from its beginning on (`bones`).
     pub live_bytes: AtomicU32,
     /// Of what the processor reads.
@@ -156,14 +160,22 @@ impl Held {
     /// Sees to it that its contents are there. From a file they come after the object; whoever loads them says so, and if
     /// nobody has, they are there by the time it is first used.
     pub fn ready(&self) -> Result<(), String> {
-        if self.filled.load(Acquire) || self.filled.swap(true, AcqRel) {
+        if self.filled.load(Acquire) {
             return Ok(());
         }
+        // (One at a time, and the other waits until they are there.)
+        let _g = self.filling.lock();
+        if self.filled.load(Acquire) {
+            return Ok(());
+        }
+        let r = self.bring();
+        self.filled.store(true, Release);
+        r
+    }
+    fn bring(&self) -> Result<(), String> {
         let Some(r) = &self.resource else { return Ok(()) };
         if self.desc.dimension == Dimension::Buffer {
-            let mut bytes = vec![0u8; self.desc.width as usize];
-            copy_from_guest(&mut bytes, self.memory);
-            return device().upload_buffer(r, 0, &bytes);
+            return device().upload_buffer(r, self.desc.width, |out| copy_from_guest(out, self.memory));
         }
         let p = pixels(self, &self.words);
         for layer in 0..self.desc.layers {
@@ -171,14 +183,16 @@ impl Held {
                 device().upload_texture(r, mip, layer, |out| p.read(p.t.base, mip, layer, out))?;
             }
         }
+        super::spare::copied(self);
         Ok(())
     }
     /// `ready`, counted: whoever loaded it could have said so earlier.
     pub fn first_used(&self) -> Result<(), String> {
         if !self.filled.load(Acquire) {
-            FILLED_LATE[(self.desc.dimension != Dimension::Buffer) as usize].fetch_add(1, Relaxed);
+            let t = Instant::now();
             self.ready()?;
             super::layer::met(self);
+            LATE_CONTENTS.lock().met(self.size, t.elapsed());
         }
         Ok(())
     }
@@ -429,8 +443,36 @@ static NUMBERS: Mutex<(Vec<u32>, u32)> = Mutex::new((Vec::new(), 1));
 static PLACES: RwLock<BTreeMap<u64, (u64, u32)>> = RwLock::new(BTreeMap::new());
 /// How many were made later than the object they belong to: by the recording, or by a creator nobody told us of.
 pub static LATE: AtomicU64 = AtomicU64::new(0);
-/// Buffers and textures from files whose contents were fetched only when they were first used.
-pub static FILLED_LATE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+pub static LATE_CONTENTS: Mutex<LateContents> = Mutex::new(LateContents { now: (0, 0, Duration::ZERO), all: (0, 0, Duration::ZERO), most: (0, 0, Duration::ZERO), long: 0 });
+/// Contents that came to the card only when something first drew with them, in the middle of a frame: how many, their bytes, the time it took; in this frame, altogether, in the frame it took longest
+/// in; and how many frames it held up by more than two milliseconds.
+pub struct LateContents {
+    now: (u64, u64, Duration),
+    all: (u64, u64, Duration),
+    most: (u64, u64, Duration),
+    long: u64,
+}
+impl LateContents {
+    fn met(&mut self, bytes: u64, took: Duration) {
+        self.now = (self.now.0 + 1, self.now.1 + bytes, self.now.2 + took);
+    }
+    pub fn frame_over(&mut self) {
+        let n = std::mem::take(&mut self.now);
+        if n.0 != 0 {
+            self.all = (self.all.0 + n.0, self.all.1 + n.1, self.all.2 + n.2);
+            if n.2 > self.most.2 {
+                self.most = n;
+            }
+            self.long += (n.2 > Duration::from_millis(2)) as u64;
+        }
+    }
+    pub fn told(&mut self) -> String {
+        let say = |x: (u64, u64, Duration)| format!("{} with {:.1} MiB in {:.1} ms", x.0, x.1 as f64 / (1 << 20) as f64, x.2.as_secs_f64() * 1e3);
+        let r = format!("contents that came as something was drawn with them: {}; in the worst frame since last time {}; {} frames held up by more than 2 ms", say(self.all), say(self.most), self.long);
+        self.most = Default::default();
+        r
+    }
+}
 
 fn place(n: u32) -> Option<&'static AtomicPtr<Thing>> {
     let p = PARTS.get(n as usize / PART)?.load(Acquire);
@@ -539,6 +581,7 @@ pub fn adopt(o: Obj) -> &'static Thing {
         // (With its pixels from the beginning.)
         if h.desc.dimension != Dimension::Buffer && h.filled.load(Relaxed) {
             super::layer::met(h);
+            super::spare::copied(h);
         }
     }
     t
@@ -554,6 +597,9 @@ pub fn forget(o: Obj) {
         if g.get(&h.memory).is_some_and(|p| p.1 == n) {
             g.remove(&h.memory);
         }
+        drop(g);
+        // (The engine lets go of its memory after this.)
+        super::spare::gone(h);
     }
     if t.remembered.load(Relaxed) {
         super::known::stale();
@@ -666,14 +712,12 @@ fn buffer(o: Obj) -> Result<Held, String> {
     let live = desc.usage == usage::DYNAMIC && desc.bind == bind::SHADER;
     let later = desc.misc & usage::MISC_LATER != 0;
     let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
-    let held = |resource| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(Default::default), live_bytes: AtomicU32::new(desc.width), reads, given: Default::default() };
+    let held = |resource| Held { desc, resource, memory, size: desc.width as u64, words: [0; 8], written: AtomicBool::new(false), filled: AtomicBool::new(!later), live: live.then(Default::default), filling: Mutex::new(()), spared: AtomicBool::new(false), live_bytes: AtomicU32::new(desc.width), reads, given: Default::default() };
     if desc.bind & !bind::CONSTANT == 0 && desc.bind != 0 {
         return Ok(held(None));
     }
-    let mut bytes = vec![0u8; desc.width as usize];
-    if !later {
-        copy_from_guest(&mut bytes, memory);
-    }
+    // (Made without contents: whatever lay there before is nothing to anyone.)
+    let empty = WITH_DATA.get() == Some(false) && desc.misc & usage::MISC_GIVEN == 0;
     let cpu = if desc.cpu & usage::CPU_READ != 0 {
         Cpu::Reads
     } else if desc.cpu != 0 {
@@ -684,14 +728,15 @@ fn buffer(o: Obj) -> Result<Held, String> {
     let structured = desc.misc & usage::MISC_STRUCTURED != 0;
     let d = BufferDesc { size: desc.width, bind: desc.bind, stride: if structured { desc.stride } else { 0 }, cpu };
     let count = (structured && desc.bind & bind::UNORDERED != 0).then_some(0);
-    let r = device().buffer(d, if cpu == Cpu::Reads { None } else { Some(&bytes) }, count)?;
+    let mut fill = |out: &mut [u8]| copy_from_guest(out, memory);
+    let r = device().buffer(d, if cpu == Cpu::Reads || later || empty { None } else { Some(&mut fill) }, count)?;
     r.name.store(memory, Relaxed);
     Ok(held(Some(r)))
 }
 
 thread_local! {
-    /// The texture being made on this thread is given its pixels.
-    pub static WITH_DATA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether what is being made on this thread is given its contents by its maker. (None: nobody said.)
+    pub static WITH_DATA: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 fn texture(o: Obj) -> Result<Held, String> {
@@ -717,9 +762,11 @@ fn texture(o: Obj) -> Result<Held, String> {
     // 2026-12-25. Without pixels given or announced it begins empty.
     let written = desc.bind & (bind::TARGET | bind::DEPTH | bind::UNORDERED) != 0;
     let from_file = desc.misc & usage::MISC_LATER != 0;
-    let drawn = written && !from_file && !WITH_DATA.get();
+    let drawn = written && !from_file && WITH_DATA.get() != Some(true);
     let later = desc.misc & (usage::MISC_LATER | usage::MISC_GIVEN) != 0;
-    let r = if drawn || desc.samples > 1 || later {
+    // (Made without pixels: what lay there before is nothing to anyone.)
+    let empty = WITH_DATA.get() == Some(false) && desc.misc & usage::MISC_GIVEN == 0;
+    let r = if drawn || desc.samples > 1 || later || empty {
         device().texture(d, None)?
     } else {
         if pixels.bytes != format.bytes() || !pixels.known() {
@@ -729,7 +776,7 @@ fn texture(o: Obj) -> Result<Held, String> {
     };
     r.name.store(js::memory(o), Relaxed);
     let reads = if desc.cpu & usage::CPU_READ != 0 { Some(Reads::new(&desc)?) } else { None };
-    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, written: AtomicBool::new(written), filled: AtomicBool::new(!later || drawn), live: None, live_bytes: AtomicU32::new(0), reads, given: Default::default() })
+    Ok(Held { desc, resource: Some(r), memory: js::memory(o), size: pixels.size(), words, written: AtomicBool::new(written), filled: AtomicBool::new(!later || drawn), live: None, filling: Mutex::new(()), spared: AtomicBool::new(false), live_bytes: AtomicU32::new(0), reads, given: Default::default() })
 }
 
 /// Where a texture's levels lie.

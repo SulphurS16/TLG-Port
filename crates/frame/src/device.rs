@@ -25,13 +25,37 @@ pub(crate) struct Chunk {
 
 struct Uploads {
     cmd: Option<Commands>,
-    staging: Option<(Buffer, u64)>,
-    full: Vec<Buffer>,
+    /// Memory for contents on their way, and how much of it is given out.
+    staging: Option<(Arc<Buffer>, u64)>,
     /// Images written so far, to become readable when this is run.
     images: Vec<Arc<Resource>>,
     buffers: bool,
     /// The buffers written so far, by their serials: who writes one again comes after that.
     written: HashSet<u64>,
+}
+
+/// A piece of the memory for contents. Whoever asked for it fills it in its own time, and nobody waits for that: large ones take milliseconds.
+struct Place {
+    buffer: Arc<Buffer>,
+    at: u64,
+    bytes: u64,
+}
+impl Place {
+    fn out(&mut self) -> &mut [u8] {
+        // SAFETY: this piece is given out once, and lives as long as its buffer.
+        unsafe { std::slice::from_raw_parts_mut(self.buffer.ptr().add(self.at as usize), self.bytes as usize) }
+    }
+}
+
+/// What a part of an image is to it.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// The first: nothing in the image counts yet.
+    First,
+    /// Another of a new image, whose parts are written once each.
+    Next,
+    /// One that may have been written before.
+    Again,
 }
 
 #[derive(Default)]
@@ -120,7 +144,7 @@ impl Device {
             free_chunks: Mutex::new(Vec::new()),
             free_big: Mutex::new(Vec::new()),
             busy: Mutex::new(Vec::new()),
-            uploads: Mutex::new(Uploads { cmd: None, staging: None, full: Vec::new(), images: Vec::new(), buffers: false, written: HashSet::new() }),
+            uploads: Mutex::new(Uploads { cmd: None, staging: None, images: Vec::new(), buffers: false, written: HashSet::new() }),
             programs: Programs::new(),
             graveyard: Rest::default(),
             frame: AtomicU64::new(1),
@@ -164,26 +188,28 @@ impl Device {
     }
 
     /// `count`: elements appended to it so far, for a buffer that counts them.
-    pub fn buffer(&self, d: BufferDesc, contents: Option<&[u8]>, count: Option<u32>) -> Result<Arc<Resource>, String> {
+    /// `fill` writes its contents; without it there is nothing in it.
+    pub fn buffer(&self, d: BufferDesc, fill: Option<&mut dyn FnMut(&mut [u8])>, count: Option<u32>) -> Result<Arc<Resource>, String> {
         let table = d.bind & (bind::SHADER | bind::UNORDERED | bind::STREAM) != 0;
         let b = if d.cpu == Cpu::Reads { self.gpu.readback_buffer(d.size as u64)? } else { self.gpu.buffer(d.size as u64, table)? };
         let mut r = Resource::new(Store::Buffer(b), Some(d), None);
         if let Some(n) = count {
             let c = self.gpu.buffer(16, true)?;
-            self.staging(16, |u, b, at, out| {
-                out.fill(0);
-                out[..4].copy_from_slice(&n.to_le_bytes());
-                u.buffers = true;
+            let mut p = self.place(16)?;
+            p.out().fill(0);
+            p.out()[..4].copy_from_slice(&n.to_le_bytes());
+            self.copy_from(p, |u, b, at| {
+                Self::to_buffers(u);
                 u.cmd.as_mut().unwrap().copy_buffer(b, at, &c, 0, 16);
             })?;
             r.counter = Some(c);
         }
         let r = Arc::new(r);
-        match contents {
-            Some(c) => self.upload_buffer(&r, 0, c)?,
+        match fill {
+            Some(f) => self.upload_buffer(&r, d.size, f)?,
             // (Video memory holds what was there before; a program that reads what nobody wrote is to find zeros, every time.)
             None if d.cpu != Cpu::Reads => self.clean(|u| {
-                u.buffers = true;
+                Self::to_buffers(u);
                 u.written.insert(r.serial);
                 u.cmd.as_mut().unwrap().fill_buffer(r.raw_buffer().unwrap(), 0, (d.size as u64).next_multiple_of(4).min(r.raw_buffer().unwrap().size), 0);
             })?,
@@ -200,22 +226,25 @@ impl Device {
         let r = Arc::new(Resource::new(Store::Image(i), None, Some(d)));
         match fill {
             Some(f) if d.samples <= 1 => {
+                let mut part = Part::First;
                 for layer in 0..d.layers {
                     for mip in 0..d.mips {
                         let size = d.size(mip);
                         let (rows, row) = d.format.rows(size[0], size[1]);
                         let bytes = rows as u64 * row as u64 * size[2] as u64;
-                        self.staging(bytes, |u, b, at, out| {
-                            f(mip, layer, out);
-                            Self::writable(u, &r, true);
+                        let mut p = self.place(bytes)?;
+                        f(mip, layer, p.out());
+                        self.copy_from(p, |u, b, at| {
+                            Self::writable(u, &r, part);
                             let c = u.cmd.as_mut().unwrap();
                             c.copy_to_image(b, at, 0, 0, r.image().unwrap(), &Region { mip, layer, layers: 1, offset: [0; 3], size }, false);
                         })?;
+                        part = Part::Next;
                     }
                 }
             }
             _ => self.clean(|u| {
-                Self::writable(u, &r, true);
+                Self::writable(u, &r, Part::First);
                 let c = u.cmd.as_mut().unwrap();
                 let i = r.image().unwrap();
                 for m in 0..d.mips {
@@ -236,9 +265,10 @@ impl Device {
         let d = r.texture.ok_or("pixels for a buffer")?;
         let size = d.size(mip);
         let (rows, row) = d.format.rows(size[0], size[1]);
-        self.staging(rows as u64 * row as u64 * size[2] as u64, |u, b, at, out| {
-            f(out);
-            Self::writable(u, r, false);
+        let mut p = self.place(rows as u64 * row as u64 * size[2] as u64)?;
+        f(p.out());
+        self.copy_from(p, |u, b, at| {
+            Self::writable(u, r, Part::Again);
             let c = u.cmd.as_mut().unwrap();
             c.copy_to_image(b, at, 0, 0, r.image().unwrap(), &Region { mip, layer, layers: 1, offset: [0; 3], size }, false);
         })
@@ -258,13 +288,23 @@ impl Device {
         Ok(())
     }
 
-    /// An image of this batch of uploads, made ready to be written; `new`: nothing in it counts yet, and each part is written once.
-    fn writable(u: &mut Uploads, r: &Arc<Resource>, new: bool) {
-        let first = !u.images.iter().any(|x| Arc::ptr_eq(x, r));
-        // (One that was made empty in this batch is written again: without an order between the two it could stay empty. Found by the validation layer on 2026-12-26.)
-        if first || !new {
+    /// This batch writes buffers. (One that was emptied by the last batch may get its contents by this one: after that.)
+    fn to_buffers(u: &mut Uploads) {
+        if !std::mem::replace(&mut u.buffers, true) {
             let c = u.cmd.as_mut().unwrap();
-            c.image(r.image().unwrap(), if !first { Access::CopyTo } else if new { Access::Nothing } else { r.read_access() }, Access::CopyTo);
+            c.buffers(Access::CopyTo, Access::CopyTo);
+            c.barriers();
+        }
+    }
+
+    /// An image of this batch of uploads, made ready for a part of it to be written.
+    fn writable(u: &mut Uploads, r: &Arc<Resource>, part: Part) {
+        let first = !u.images.iter().any(|x| Arc::ptr_eq(x, r));
+        // (One that was made empty in this batch is written again: without an order between the two it could stay empty. Found by the validation layer on 2026-12-26. And a new image's parts may be
+        // spread over two batches: the second begins with what the first has left in it.)
+        if first || part == Part::Again {
+            let c = u.cmd.as_mut().unwrap();
+            c.image(r.image().unwrap(), if !first { Access::CopyTo } else if part == Part::First { Access::Nothing } else { r.read_access() }, Access::CopyTo);
             c.barriers();
         }
         if first {
@@ -272,39 +312,46 @@ impl Device {
         }
     }
 
-    /// Hands `f` memory for `bytes` bytes to fill, and the recording of uploads to copy from it.
-    fn staging(&self, bytes: u64, f: impl FnOnce(&mut Uploads, &Buffer, u64, &mut [u8])) -> Result<(), String> {
-        let mut u = self.uploads.lock();
-        self.begin_uploads(&mut u)?;
+    /// Memory for so many bytes of contents.
+    fn place(&self, bytes: u64) -> Result<Place, String> {
         let need = bytes.next_multiple_of(64);
-        if u.staging.as_ref().is_none_or(|s| s.1 + need > s.0.size) {
-            if let Some(s) = u.staging.take() {
-                u.full.push(s.0);
-            }
-            u.staging = Some((self.gpu.staging_buffer(need.max(16 << 20))?, 0));
+        let take = |u: &mut Uploads| {
+            let s = u.staging.as_mut().filter(|s| s.1 + need <= s.0.size)?;
+            s.1 += need;
+            Some(Place { buffer: s.0.clone(), at: s.1 - need, bytes })
+        };
+        if let Some(p) = take(&mut self.uploads.lock()) {
+            return Ok(p);
         }
-        let (b, at) = u.staging.take().unwrap();
-        // SAFETY: this piece is handed out once.
-        let out = unsafe { std::slice::from_raw_parts_mut(b.ptr().add(at as usize), bytes as usize) };
-        f(&mut u, &b, at, out);
-        u.staging = Some((b, at + need));
-        Ok(())
+        let new = Arc::new(self.gpu.staging_buffer(need.max(16 << 20))?);
+        let mut u = self.uploads.lock();
+        // (Another thread may have been here as well: what is left of its one, or of the last, is as good. The one that goes lives until all its pieces have been copied.)
+        if let Some(p) = take(&mut u) {
+            return Ok(p);
+        }
+        u.staging = Some((new, need));
+        Ok(Place { buffer: u.staging.as_ref().unwrap().0.clone(), at: 0, bytes })
+    }
+    /// What was written there goes where `f` has the next batch of uploads copy it.
+    fn copy_from(&self, p: Place, f: impl FnOnce(&mut Uploads, &Buffer, u64)) -> Result<(), String> {
+        self.clean(|u| f(u, &p.buffer, p.at))
     }
 
-    /// Contents for a buffer no tape has used yet.
-    pub fn upload_buffer(&self, r: &Arc<Resource>, offset: u64, data: &[u8]) -> Result<(), String> {
-        if data.is_empty() {
+    /// Contents for a buffer no tape has used yet: its first `bytes` bytes, which `f` writes.
+    pub fn upload_buffer(&self, r: &Arc<Resource>, bytes: u32, f: impl FnOnce(&mut [u8])) -> Result<(), String> {
+        if bytes == 0 {
             return Ok(());
         }
-        self.staging(data.len() as u64, |u, b, at, out| {
-            out.copy_from_slice(data);
-            u.buffers = true;
+        let mut p = self.place(bytes as u64)?;
+        f(p.out());
+        self.copy_from(p, |u, b, at| {
+            Self::to_buffers(u);
             if !u.written.insert(r.serial) {
                 let c = u.cmd.as_mut().unwrap();
                 c.buffers(Access::CopyTo, Access::CopyTo);
                 c.barriers();
             }
-            u.cmd.as_mut().unwrap().copy_buffer(b, at, r.raw_buffer().unwrap(), offset, data.len() as u64);
+            u.cmd.as_mut().unwrap().copy_buffer(b, at, r.raw_buffer().unwrap(), 0, bytes as u64);
         })
     }
 
@@ -324,7 +371,6 @@ impl Device {
         if buffers {
             c.buffers(Access::CopyTo, Access::Arguments);
         }
-        u.full.clear();
         Some((c.finish(), buffers))
     }
 

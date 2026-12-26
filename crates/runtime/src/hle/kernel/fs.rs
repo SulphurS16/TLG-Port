@@ -322,6 +322,7 @@ mod tests_said {
 
 pub fn pread_fd(fd: i32, buf: &mut [u8], off: u64) -> Result<usize, i32> {
     let f = get_fd(fd).ok_or(EBADF)?;
+    crate::native::spare::opens(buf.as_ptr() as u64, buf.len() as u64);
     match &f.kind {
         Kind::File { file, .. } => {
             let mut done = 0;

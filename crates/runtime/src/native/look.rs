@@ -180,6 +180,7 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
     if let Some(l) = d.profiled() {
         l.iter().for_each(|l| log(0, &format!("card: {l}")));
     }
+    things::LATE_CONTENTS.lock().frame_over();
     let s = &d.stats;
     let mut g = LAST.lock();
     if !REPORT.swap(false, Relaxed) && g.as_ref().is_some_and(|l| l.at.elapsed().as_secs() < 10) {
@@ -229,6 +230,8 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
             ),
         );
         log(0, &super::newborn::told());
+        log(0, &super::spare::told());
+        log(0, &things::LATE_CONTENTS.lock().told());
     }
     {
         let l: Vec<String> = super::flow::TIMES.iter().zip(super::flow::TIME_NAMES).map(|(t, name)| format!("{name} {:.2}", t.0.swap(0, Relaxed) as f64 / 1e6 / t.1.swap(0, Relaxed).max(1) as f64)).collect();
@@ -363,7 +366,7 @@ pub fn resources() -> Result<(), String> {
         let what = if d.dimension == super::js::Dimension::Buffer { "buffer" } else { "texture" };
         let _ = writeln!(
             s,
-            "{:x}\t{:x}\t{what}\t{}\t{}\t{:x}\t{}\t{}\t{:x}\t{}x{}x{} {}+{}",
+            "{:x}\t{:x}\t{what}\t{}\t{}\t{:x}\t{}\t{}\t{:x}\t{}x{}x{} {}+{}\tbind {:x} misc {:x} usage {:x} spared {}",
             h.memory,
             h.size,
             h.filled.load(Relaxed) as u8,
@@ -376,7 +379,11 @@ pub fn resources() -> Result<(), String> {
             d.height,
             d.depth,
             d.mips,
-            d.layers
+            d.layers,
+            d.bind,
+            d.misc,
+            d.usage,
+            h.spared.load(Relaxed) as u8
         );
     }
     for v in crate::mem::map_read().vmas.values() {

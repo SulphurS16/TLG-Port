@@ -54,8 +54,8 @@ struct Note {
 const NOTES: usize = 1 << 20;
 static RING: LazyLock<Vec<Mutex<Note>>> = LazyLock::new(|| (0..NOTES).map(|_| Mutex::new(Note { at: 0, size: 0, back: false, thread: 0, ms: 0, by: [0; DEEP] })).collect());
 static NEXT: AtomicU64 = AtomicU64::new(0);
-/// What is given out: the number of the note.
-static OUT: LazyLock<Vec<Mutex<HashMap<u64, u64>>>> = LazyLock::new(|| (0..256).map(|_| Mutex::new(HashMap::new())).collect());
+/// What is given out: how long it is and who took it.
+static OUT: LazyLock<Vec<Mutex<HashMap<u64, (u64, [u32; DEEP])>>>> = LazyLock::new(|| (0..256).map(|_| Mutex::new(HashMap::new())).collect());
 static TOLD: AtomicU32 = AtomicU32::new(0);
 thread_local!(static LAST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
 
@@ -84,13 +84,14 @@ fn note(at: u64, size: u64, back: bool, bp: u64, ret: u64) -> u64 {
     *RING[n as usize % NOTES].lock() = Note { at, size: size.min(u32::MAX as u64) as u32, back, thread: crate::thread::current().map_or(0, |t| t.id as u32), ms: crate::log::elapsed_ms() as u32, by };
     n
 }
-fn out(at: u64) -> &'static Mutex<HashMap<u64, u64>> {
+fn out(at: u64) -> &'static Mutex<HashMap<u64, (u64, [u32; DEEP])>> {
     &OUT[(at >> 4) as usize % 256]
 }
 fn came(at: u64, size: u64, bp: u64, ret: u64) {
     if at != 0 {
         let n = note(at, size, false, bp, ret);
-        out(at).lock().insert(at, n);
+        let by = RING[n as usize % NOTES].lock().by;
+        out(at).lock().insert(at, (size, by));
     }
 }
 fn goes(at: u64, bp: u64, ret: u64) {
@@ -162,6 +163,21 @@ pub fn who(at: u64) -> String {
         }
     }
     s
+}
+/// Everything that is given out now, into `heap.txt`: address, length, by whom.
+pub fn held() -> Result<(), String> {
+    use std::fmt::Write;
+    if !on() {
+        return Err("only with TLG_HEAP=1".into());
+    }
+    let mut s = String::new();
+    for m in OUT.iter() {
+        for (at, (size, by)) in m.lock().iter() {
+            let by: Vec<String> = by.iter().filter(|b| **b != 0).map(|b| format!("{:x}", (*b as u64).wrapping_sub(super::patch::base()))).collect();
+            let _ = writeln!(s, "{at:x}\t{size:x}\t{}", by.join(" "));
+        }
+    }
+    std::fs::write(crate::run_dir().ok_or("no folder")?.join("heap.txt"), s).map_err(|e| e.to_string())
 }
 /// The same of what the calling thread gave back last.
 pub fn last() -> String {

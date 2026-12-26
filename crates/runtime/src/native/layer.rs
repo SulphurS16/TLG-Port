@@ -29,6 +29,7 @@ own! {
     create_pixel_program(also): 0x1490440 0x0, fn(u64, u64, u64, u64) -> u64, create_pixel_program;
     create_vertex_program(also): 0x149b400 0x0, fn(u64, u64, u64, u64) -> u64, create_vertex_program;
     load_texture(also): 0xc982e0 0x0, fn(u64, u64, u64) -> u64, load_texture;
+    load_buffer(also): 0xe20000 0x0, fn(u64, u64, u64), load_buffer;
     destroyed(also): 0x14785d0 0x0, fn(u64), destroyed;
 
     draw: 0x1488220 0x0, fn(u64, u32, u32), draw;
@@ -1192,6 +1193,7 @@ impl Layer {
                     }
                     done += n;
                 }
+                super::spare::copied(a);
             }
             _ => return Err(format!("{size} bytes between a texture and a buffer")),
         }
@@ -1244,6 +1246,11 @@ fn ours(h: &Held) -> Option<Ours> {
         97..=99 if (d.width, d.height) == (256, 128) => Some(Ours::Buttons),
         _ => None,
     }
+}
+
+/// Whether it is one of those.
+pub fn the_ports(h: &Held) -> bool {
+    ours(h).is_some()
 }
 
 /// A texture has its pixels now, at `h.memory`.
@@ -1330,7 +1337,7 @@ fn record_in(lane: usize, what: &str, f: impl FnOnce(&mut Layer) -> Result<(), S
 
 extern "sysv64" fn create_buffer(d: u64, desc: u64, data: u64, out: u64) -> u64 {
     let r = own::create_buffer()(d, desc, data, out);
-    made(out);
+    made_with(out, data);
     r
 }
 extern "sysv64" fn create_texture_1d(d: u64, desc: u64, data: u64, out: u64) -> u64 {
@@ -1372,6 +1379,20 @@ extern "sysv64" fn load_texture(texture: u64, how: u64, file: u64) -> u64 {
     }
     r
 }
+/// A mesh's buffer is made and its file read into it: whole when this is through. (A place's meshes are hundreds of megabytes. Left to the first draw that needs them, they held up a frame by up to
+/// 0.3 seconds as a place began, and by 20 ms each time a part of it came in while playing.)
+extern "sysv64" fn load_buffer(files: u64, name: u64, to: u64) {
+    own::load_buffer()(files, name, to);
+    // SAFETY: the engine's own place for what it loads: the layer's buffer, if it was to be one.
+    let o = Obj(unsafe { rd(to + 0x28) });
+    if usable() && o.0 != 0 {
+        if let What::Resource(h) = &things::of(o).what {
+            if let Err(e) = h.ready() {
+                super::log(2, &format!("the contents of a buffer: {e}"));
+            }
+        }
+    }
+}
 extern "sysv64" fn create_compute_program(d: u64, file: u64, size: u64, out: u64) -> u64 {
     let r = own::create_compute_program()(d, file, size, out);
     made(out);
@@ -1390,9 +1411,9 @@ extern "sysv64" fn create_vertex_program(d: u64, file: u64, size: u64, out: u64)
 
 /// `made` for a texture, `data` where its pixels lie or none.
 fn made_with(out: u64, data: u64) {
-    things::WITH_DATA.set(data != 0);
+    things::WITH_DATA.set(Some(data != 0));
     made(out);
-    things::WITH_DATA.set(false);
+    things::WITH_DATA.set(None);
 }
 
 /// An object was made, and is handed out only after this: ours is there before anyone uses it.

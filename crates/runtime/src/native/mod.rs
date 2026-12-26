@@ -10,6 +10,7 @@
 
 pub mod between;
 mod bones;
+mod cloths;
 mod finishing;
 pub mod flow;
 pub mod frames;
@@ -28,6 +29,7 @@ pub mod resting;
 mod room;
 pub mod screen;
 mod showing;
+pub mod spare;
 pub mod things;
 pub mod tiling;
 pub mod told;
@@ -200,6 +202,9 @@ pub fn install(p: &mut crate::patch::Patcher) {
     if let Err(e) = makers::patch(p) {
         log(1, &format!("makers are run as the engine has it: {e}"));
     }
+    if let Err(e) = cloths::patch(p) {
+        log(1, &format!("pieces of cloth are run as the engine has it: {e}"));
+    }
     match patch::install(p, &[layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
         Ok(n) => {
             log(0, &format!("{n} functions of the game's graphics layer taken over"));
@@ -231,6 +236,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["report"] => look::REPORT.store(true, Relaxed),
         ["stale"] => look::stale(),
         ["resources"] => look::resources()?,
+        ["heap"] => heap::held()?,
         ["thing", a] => look::thing(u64::from_str_radix(a.trim_start_matches("0x"), 16).map_err(|_| "an address")?)?,
         ["memory"] => {
             for c in device().gpu.census() {
@@ -256,7 +262,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["follow", text] => *look::FOLLOW.lock() = (*text != "off").then(|| (text.to_string(), Vec::new())),
         ["made"] => drop(look::MADE.fetch_xor(true, Relaxed)),
         ["words", a, rest @ ..] => look::words(a, rest.first().and_then(|v| v.parse().ok()).unwrap_or(4))?,
-        _ => return Err("native dump <name> [frames] | trace [frames] | report | join on|off | memory | stale | resources | thing <address> | made | watch on|off | watch rest on|off | watch busy <ms> | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
+        _ => return Err("native dump <name> [frames] | trace [frames] | report | join on|off | memory | stale | resources | heap | thing <address> | made | watch on|off | watch rest on|off | watch busy <ms> | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
     }
     Ok(())
 }
