@@ -77,7 +77,11 @@ fn one(p: &mut crate::patch::Patcher, r: &Replace) -> Result<(), String> {
         p.emit_trampoline(&thunk).ok_or("no room near the game's code")?;
         own.store(at, Release);
     }
-    let mut hop = vec![0xFF, 0x25, 0, 0, 0, 0]; // jmp [rip]
+    // (With the upper halves of the wide registers empty. 1,847 of the game's functions use those and none empties them: the console's processor doesn't mind, nor do other ones of AMD's. On Intel's every
+    // plain vector instruction behind such a function waits for the one before it, or costs some 70 steps at each change from the one kind of code to the other: ours, Windows' and the driver's. Nobody
+    // hands anything on in those halves. From another port, its commit 514353c.)
+    let mut hop = vec![0xC5, 0xF8, 0x77]; // vzeroupper
+    hop.extend_from_slice(&[0xFF, 0x25, 0, 0, 0, 0]); // jmp [rip]
     hop.extend_from_slice(&(r.ours as u64).to_le_bytes());
     let hop = p.emit_trampoline(&hop).ok_or("no room near the game's code")?;
     let rel = i32::try_from(hop as i64 - (ip as i64 + 5)).map_err(|_| "out of reach")?;

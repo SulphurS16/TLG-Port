@@ -71,6 +71,8 @@ macro_rules! sysv {
                     "mov r10d, dword ptr [rip + {retslot}]",
                     "mov qword ptr gs:[0x1480 + r10*8], r11",
                     "and rsp, -16",
+                    // vzeroupper: for Intel's processors (`native::patch::one` says why).
+                    ".byte 0xC5, 0xF8, 0x77",
                     $crate::sysv_stack_args!($( $arg ),*),
                     "call {body}",
                     "mov rsp, rbp",
