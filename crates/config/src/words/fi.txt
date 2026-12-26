@@ -339,14 +339,15 @@ The port is removed.	Portti on poistettu.
 The port is removed. Delete what is left by hand. {}	Portti on poistettu. Poista loput käsin. {}
 There are no logs yet.	Lokeja ei ole vielä.
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	Valitse pelikansio, CUSA03627 tai CUSA03745.
+Choose your game folder.	Valitse pelikansio.
 There are no game files in {}.	Kansiossa {} ei ole pelin tiedostoja.
 {} is missing.	{} puuttuu.
 {} is missing or damaged.	{} puuttuu tai on vioittunut.
 {} is damaged.	{} on vioittunut.
 {} is incomplete. Copy it again.	{} on vajaa. Kopioi se uudelleen.
 {} is still encrypted. The port needs decrypted files.	{} on yhä salattu. Portti tarvitsee puretut tiedostot.
-{} holds {}. The port needs {} or {}.	{} sisältää version {}. Portti vaatii version {} tai {}.
+{} holds another game.	{} sisältää toisen pelin.
+The port hasn't been tested with this release of the game.	Porttia ei ole testattu tämän pelin version kanssa.
 {} is version {}. The port needs {}.	{} on versio {}. Portti vaatii version {}.
 There is no language file in {}, such as {}.	Kansiosta {} puuttuu kielitiedosto, kuten {}.
 The game folder holds only the update. Choose version {} there.	Pelikansiossa on vain päivitys. Valitse sinne versio {}.

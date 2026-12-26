@@ -339,14 +339,15 @@ The port is removed.	移植版已删除
 The port is removed. Delete what is left by hand. {}	移植版已删除。请手动删除剩余内容。{}
 There are no logs yet.	尚无日志
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	请选择游戏文件夹，CUSA03627 或 CUSA03745
+Choose your game folder.	请选择游戏文件夹
 There are no game files in {}.	{} 中没有游戏文件
 {} is missing.	缺少 {}
 {} is missing or damaged.	{} 缺失或损坏
 {} is damaged.	{} 已损坏
 {} is incomplete. Copy it again.	{} 不完整。请重新复制
 {} is still encrypted. The port needs decrypted files.	{} 仍处于加密状态。移植版需要解密后的文件
-{} holds {}. The port needs {} or {}.	{} 中是 {}。移植版需要 {} 或 {}
+{} holds another game.	{} 中是另一款游戏
+The port hasn't been tested with this release of the game.	尚未用此版本的游戏测试过移植版
 {} is version {}. The port needs {}.	{} 的版本为 {}。移植版需要 {}
 There is no language file in {}, such as {}.	{} 中没有语言文件，例如 {}
 The game folder holds only the update. Choose version {} there.	游戏文件夹中只有更新。请在此选择版本 {}

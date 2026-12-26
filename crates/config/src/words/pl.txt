@@ -339,14 +339,15 @@ The port is removed.	Port został usunięty.
 The port is removed. Delete what is left by hand. {}	Port został usunięty. Resztę usuń ręcznie. {}
 There are no logs yet.	Nie ma jeszcze logów.
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	Wybierz folder gry, CUSA03627 lub CUSA03745.
+Choose your game folder.	Wybierz folder gry.
 There are no game files in {}.	W {} nie ma plików gry.
 {} is missing.	Brakuje {}.
 {} is missing or damaged.	{} nie istnieje lub jest uszkodzony.
 {} is damaged.	{} jest uszkodzony.
 {} is incomplete. Copy it again.	{} jest niekompletny. Skopiuj go ponownie.
 {} is still encrypted. The port needs decrypted files.	{} jest nadal zaszyfrowany. Port wymaga odszyfrowanych plików.
-{} holds {}. The port needs {} or {}.	{} zawiera {}. Port wymaga {} lub {}.
+{} holds another game.	{} zawiera inną grę.
+The port hasn't been tested with this release of the game.	Port nie był testowany z tym wydaniem gry.
 {} is version {}. The port needs {}.	{} ma wersję {}. Port wymaga {}.
 There is no language file in {}, such as {}.	W {} brakuje pliku językowego, takiego jak {}.
 The game folder holds only the update. Choose version {} there.	W folderze gry jest tylko aktualizacja. Wybierz tam wersję {}.

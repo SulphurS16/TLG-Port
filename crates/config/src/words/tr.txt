@@ -339,14 +339,15 @@ The port is removed.	Port kaldırıldı.
 The port is removed. Delete what is left by hand. {}	Port kaldırıldı. Kalanı elle sil. {}
 There are no logs yet.	Henüz günlük yok.
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	Oyun klasörünü seç, CUSA03627 veya CUSA03745.
+Choose your game folder.	Oyun klasörünü seç.
 There are no game files in {}.	{} içinde oyun dosyası yok.
 {} is missing.	{} eksik.
 {} is missing or damaged.	{} eksik veya hasarlı.
 {} is damaged.	{} hasarlı.
 {} is incomplete. Copy it again.	{} eksik kopyalanmış. Yeniden kopyala.
 {} is still encrypted. The port needs decrypted files.	{} hâlâ şifreli. Port, şifresi çözülmüş dosyalar ister.
-{} holds {}. The port needs {} or {}.	{} içinde {} var. Port {} veya {} ister.
+{} holds another game.	{} içinde başka bir oyun var.
+The port hasn't been tested with this release of the game.	Port bu oyun sürümüyle denenmedi.
 {} is version {}. The port needs {}.	{} sürümü {}. Portun istediği {}.
 There is no language file in {}, such as {}.	{} içinde dil dosyası yok, örneğin {}.
 The game folder holds only the update. Choose version {} there.	Oyun klasöründe yalnızca güncelleme var. Orada {} sürümünü seç.

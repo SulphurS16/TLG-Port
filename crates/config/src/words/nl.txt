@@ -339,14 +339,15 @@ The port is removed.	De port is verwijderd.
 The port is removed. Delete what is left by hand. {}	De port is verwijderd. Wis de rest met de hand. {}
 There are no logs yet.	Er zijn nog geen logboeken.
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	Kies je gamemap, CUSA03627 of CUSA03745.
+Choose your game folder.	Kies je gamemap.
 There are no game files in {}.	Er staan geen gamebestanden in {}.
 {} is missing.	{} ontbreekt.
 {} is missing or damaged.	{} ontbreekt of is beschadigd.
 {} is damaged.	{} is beschadigd.
 {} is incomplete. Copy it again.	{} is onvolledig. Kopieer het opnieuw.
 {} is still encrypted. The port needs decrypted files.	{} is nog versleuteld. De port heeft ontsleutelde bestanden nodig.
-{} holds {}. The port needs {} or {}.	{} bevat {}. De port heeft {} of {} nodig.
+{} holds another game.	{} bevat een andere game.
+The port hasn't been tested with this release of the game.	De port is niet getest met deze uitgave van het spel.
 {} is version {}. The port needs {}.	{} is versie {}. De port heeft {} nodig.
 There is no language file in {}, such as {}.	In {} ontbreekt een taalbestand zoals {}.
 The game folder holds only the update. Choose version {} there.	De gamemap bevat alleen de update. Kies daar versie {}.

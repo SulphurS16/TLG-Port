@@ -339,14 +339,15 @@ The port is removed.	Porten er fjernet.
 The port is removed. Delete what is left by hand. {}	Porten er fjernet. Slett resten for hånd. {}
 There are no logs yet.	Det finnes ingen logger ennå.
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	Velg spillmappen, CUSA03627 eller CUSA03745.
+Choose your game folder.	Velg spillmappen.
 There are no game files in {}.	Det er ingen spillfiler i {}.
 {} is missing.	{} mangler.
 {} is missing or damaged.	{} mangler eller er skadet.
 {} is damaged.	{} er skadet.
 {} is incomplete. Copy it again.	{} er ufullstendig. Kopier den på nytt.
 {} is still encrypted. The port needs decrypted files.	{} er fortsatt kryptert. Porten trenger dekrypterte filer.
-{} holds {}. The port needs {} or {}.	{} inneholder {}. Porten krever {} eller {}.
+{} holds another game.	{} inneholder et annet spill.
+The port hasn't been tested with this release of the game.	Porten er ikke testet med denne utgaven av spillet.
 {} is version {}. The port needs {}.	{} er versjon {}. Porten krever {}.
 There is no language file in {}, such as {}.	I {} mangler en språkfil som {}.
 The game folder holds only the update. Choose version {} there.	Spillmappen har bare oppdateringen. Velg versjon {} der.

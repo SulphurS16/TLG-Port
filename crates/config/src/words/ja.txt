@@ -339,14 +339,15 @@ The port is removed.	移植版を削除しました
 The port is removed. Delete what is left by hand. {}	移植版を削除しました。残りは手動で削除してください。{}
 There are no logs yet.	ログはまだありません
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	ゲームのフォルダを選んでください。CUSA03627かCUSA03745です
+Choose your game folder.	ゲームのフォルダを選んでください
 There are no game files in {}.	{}にゲームのファイルがありません
 {} is missing.	{}がありません
 {} is missing or damaged.	{}がないか破損しています
 {} is damaged.	{}が破損しています
 {} is incomplete. Copy it again.	{}は不完全です。もう一度コピーしてください
 {} is still encrypted. The port needs decrypted files.	{}は暗号化されたままです。移植版には復号済みファイルが必要です
-{} holds {}. The port needs {} or {}.	{}の中身は{}です。移植版には{}か{}が必要です
+{} holds another game.	{}の中身は別のゲームです
+The port hasn't been tested with this release of the game.	この版のゲームでは移植版をまだ試していません
 {} is version {}. The port needs {}.	{}のバージョンは{}です。移植版には{}が必要です
 There is no language file in {}, such as {}.	{}に{}などの言語ファイルがありません
 The game folder holds only the update. Choose version {} there.	ゲームのフォルダに更新データしかありません。バージョン{}を選んでください

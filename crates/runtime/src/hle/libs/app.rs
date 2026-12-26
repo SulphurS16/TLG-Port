@@ -68,6 +68,24 @@ fn sfo_int(key: &str) -> Option<u32> {
     }
 }
 
+/// Where the release was made for, as the game's program counts it: 0 Japan, 1 America, 2 Europe, 3 Asia, 4 China. It goes by it for its languages. The card says it; where a copy's card doesn't, its
+/// number does, else the languages in its files.
+fn region() -> u32 {
+    let title = match param_sfo().get("TITLE_ID") {
+        Some(SfoValue::Str(t)) => t.as_str(),
+        _ => "",
+    };
+    let has = |c: &str| crate::hle::kernel::fs::host_path_existing(&format!("/app0/trico_{c}.psarc")).is_some();
+    region_of(sfo_int("USER_DEFINED_PARAM_1"), title, has)
+}
+fn region_of(card: Option<u32>, title: &str, has: impl Fn(&str) -> bool) -> u32 {
+    let of = [("CUSA05152", 0), ("CUSA03627", 1), ("CUSA03745", 2), ("CUSA04936", 3), ("CUSA04937", 4)];
+    card.filter(|r| *r <= 4).or_else(|| of.iter().find(|x| x.0 == title).map(|x| x.1)).unwrap_or_else(|| {
+        let any = |l: &[&str]| l.iter().any(|c| has(c));
+        if any(&["enu"]) { 1 } else if any(&["zhc"]) { 4 } else if any(&["kor", "zht", "ena"]) { 3 } else if any(&["jpn"]) { 0 } else { 2 }
+    })
+}
+
 pub const USER_ID: i32 = 1;
 static USER_EVENT_SENT: AtomicBool = AtomicBool::new(false);
 static PLAYGO_CHUNKS: Mutex<Option<u32>> = Mutex::new(None);
@@ -136,7 +154,8 @@ sysv! {
         if value.is_null() { return 0x80D9_0002u32 as i32; }
         *value = match id {
             0 => 3, // SKU_FLAG_FULL
-            1..=4 => sfo_int(&format!("USER_DEFINED_PARAM_{id}")).unwrap_or(0) as i32,
+            1 => region() as i32,
+            2..=4 => sfo_int(&format!("USER_DEFINED_PARAM_{id}")).unwrap_or(0) as i32,
             _ => return 0x80D9_0002u32 as i32,
         };
         crate::debug!("sceAppContentAppParamGetInt({id}) = {}", *value);
@@ -287,6 +306,15 @@ mod tests {
         b.extend(keys);
         b.extend(data);
         b
+    }
+
+    #[test]
+    fn a_copy_without_a_region_gets_its_own() {
+        let has = |l: &'static [&'static str]| move |c: &str| l.contains(&c);
+        assert_eq!(region_of(Some(0), "CUSA05152", has(&["jpn"])), 0);
+        assert_eq!(region_of(None, "CUSA04936", has(&["ena"])), 3);
+        assert_eq!([&["enu", "esl"][..], &["ene", "ger"], &["kor", "ena"], &["jpn"], &["zhc"]].map(|l| region_of(None, "CUSA00042", |c| l.contains(&c))), [1, 2, 3, 0, 4]);
+        assert_eq!(region_of(Some(77), "", has(&["ene"])), 2);
     }
 
     #[test]

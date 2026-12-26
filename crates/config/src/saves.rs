@@ -1,8 +1,8 @@
 //! The game's save folder and its backups.
 //!
 //! The title keeps its progress in save-data memory, stored by the runtime
-//! as `saves\<user>\<title id>\sdmemory\memory.dat` (CUSA03627 for the US
-//! release, CUSA03745 for the EU one; + `memory.dat.bak`, the
+//! as `saves\<user>\<title id>\sdmemory\memory.dat` (by the release's
+//! number, such as CUSA03627 for America's; + `memory.dat.bak`, the
 //! previous write, and `sce_sys\param.bin`). Before it replaces the file the
 //! runtime copies the previous one into `save-backups\<UTC stamp>\` (at
 //! most one copy per few minutes, as many kept as the setting `save_backups`
@@ -13,8 +13,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub const TITLE: &str = "CUSA03627";
-/// The titles whose saves are looked for (US, EU).
-pub const TITLES: [&str; 2] = ["CUSA03627", "CUSA03745"];
+/// Whether a folder's name is a release's number.
+pub fn is_title(name: &str) -> bool {
+    name.len() == 9 && name.starts_with("CUSA") && name[4..].bytes().all(|b| b.is_ascii_digit())
+}
 /// The size of the game's save-data memory, and how it begins: its own size, but for the eight bytes that say it.
 const MEMORY: u64 = 1 << 20;
 /// The files of a save (relative to its sdmemory folder).
@@ -37,7 +39,9 @@ pub fn memory_dirs(saves: &Path) -> Vec<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
-        .flat_map(|e| TITLES.map(|t| e.path().join(t).join("sdmemory")))
+        .flat_map(|e| std::fs::read_dir(e.path()).into_iter().flatten().flatten())
+        .filter(|e| is_title(&e.file_name().to_string_lossy()))
+        .map(|e| e.path().join("sdmemory"))
         .filter(|d| d.join("memory.dat").is_file() || d.join("memory.dat.bak").is_file())
         .collect();
     v.sort();
@@ -45,7 +49,7 @@ pub fn memory_dirs(saves: &Path) -> Vec<PathBuf> {
 }
 
 /// The memory folder of the first user (`saves\1\...` unless only another
-/// user has one); of its titles the one saved last (US and EU saves apart).
+/// user has one); of its titles the one saved last (each release's saves lie apart).
 pub fn main_memory_dir(saves: &Path) -> PathBuf {
     let dirs = memory_dirs(saves);
     let user = |d: &Path| d.parent().and_then(Path::parent).map(Path::to_path_buf);
@@ -337,8 +341,8 @@ mod tests {
         assert_eq!((place_of(&mem).as_str(), backups(&bk).len()), ("s09_TheTower", 4));
         // The same where there is no save yet, in the folder of the player's own release.
         let new = tmp.join("new");
-        import(&tmp.join("ps4"), &new, &bk, TITLES[1]).unwrap();
-        assert_eq!(place_of(&new.join("1").join(TITLES[1]).join("sdmemory")), "s09_TheTower");
+        import(&tmp.join("ps4"), &new, &bk, "CUSA05152").unwrap();
+        assert_eq!(place_of(&new.join("1").join("CUSA05152").join("sdmemory")), "s09_TheTower");
         assert_eq!(std::fs::read_dir(&new).unwrap().count(), 1);
         // Another folder for them all: an empty one gets them, one with saves keeps its own.
         let other = tmp.join("other");

@@ -170,7 +170,7 @@ impl Language {
     /// program's table, indexed by system-language code).
     pub fn variants(self) -> &'static [(i32, &'static str)] {
         match self {
-            Language::English => &[(1, "enu"), (18, "ene")],
+            Language::English => &[(1, "enu"), (18, "ene"), (1, "ena")],
             Language::Spanish => &[(20, "esl"), (3, "ess")],
             Language::French => &[(22, "frc"), (2, "frf")],
             Language::Portuguese => &[(17, "ptb"), (7, "ptp")],
@@ -217,7 +217,8 @@ impl Language {
 /// The name of a language variant (archive code), in that language.
 pub fn variant_label(code: &str) -> &'static str {
     match code {
-        "enu" => "English",
+        // (Asia's own, which its program takes for any language it hasn't got.)
+        "enu" | "ena" => "English",
         "ene" => "English (UK)",
         "esl" => "Español (Latinoamérica)",
         "ess" => "Español (España)",

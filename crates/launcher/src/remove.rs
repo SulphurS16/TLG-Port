@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use tlg_config::Values;
-use tlg_config::game::TITLES;
+use tlg_config::game::RELEASES;
 use tlg_config::paths::{Layout, PORTABLE_MARKER, Paths};
 
 /// What the port made for the player and for itself: the settings' folder, and the one for what can be made again.
@@ -34,7 +34,7 @@ pub fn remove(p: &Paths, saves: bool) -> Result<(), String> {
     CACHE.iter().for_each(|n| gone(&p.cache.join(n), &mut left));
     if let Some(d) = elsewhere.filter(|_| saves) {
         // (Only what is this game's there.)
-        for t in TITLES {
+        for (t, _) in RELEASES {
             gone(&d.join("1").join(t), &mut left);
             gone(&d.join(format!("trophies-{t}.txt")), &mut left);
         }

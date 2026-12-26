@@ -1074,7 +1074,7 @@ const LOGO_SITE: usize = 0x231f21;
 const LOGO_BYTES: [u8; 8] = [0x4C, 0x8D, 0xAC, 0x24, 0xF8, 0x05, 0x00, 0x00];
 
 /// PC Settings `skip_intro`: the boot sequence shows neither logo nor the
-/// black lead-in (the title screen and the game's own boot steps stay).
+/// Chinese release's notice nor the black lead-in (the title screen and the game's own boot steps stay).
 fn patch_logos(p: &mut Patcher) -> Result<(), String> {
     use iced_x86::code_asm::*;
     let base = p.base;
@@ -1083,6 +1083,7 @@ fn patch_logos(p: &mut Patcher) -> Result<(), String> {
         // The table's entries (0x1c bytes, an enabled flag first): the black
         // lead-in, China's health notice, SIE, Japan Studio.
         a.mov(dword_ptr(rsp + 0x6f0), 0)?;
+        a.mov(dword_ptr(rsp + 0x70c), 0)?;
         a.mov(dword_ptr(rsp + 0x728), 0)?;
         a.mov(dword_ptr(rsp + 0x744), 0)?;
         a.add_instruction(*ins)?;

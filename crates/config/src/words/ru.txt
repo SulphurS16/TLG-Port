@@ -339,14 +339,15 @@ The port is removed.	Порт удалён.
 The port is removed. Delete what is left by hand. {}	Порт удалён. Удалите остатки вручную. {}
 There are no logs yet.	Логов пока нет.
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	Выберите папку игры, CUSA03627 или CUSA03745.
+Choose your game folder.	Выберите папку игры.
 There are no game files in {}.	В {} нет файлов игры.
 {} is missing.	Нет файла {}.
 {} is missing or damaged.	{} отсутствует или повреждён.
 {} is damaged.	{} повреждён.
 {} is incomplete. Copy it again.	{} неполный. Скопируйте его ещё раз.
 {} is still encrypted. The port needs decrypted files.	{} всё ещё зашифрован. Порту нужны расшифрованные файлы.
-{} holds {}. The port needs {} or {}.	В {} лежит {}. Порту нужна {} или {}.
+{} holds another game.	В {} лежит другая игра.
+The port hasn't been tested with this release of the game.	Порт ещё не проверен с этим изданием игры.
 {} is version {}. The port needs {}.	{} имеет версию {}. Порту нужна {}.
 There is no language file in {}, such as {}.	В {} нет языкового файла, например {}.
 The game folder holds only the update. Choose version {} there.	В папке игры только обновление. Выберите там версию {}.

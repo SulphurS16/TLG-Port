@@ -86,6 +86,11 @@ fn prot_from_flags(flags: u32) -> u32 {
 pub fn load(path: &Path, is_main: bool) -> Result<Arc<LoadedModule>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let m = Module::parse(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    if is_main {
+        // (Another program that the port's own functions fit is played: a release nobody has tried, or a player's small changes to it. One they don't fit ends right after this, `native::install`.)
+        let n = m.code_number();
+        crate::info!("the game's program: {n:016x}, {}", if n == tlg_config::game::PROGRAM { "the one the port knows" } else { "not the one the port knows" });
+    }
     let dynamic = m.dynamic().map_err(|e| format!("{}: {e}", path.display()))?;
     let image_size = m.image_span(PAGE);
     let size = image_size + TRAMPOLINE_SPACE;

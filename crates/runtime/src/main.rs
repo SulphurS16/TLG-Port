@@ -158,7 +158,7 @@ fn parse_args() -> Config {
                     Some(d) => tlg_config::game::meant(Path::new(&d)).or(Some((d.into(), None))),
                     None => tlg_config::Values::read(&paths).ok().and_then(|(v, _)| tlg_config::game::find(&paths, &v)),
                 };
-                let wrong = found.map_or(vec!["Choose your game folder, CUSA03627 or CUSA03745.".to_string()], |(g, u)| tlg_config::game::problems(&g, u.as_deref()));
+                let wrong = found.map_or(vec!["Choose your game folder.".to_string()], |(g, u)| tlg_config::game::problems(&g, u.as_deref()));
                 wrong.iter().for_each(|w| println!("{w}"));
                 std::process::exit(if wrong.is_empty() { exit::FINE } else { exit::FILES } as i32);
             }

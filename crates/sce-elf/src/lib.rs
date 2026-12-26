@@ -362,6 +362,17 @@ impl Module {
         &self.bytes
     }
 
+    /// A number for the program's code: the same wherever the code is the same, whatever kind of file it came in and however its data differs.
+    pub fn code_number(&self) -> u64 {
+        let code = (0..self.phdrs.len()).filter(|&i| self.phdrs[i].p_type == PT_LOAD && self.phdrs[i].p_flags & PF_X != 0).filter_map(|i| self.segment_data(i));
+        code.fold(0xCBF2_9CE4_8422_2325, |h, d| {
+            let words = d.chunks_exact(8);
+            let rest = words.remainder().iter().fold(d.len() as u64, |r, b| r << 8 | *b as u64);
+            let h = words.fold(h, |h: u64, w| (h ^ u64::from_le_bytes(w.try_into().unwrap())).wrapping_mul(0x100_0000_01B3).rotate_left(23));
+            (h ^ rest).wrapping_mul(0x100_0000_01B3)
+        })
+    }
+
     /// The file-backed bytes of program header `i` (length p_filesz), if present.
     pub fn segment_data(&self, i: usize) -> Option<&[u8]> {
         let p = self.phdrs.get(i)?;

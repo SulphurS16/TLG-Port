@@ -1,61 +1,49 @@
-//! The game's files: found, and checked before anything else starts, each fault said in plain words. The Last Guardian came out as CUSA03627 (America) and CUSA03745 (Europe), version 01.00, and both need
-//! update 01.03, whose program is the same. Players have the game and the update as two folders, or the update merged into the game's. What is checked comes from the player's own files, by what each
-//! folder's `param.sfo` says; nothing made from the game is in here. The port decrypts nothing: the programs have to be decrypted already.
+//! The game's files: found, and checked before anything else starts, each fault said in plain words. The Last Guardian came out in five releases, version 01.00, and all need update 01.03, whose program is
+//! the same in all of them as far as is known. Players have the game and the update as two folders, or the update merged into the game's. What is checked comes from the player's own files: what each
+//! folder's `param.sfo` says and which archives lie in it, whatever the folder is called; nothing made from the game is in here. The port decrypts nothing: the programs have to be decrypted already.
 
 use crate::paths::Paths;
 use crate::settings::Language;
 use crate::{Values, sfo};
 use std::path::{Path, PathBuf};
 
-pub const TITLES: [&str; 2] = ["CUSA03627", "CUSA03745"];
-pub const BASE_VERSION: &str = "01.00";
+/// The releases, and whether the port has been tried with one. A release that isn't here is taken as well, if it is this game: its number only says where its saves lie.
+/// (The program goes by a number on the same card, `USER_DEFINED_PARAM_1`: 0 Japan, 1 America, 2 Europe, 3 Asia, 4 China.)
+pub const RELEASES: [(&str, bool); 5] = [
+    ("CUSA03627", true),  // America
+    ("CUSA03745", true),  // Europe
+    ("CUSA05152", false), // Japan
+    ("CUSA04936", false), // Asia
+    ("CUSA04937", false), // China
+];
 pub const UPDATE_VERSION: &str = "01.03";
+/// That update's program, by its code (`sce_elf::Module::code_number`).
+pub const PROGRAM: u64 = 0x4E02_A8A6_0348_9D45;
 
-/// The size of update 01.03's program, the same in both releases: a folder that calls itself 01.00 (merged by hand) holds the update when its program is this one and the update's archives are there.
-const EBOOT_0103: u64 = 93_028_655;
 const MODULES: [&str; 3] = ["eboot.bin", "sce_module/libc.prx", "sce_module/libSceFios2.prx"];
+/// The archives every release has, and its update's beside them; each language has one more.
+const BASE: [&str; 4] = ["trico_boot.psarc", "trico_001.psarc", "trico_002.psarc", "trico_003.psarc"];
+const UPDATE: [&str; 4] = ["trico_bootp.psarc", "trico_001p.psarc", "trico_002p.psarc", "trico_003p.psarc"];
 
-/// The American game's archives and their sizes; then its update's. (European ones differ in the languages they carry, and so in their sizes: there the names count, and one language at least.)
-const BASE: [(&str, u64); 8] = [
-    ("trico_001.psarc", 6_216_761_600),
-    ("trico_002.psarc", 5_743_801_247),
-    ("trico_003.psarc", 7_238_353_034),
-    ("trico_boot.psarc", 2_903_783_755),
-    ("trico_enu.psarc", 296_510_720),
-    ("trico_esl.psarc", 286_613_248),
-    ("trico_frc.psarc", 288_351_232),
-    ("trico_ptb.psarc", 288_843_008),
-];
-const UPDATE: [(&str, u64); 8] = [
-    ("trico_001p.psarc", 270_074_112),
-    ("trico_002p.psarc", 301_924_608),
-    ("trico_003p.psarc", 528_810_240),
-    ("trico_bootp.psarc", 547_745_304),
-    ("trico_enup.psarc", 485_213),
-    ("trico_eslp.psarc", 275_172),
-    ("trico_frcp.psarc", 275_172),
-    ("trico_ptbp.psarc", 275_172),
-];
-/// How many of them every release has.
-const SHARED: usize = 4;
-
-/// What a folder holds, by what it says itself.
+/// What a folder holds, by what it says itself and by its archives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Holds {
-    /// Version 01.00 alone.
+    /// The game alone.
     Base,
     /// Update 01.03 alone.
     Update,
-    /// Update 01.03 merged into 01.00.
+    /// Both in one.
     Merged,
-    /// Another title, or another version of this one.
+    /// An older update alone.
+    Older,
+    /// Another game.
     Other,
     /// A program, but nothing that says of what.
     Unsaid,
     Nothing,
 }
 
-/// A folder and which title and version it says it is.
+/// A folder and which release and version it says it is.
 struct Folder<'a> {
     dir: &'a Path,
     holds: Holds,
@@ -64,20 +52,31 @@ struct Folder<'a> {
 }
 
 fn look(dir: &Path) -> Folder<'_> {
+    let there = |n: &str| dir.join(n).is_file();
+    let (base, update) = (there(BASE[0]), there(UPDATE[0]));
     let about = std::fs::read(dir.join("sce_sys").join("param.sfo")).ok().and_then(|b| sfo::parse(&b));
     let Some(m) = about else {
-        let holds = if dir.join("eboot.bin").exists() || dir.join("sce_sys").join("param.sfo").exists() { Holds::Unsaid } else { Holds::Nothing };
+        let holds = if base || update || dir.join("eboot.bin").exists() || dir.join("sce_sys").join("param.sfo").exists() { Holds::Unsaid } else { Holds::Nothing };
         return Folder { dir, holds, title: String::new(), version: String::new() };
     };
     let (title, version, category) = (sfo::text(&m, "TITLE_ID"), sfo::text(&m, "APP_VER"), sfo::text(&m, "CATEGORY"));
-    let there = |n: &str| dir.join(n).exists();
-    let merged = || std::fs::metadata(dir.join("eboot.bin")).is_ok_and(|m| m.len() == EBOOT_0103) && there("trico_bootp.psarc");
-    let holds = match (TITLES.contains(&title.as_str()), version.as_str(), category.as_str()) {
-        (true, BASE_VERSION, "gd") => if merged() { Holds::Merged } else { Holds::Base },
-        (true, UPDATE_VERSION, "gp") => if there("trico_boot.psarc") { Holds::Merged } else { Holds::Update },
-        _ => Holds::Other,
+    let ours = base || update || RELEASES.iter().any(|r| r.0 == title);
+    let holds = match category.as_str() {
+        _ if !ours => Holds::Other,
+        "gp" if base && update => Holds::Merged,
+        "gp" if version == UPDATE_VERSION => Holds::Update,
+        "gp" => Holds::Older,
+        // (Sold with the update in it, or put together by hand: then the game's own card may have stayed, and the program says it.)
+        _ if version == UPDATE_VERSION => Holds::Merged,
+        _ if base && update && program(dir) == Some(PROGRAM) => Holds::Merged,
+        _ => Holds::Base,
     };
     Folder { dir, holds, title, version }
+}
+
+/// The number of a folder's program, if it can be read.
+pub fn program(dir: &Path) -> Option<u64> {
+    Some(sce_elf::Module::parse(std::fs::read(dir.join("eboot.bin")).ok()?).ok()?.code_number())
 }
 
 impl Folder<'_> {
@@ -101,24 +100,72 @@ impl Folder<'_> {
             }
         }
         let (base, update) = (matches!(self.holds, Holds::Base | Holds::Merged), matches!(self.holds, Holds::Update | Holds::Merged));
-        let american = self.title == TITLES[0];
-        for (list, _) in [(BASE, base), (UPDATE, update)].into_iter().filter(|l| l.1) {
-            for (n, size) in list.into_iter().take(if american { list.len() } else { SHARED }) {
-                match std::fs::metadata(self.dir.join(n)).map(|m| m.len()) {
-                    Err(_) => out.push(format!("{} is missing.", self.named(n))),
-                    Ok(l) if l == 0 || american && l != size => out.push(format!("{} is incomplete. Copy it again.", self.named(n))),
-                    Ok(_) => {}
-                }
-            }
+        // (Sold with the update in it, there may be no archives of its own.)
+        let update = update && (!base || self.dir.join(UPDATE[0]).is_file());
+        let p = if base { "" } else { "p" };
+        let languages = Language::available(|c| self.dir.join(format!("trico_{c}{p}.psarc")).exists());
+        if languages.is_empty() {
+            out.push(format!("There is no language file in {}, such as {}.", self.name(), format_args!("trico_enu{p}.psarc")));
         }
-        if !american {
-            let p = if base { "" } else { "p" };
-            if Language::available(|c| self.dir.join(format!("trico_{c}{p}.psarc")).exists()).is_empty() {
-                out.push(format!("There is no language file in {}, such as {}.", self.name(), format_args!("trico_ene{p}.psarc")));
+        let own: Vec<String> = languages.into_iter().flat_map(|l| [base.then(|| format!("trico_{}.psarc", l.2)), update.then(|| format!("trico_{}p.psarc", l.2))]).flatten().collect();
+        // (A language's update isn't asked for: some copies leave it out, and the game does without.)
+        let own = own.iter().map(String::as_str).filter(|n| self.dir.join(n).exists());
+        for n in BASE.into_iter().filter(|_| base).chain(UPDATE.into_iter().filter(|_| update)).chain(own) {
+            match archive(&self.dir.join(n)) {
+                None => out.push(format!("{} is missing.", self.named(n))),
+                Some(Archive::Whole) => {}
+                Some(Archive::Short) => out.push(format!("{} is incomplete. Copy it again.", self.named(n))),
+                Some(Archive::Else) => out.push(format!("{} is damaged.", self.named(n))),
             }
         }
         out
     }
+}
+
+/// How an archive looks from its own list of contents.
+#[derive(Debug, PartialEq)]
+enum Archive {
+    Whole,
+    /// It ends before the last of what it lists.
+    Short,
+    /// No archive.
+    Else,
+}
+/// Looks at one: its list says where each of its files lies and how large its pieces are. None: there is none.
+fn archive(p: &Path) -> Option<Archive> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(p).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut h = [0u8; 32];
+    if f.read_exact(&mut h).is_err() {
+        return Some(Archive::Short);
+    }
+    let word = |b: &[u8], at: usize, n: usize| b.get(at..at + n).map(|b| b.iter().fold(0u64, |v, x| v << 8 | *x as u64));
+    let w = |at| word(&h, at, 4).unwrap_or(0) as usize;
+    let (list, each, files, block) = (w(12), w(16), w(20), w(24) as u64);
+    if &h[..4] != b"PSAR" || each != 30 || block == 0 || list < 32 + files * each || list > 1 << 28 {
+        return Some(Archive::Else);
+    }
+    if len < list as u64 {
+        return Some(Archive::Short);
+    }
+    let mut b = vec![0u8; list - 32];
+    if f.read_exact(&mut b).is_err() {
+        return Some(Archive::Short);
+    }
+    // (The last one's pieces: as many as its size makes, each with its length; 0 is a whole one.)
+    let of = |i: usize| Some((word(&b, i * 30 + 16, 4)?, word(&b, i * 30 + 20, 5)?, word(&b, i * 30 + 25, 5)?));
+    let Some((first, size, at)) = (0..files).filter_map(of).max_by_key(|f| f.2) else { return Some(Archive::Else) };
+    let wide = if block <= 1 << 16 { 2 } else if block <= 1 << 24 { 3 } else { 4 };
+    let mut end = at;
+    for k in 0..size.div_ceil(block) {
+        end += match word(&b, files * 30 + (first + k) as usize * wide, wide) {
+            Some(0) => block.min(size - k * block),
+            Some(n) => n,
+            None => return Some(Archive::Else),
+        };
+    }
+    Some(if len < end { Archive::Short } else { Archive::Whole })
 }
 
 /// The start of a file, if it is there.
@@ -132,20 +179,19 @@ fn head(p: &Path) -> Option<Vec<u8>> {
 /// What is wrong with the game's folder and its update's (None: merged into the game's), in plain words; empty when all is well.
 pub fn problems(game: &Path, update: Option<&Path>) -> Vec<String> {
     let g = look(game);
-    let needs = |f: &Folder| format!("{} holds {}. The port needs {} or {}.", f.name(), f.title, TITLES[0], TITLES[1]);
-    let version = |f: &Folder, want: &str| format!("{} is version {}. The port needs {want}.", f.name(), f.version);
+    let other = |f: &Folder| format!("{} holds another game.", f.name());
+    let missing = format!("The update {UPDATE_VERSION} is missing. Choose its folder too.");
     match g.holds {
         Holds::Nothing => return vec![format!("There are no game files in {}.", g.name())],
         Holds::Unsaid => return vec![format!("{} is missing or damaged.", g.named("sce_sys/param.sfo"))],
-        Holds::Other if TITLES.contains(&g.title.as_str()) => return vec![version(&g, BASE_VERSION)],
-        Holds::Other => return vec![needs(&g)],
-        Holds::Update => return vec![format!("The game folder holds only the update. Choose version {BASE_VERSION} there.")],
+        Holds::Other => return vec![other(&g)],
+        Holds::Update | Holds::Older => return vec!["The game folder holds only the update. Choose version 01.00 there.".to_string()],
         Holds::Base | Holds::Merged => {}
     }
     let mut out = g.faults();
     match (update.map(look), &g.holds) {
         (None, Holds::Merged) => {}
-        (None, _) => out.push(format!("The update {UPDATE_VERSION} is missing. Choose its folder too.")),
+        (None, _) => out.push(missing),
         (Some(_), Holds::Merged) => out.push("The game folder holds the update already. Leave the update folder empty.".into()),
         (Some(u), _) => match u.holds {
             Holds::Update if u.title != g.title => out.push(format!("The update is for {}. The game is {}.", u.title, g.title)),
@@ -153,11 +199,16 @@ pub fn problems(game: &Path, update: Option<&Path>) -> Vec<String> {
             Holds::Base | Holds::Merged => out.push(format!("The update folder holds the game. Choose the update {UPDATE_VERSION} there.")),
             Holds::Nothing => out.push(format!("There are no game files in {}.", u.name())),
             Holds::Unsaid => out.push(format!("{} is missing or damaged.", u.named("sce_sys/param.sfo"))),
-            Holds::Other if TITLES.contains(&u.title.as_str()) => out.push(version(&u, UPDATE_VERSION)),
-            Holds::Other => out.push(needs(&u)),
+            Holds::Older => out.push(format!("{} is version {}. The port needs {UPDATE_VERSION}.", u.name(), u.version)),
+            Holds::Other => out.push(other(&u)),
         },
     }
     out
+}
+
+/// Whether the port has been tried with this release of the game.
+pub fn tried(title: &str) -> bool {
+    RELEASES.iter().any(|r| r.0 == title && r.1)
 }
 
 fn folders(dir: &Path) -> Vec<PathBuf> {
@@ -191,7 +242,7 @@ pub fn find(p: &Paths, v: &Values) -> Option<(PathBuf, Option<PathBuf>)> {
     [p.exe_dir.clone(), p.exe_dir.join("game"), p.game_root.clone()].iter().find_map(|d| meant(d))
 }
 
-/// The title a folder says it holds (`CUSA03627`).
+/// The release a folder says it holds (`CUSA03627`).
 pub fn title(dir: &Path) -> String {
     look(dir).title
 }
@@ -225,13 +276,34 @@ pub mod tests {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, b).unwrap();
     }
-    /// A folder that says it is this title, version and kind, with all it needs. (European: there sizes don't count.)
+    /// An archive with two files in it, one of three pieces.
+    fn psarc() -> Vec<u8> {
+        let (files, block) = ([(0u32, 3u64, 200u64), (1, 140_000, 210)], 1u32 << 16);
+        let pieces = [3u16, 0, 5000, 7];
+        let mut b = [&b"PSAR"[..], &[0, 1, 0, 4], b"zlib"].concat();
+        let list = 32 + files.len() * 30 + pieces.len() * 2;
+        [list as u32, 30, files.len() as u32, block, 0].iter().for_each(|v| b.extend(v.to_be_bytes()));
+        for (first, size, at) in files {
+            b.extend([0; 16]);
+            b.extend(first.to_be_bytes());
+            b.extend(&size.to_be_bytes()[3..]);
+            b.extend(&at.to_be_bytes()[3..]);
+        }
+        pieces.iter().for_each(|v| b.extend(v.to_be_bytes()));
+        b.resize(210 + 65_536 + 5_007, 1);
+        b
+    }
+    /// A program: a module with a little code, which isn't the game's.
+    fn eboot() -> Vec<u8> {
+        [&[0x7F, b'E', b'L', b'F', 2, 1][..], &[0; 58]].concat()
+    }
+    /// A folder that says it is this release, version and kind, with all it needs.
     pub fn folder(d: &Path, title: &str, version: &str, kind: &str) {
         put(&d.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", version), ("CATEGORY", kind), ("TITLE_ID", title)]));
-        MODULES.iter().for_each(|m| put(&d.join(m), &[0x7F, b'E', b'L', b'F', 2, 1]));
+        MODULES.iter().for_each(|m| put(&d.join(m), &eboot()));
         let (list, p) = if kind == "gd" { (BASE, "") } else { (UPDATE, "p") };
-        list.iter().take(SHARED).for_each(|a| put(&d.join(a.0), b"x"));
-        ["ene", "ger", "frf"].iter().for_each(|l| put(&d.join(format!("trico_{l}{p}.psarc")), b"x"));
+        list.iter().for_each(|a| put(&d.join(a), &psarc()));
+        ["ene", "ger", "frf"].iter().for_each(|l| put(&d.join(format!("trico_{l}{p}.psarc")), &psarc()));
     }
     fn place(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("tlg-config-game-{name}-{}", std::process::id()));
@@ -239,42 +311,47 @@ pub mod tests {
         d
     }
 
+    /// Each release, and one nobody has heard of, whatever its folders are called.
     #[test]
     fn two_whole_folders_have_no_problems() {
-        let t = place("whole");
-        let (g, u) = (t.join("CUSA03745"), t.join("CUSA03745-patch"));
-        folder(&g, "CUSA03745", "01.00", "gd");
-        folder(&u, "CUSA03745", "01.03", "gp");
-        assert_eq!(problems(&g, Some(&u)), Vec::<String>::new());
-        assert_eq!(languages(&g).iter().map(|l| l.1.as_str()).collect::<Vec<_>>(), ["English (UK)", "Français", "Deutsch"]);
-        // Whichever is picked, both are meant.
-        let both = Some((g.clone(), Some(u.clone())));
-        assert!([&t, &g, &u].iter().all(|p| meant(p) == both) && meant(&t.join("none")).is_none());
-        // Said when one is missing, is in the other's place, or is another release's.
-        assert_eq!(problems(&g, None), ["The update 01.03 is missing. Choose its folder too."]);
-        assert_eq!(problems(&u, None), ["The game folder holds only the update. Choose version 01.00 there."]);
-        assert_eq!(problems(&g, Some(&g)), ["The update folder holds the game. Choose the update 01.03 there."]);
-        put(&u.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.03"), ("CATEGORY", "gp"), ("TITLE_ID", "CUSA03627")]));
-        assert_eq!(problems(&g, Some(&u)), ["The update is for CUSA03627. The game is CUSA03745."]);
-        put(&u.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.01"), ("CATEGORY", "gp"), ("TITLE_ID", "CUSA03745")]));
-        assert_eq!(problems(&g, Some(&u)), ["CUSA03745-patch is version 01.01. The port needs 01.03."]);
-        std::fs::remove_dir_all(&t).unwrap();
+        for id in RELEASES.iter().map(|r| r.0).chain(["CUSA00042"]) {
+            let t = place(&format!("whole-{id}"));
+            let (g, u) = (t.join("My Game"), t.join("My Update"));
+            folder(&g, id, "01.00", "gd");
+            folder(&u, id, "01.03", "gp");
+            assert_eq!(problems(&g, Some(&u)), Vec::<String>::new());
+            assert_eq!(languages(&g).iter().map(|l| l.1.as_str()).collect::<Vec<_>>(), ["English (UK)", "Français", "Deutsch"]);
+            // Whichever is picked, both are meant.
+            let both = Some((g.clone(), Some(u.clone())));
+            assert!([&t, &g, &u].iter().all(|p| meant(p) == both) && meant(&t.join("none")).is_none());
+            // Said when one is missing, is in the other's place, or is another release's.
+            assert_eq!(problems(&g, None), ["The update 01.03 is missing. Choose its folder too."]);
+            assert_eq!(problems(&u, None), ["The game folder holds only the update. Choose version 01.00 there."]);
+            assert_eq!(problems(&g, Some(&g)), ["The update folder holds the game. Choose the update 01.03 there."]);
+            put(&u.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.03"), ("CATEGORY", "gp"), ("TITLE_ID", "CUSA00043")]));
+            assert_eq!(problems(&g, Some(&u)), [format!("The update is for CUSA00043. The game is {id}.")]);
+            put(&u.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.01"), ("CATEGORY", "gp"), ("TITLE_ID", id)]));
+            assert_eq!(problems(&g, Some(&u)), ["My Update is version 01.01. The port needs 01.03."]);
+            std::fs::remove_dir_all(&t).unwrap();
+        }
+        assert!(tried("CUSA03627") && tried("CUSA03745") && !tried("CUSA05152") && !tried("CUSA00042"));
     }
 
-    /// Merged by hand: the game's own description (01.00), the update's program and archives.
+    /// The update's files put into the game's folder with its card, or a game that says it is 01.03 already.
     #[test]
     fn one_merged_folder_is_enough() {
         let t = place("merged");
-        folder(&t, "CUSA03745", "01.00", "gd");
-        UPDATE.iter().take(SHARED).for_each(|a| put(&t.join(a.0), b"x"));
-        let f = std::fs::OpenOptions::new().write(true).open(t.join("eboot.bin")).unwrap();
-        f.set_len(EBOOT_0103).unwrap();
-        drop(f);
+        folder(&t, "CUSA04936", "01.00", "gd");
+        folder(&t, "CUSA04936", "01.03", "gp");
         assert_eq!((problems(&t, None), meant(&t)), (vec![], Some((t.clone(), None))));
         assert_eq!(problems(&t, Some(&t)), ["The game folder holds the update already. Leave the update folder empty."]);
-        // Without the update's archives it is the game alone.
-        std::fs::remove_file(t.join("trico_bootp.psarc")).unwrap();
+        // With the game's own card the program counts, and this one isn't the update's.
+        put(&t.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.00"), ("CATEGORY", "gd"), ("TITLE_ID", "CUSA04936")]));
         assert_eq!(look(&t).holds, Holds::Base);
+        // One that was sold with the update in it.
+        UPDATE.iter().for_each(|a| std::fs::remove_file(t.join(a)).unwrap());
+        put(&t.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.03"), ("CATEGORY", "gd"), ("TITLE_ID", "CUSA04936")]));
+        assert_eq!((problems(&t, None), look(&t).holds), (vec![], Holds::Merged));
         std::fs::remove_dir_all(&t).unwrap();
     }
 
@@ -283,11 +360,20 @@ pub mod tests {
         let t = place("faults");
         let g = t.join("My Game");
         assert_eq!(problems(&g, None), ["There are no game files in My Game."]);
-        folder(&g, "CUSA03627", "01.00", "gd");
-        // The American release: every archive by its size.
+        folder(&g, "CUSA05152", "01.00", "gd");
         let said = |l: &[String], s: &str| l.iter().any(|x| x.contains(s));
+        // An archive that wasn't copied to its end, one that is none, one that isn't there.
+        let whole = psarc();
+        assert_eq!(archive(&g.join("trico_001.psarc")), Some(Archive::Whole));
+        put(&g.join("trico_001.psarc"), &whole[..whole.len() - 1]);
+        put(&g.join("trico_002.psarc"), &[7; 5000]);
+        put(&g.join("trico_ger.psarc"), &whole[..20]);
+        std::fs::remove_file(g.join("trico_003.psarc")).unwrap();
         let l = problems(&g, None);
-        assert!(said(&l, &Path::new("My Game").join("trico_001.psarc is incomplete. Copy it again.").display().to_string()) && said(&l, "trico_enu.psarc is missing."), "{l:?}");
+        assert!(said(&l, &Path::new("My Game").join("trico_001.psarc is incomplete. Copy it again.").display().to_string()) && said(&l, "trico_002.psarc is damaged.") && said(&l, "trico_003.psarc is missing.") && said(&l, "trico_ger.psarc is incomplete."), "{l:?}");
+        // No language at all.
+        ["ene", "ger", "frf"].iter().for_each(|l| std::fs::remove_file(g.join(format!("trico_{l}.psarc"))).unwrap());
+        assert!(said(&problems(&g, None), "There is no language file in My Game, such as trico_enu.psarc."));
         // A program that is still encrypted, one that is something else, one that isn't there.
         let mut own = vec![0u8; 0x100];
         own[..4].copy_from_slice(&sce_elf::SELF_MAGIC.to_le_bytes());
@@ -300,8 +386,10 @@ pub mod tests {
         assert!(said(&l, "eboot.bin is still encrypted. The port needs decrypted files.") && said(&l, "libc.prx is damaged.") && said(&l, "libSceFios2.prx is missing."), "{l:?}");
         put(&g.join("sce_sys/param.sfo"), b"nothing");
         assert!(said(&problems(&g, None), "param.sfo is missing or damaged."));
-        put(&g.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.00"), ("CATEGORY", "gd"), ("TITLE_ID", "CUSA00000")]));
-        assert_eq!(problems(&g, None), ["My Game holds CUSA00000. The port needs CUSA03627 or CUSA03745."]);
+        // Another game.
+        let o = t.join("Else");
+        put(&o.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.00"), ("CATEGORY", "gd"), ("TITLE_ID", "CUSA00000")]));
+        assert_eq!(problems(&o, None), ["Else holds another game."]);
         std::fs::remove_dir_all(&t).unwrap();
     }
 
@@ -310,6 +398,7 @@ pub mod tests {
     fn the_local_copies_are_whole() {
         let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().find(|d| d.join("local/game/CUSA03627").is_dir()) else { return eprintln!("skipped: no game here") };
         let d = root.join("local").join("game");
+        assert_eq!([program(&d.join("CUSA03627-patch")), program(&d.join("CUSA03745"))], [Some(PROGRAM); 2]);
         assert_eq!(problems(&d.join("CUSA03627"), Some(&d.join("CUSA03627-patch"))), Vec::<String>::new());
         assert_eq!(problems(&d.join("CUSA03745"), None), Vec::<String>::new());
         assert_eq!(meant(&d), Some((d.join("CUSA03627"), Some(d.join("CUSA03627-patch")))));

@@ -339,14 +339,15 @@ The port is removed.	이식판을 제거했습니다
 The port is removed. Delete what is left by hand. {}	이식판을 제거했습니다. 남은 것은 직접 지우십시오. {}
 There are no logs yet.	아직 로그가 없습니다
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	게임 폴더를 선택하십시오. CUSA03627이나 CUSA03745입니다
+Choose your game folder.	게임 폴더를 선택하십시오
 There are no game files in {}.	{}에 게임 파일이 없습니다
 {} is missing.	{} 파일이 없습니다
 {} is missing or damaged.	{} 파일이 없거나 손상되었습니다
 {} is damaged.	{} 파일이 손상되었습니다
 {} is incomplete. Copy it again.	{} 파일이 온전하지 않습니다. 다시 복사하십시오
 {} is still encrypted. The port needs decrypted files.	{} 파일이 아직 암호화되어 있습니다. 이식판에는 복호화된 파일이 필요합니다
-{} holds {}. The port needs {} or {}.	{}의 내용은 {}입니다. 이식판에는 {}이나 {}이 필요합니다
+{} holds another game.	{}에는 다른 게임이 들어 있습니다
+The port hasn't been tested with this release of the game.	이 버전의 게임으로는 아직 시험하지 않았습니다
 {} is version {}. The port needs {}.	{}의 버전은 {}입니다. 이식판에는 {} 버전이 필요합니다
 There is no language file in {}, such as {}.	{}에 {} 같은 언어 파일이 없습니다
 The game folder holds only the update. Choose version {} there.	게임 폴더에 업데이트만 있습니다. 그곳에는 버전 {}을 선택하십시오

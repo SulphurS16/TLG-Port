@@ -340,14 +340,15 @@ The port is removed.
 The port is removed. Delete what is left by hand. {}
 There are no logs yet.
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.
+Choose your game folder.
 There are no game files in {}.
 {} is missing.
 {} is missing or damaged.
 {} is damaged.
 {} is incomplete. Copy it again.
 {} is still encrypted. The port needs decrypted files.
-{} holds {}. The port needs {} or {}.
+{} holds another game.
+The port hasn't been tested with this release of the game.
 {} is version {}. The port needs {}.
 There is no language file in {}, such as {}.
 The game folder holds only the update. Choose version {} there.

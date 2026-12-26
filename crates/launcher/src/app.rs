@@ -250,7 +250,7 @@ impl App {
         self.game = game::find(&self.paths, &self.values);
         self.wrong = match &self.game {
             Some((g, u)) => game::problems(g, u.as_deref()),
-            None => vec!["Choose your game folder, CUSA03627 or CUSA03745.".into()],
+            None => vec!["Choose your game folder.".into()],
         };
         let dirs: Vec<PathBuf> = self.game.iter().flat_map(|(g, u)| [Some(g.clone()), u.clone()]).flatten().collect();
         self.here.languages = self.game.as_ref().map(|(g, _)| game::languages(g)).unwrap_or_default();
@@ -331,7 +331,7 @@ impl App {
             }
             Told::Picked(For::Saves, Some(p)) => self.move_saves(&p.to_string_lossy()),
             Told::Picked(For::Import, Some(p)) => {
-                let title = self.game.as_ref().map(|g| game::title(&g.0)).filter(|t| saves::TITLES.contains(&t.as_str())).unwrap_or_else(|| saves::TITLE.to_string());
+                let title = self.game.as_ref().map(|g| game::title(&g.0)).filter(|t| saves::is_title(t)).unwrap_or_else(|| saves::TITLE.to_string());
                 match saves::import(&p, &self.saves(), &self.paths.save_backups(), &title) {
                     Ok(()) => self.say("The save is imported."),
                     Err(e) => self.fail(&e),
@@ -861,6 +861,10 @@ impl App {
         if self.wrong.is_empty() {
             let t = self.t("The game's files are fine.");
             y = ui.paragraph(LEFT, y, WIDE, &t, TEXT);
+            if self.game.as_ref().is_some_and(|g| !game::tried(&game::title(&g.0))) {
+                let t = self.t("The port hasn't been tested with this release of the game.");
+                y = ui.paragraph(LEFT, y + 2.0, WIDE, &t, TEXT);
+            }
         }
         // (A folder that lacks nearly everything: the first of it says enough.)
         const SAID: usize = 5;

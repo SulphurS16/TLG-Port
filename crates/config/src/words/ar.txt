@@ -339,14 +339,15 @@ The port is removed.	تمت الإزالة.
 The port is removed. Delete what is left by hand. {}	تمت الإزالة. احذف ما تبقى يدويا. {}
 There are no logs yet.	لا توجد سجلات بعد.
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	اختر مجلد لعبتك، CUSA03627 أو CUSA03745.
+Choose your game folder.	اختر مجلد لعبتك.
 There are no game files in {}.	لا توجد ملفات للعبة في {}.
 {} is missing.	الملف {} مفقود.
 {} is missing or damaged.	الملف {} مفقود أو تالف.
 {} is damaged.	الملف {} تالف.
 {} is incomplete. Copy it again.	الملف {} غير مكتمل. انسخه مرة أخرى.
 {} is still encrypted. The port needs decrypted files.	الملف {} ما زال مشفرا. يلزم ملفات غير مشفرة.
-{} holds {}. The port needs {} or {}.	يحتوي {} على {}. يلزم {} أو {}.
+{} holds another game.	يحتوي {} على لعبة أخرى.
+The port hasn't been tested with this release of the game.	لم يُجرَّب هذا الإصدار من اللعبة بعد.
 {} is version {}. The port needs {}.	إصدار {} هو {}. يلزم {}.
 There is no language file in {}, such as {}.	لا يوجد في {} ملف لغة مثل {}.
 The game folder holds only the update. Choose version {} there.	في مجلد اللعبة التحديث فقط. اختر هناك الإصدار {}.

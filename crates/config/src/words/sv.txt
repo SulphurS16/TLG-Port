@@ -339,14 +339,15 @@ The port is removed.	Porten är borttagen.
 The port is removed. Delete what is left by hand. {}	Porten är borttagen. Radera det som är kvar för hand. {}
 There are no logs yet.	Det finns inga loggar än.
 # The game's files
-Choose your game folder, CUSA03627 or CUSA03745.	Välj din spelmapp, CUSA03627 eller CUSA03745.
+Choose your game folder.	Välj din spelmapp.
 There are no game files in {}.	Det finns inga spelfiler i {}.
 {} is missing.	{} saknas.
 {} is missing or damaged.	{} saknas eller är skadad.
 {} is damaged.	{} är skadad.
 {} is incomplete. Copy it again.	{} är ofullständig. Kopiera den igen.
 {} is still encrypted. The port needs decrypted files.	{} är fortfarande krypterad. Porten kräver dekrypterade filer.
-{} holds {}. The port needs {} or {}.	{} innehåller {}. Porten kräver {} eller {}.
+{} holds another game.	{} innehåller ett annat spel.
+The port hasn't been tested with this release of the game.	Porten har inte testats med den här utgåvan av spelet.
 {} is version {}. The port needs {}.	{} är version {}. Porten kräver {}.
 There is no language file in {}, such as {}.	I {} saknas en språkfil som {}.
 The game folder holds only the update. Choose version {} there.	Spelmappen har bara uppdateringen. Välj version {} där.
