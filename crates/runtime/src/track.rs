@@ -82,6 +82,15 @@ fn named(name: &str) -> Option<u64> {
         .map(|x| x.1)
     })
 }
+/// All that have bones, are somewhere, and whose names begin with this.
+fn all_named(start: &str) -> Vec<(String, u64)> {
+    (1..0x10_0000u32)
+        .map_while(|i| there(base() + SYMBOLS + i as u64 * 32, 32).then(|| (i, word(base() + SYMBOLS + i as u64 * 32 + 0x18))))
+        .filter(|&(i, o)| o != 0 && there(o, 0x130) && there(word(base() + SYMBOLS + i as u64 * 32), 8) && crate::title_patches::symbol_name(i).starts_with(start))
+        .filter(|&(_, o)| position(o).iter().any(|x| x.is_finite() && *x != 0.0) && skeleton(o).is_some_and(|s| !bones(s).is_empty()))
+        .map(|(i, o)| (crate::title_patches::symbol_name(i), o))
+        .collect()
+}
 fn position(o: u64) -> [f32; 3] {
     if !there(o + 0x120, 12) {
         return [f32::NAN; 3];
@@ -126,12 +135,17 @@ struct Track {
 }
 static TRACK: Mutex<Option<Track>> = Mutex::new(None);
 
-/// `of`: whose bones, by name, commas between them (the start of a name will do, for whatever is somewhere); else `TLG_TRACK_OF`, the boy and Trico.
+/// `of`: whose bones, by name, commas between them (the start of a name will do, for whatever is somewhere; with a star behind it all of those, without their bones); else `TLG_TRACK_OF`, the boy
+/// and Trico.
 pub fn start(seconds: f64, name: &str, of: Option<&str>) -> Result<(), String> {
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
     let of = of.map(String::from).or_else(|| std::env::var("TLG_TRACK_OF").ok()).unwrap_or_else(|| "Player,Condor".into());
     let mut things: Vec<(String, i32, u64)> = Vec::new();
     for n in of.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        if let Some(start) = n.strip_suffix('*') {
+            things.extend(all_named(start).into_iter().map(|(n, o)| (n, -1, o)));
+            continue;
+        }
         let Some(o) = named(n) else {
             crate::info!("track: no object named {n} now");
             continue;

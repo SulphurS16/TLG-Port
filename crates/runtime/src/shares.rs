@@ -275,6 +275,30 @@ fn face(h: &Held, now: Option<f32>) {
     }
 }
 
+/// The boy's own body while he drags something (0xbab6e0). It has a weight then, 130 kg, and what he holds brakes it. The game gives it the whole speed he wants anew once a frame, so the more
+/// frames there are the stronger he pulls: a lever on a chain came at 0.37 m/s on the console, 0.52 at 60 frames a second and 0.67 at 240. Here a frame `k` times as long as the console's gives
+/// back 2k / (1 + k) of what the thing has taken from it: against anything that brakes evenly he is as fast as there then, and what nothing brakes has its whole speed as before.
+fn held_back(h: &Held, k: f32) {
+    /// Bodies, the frame they were given a speed in, and which.
+    static ASKED: Mutex<Vec<(u64, u64, [f32; 3])>> = Mutex::new(Vec::new());
+    const SPEED: u64 = 0x130;
+    const AT: [Reg; 3] = [X(0), X(1), X(2)];
+    let (body, now) = (h.whole(0), crate::bytime::frames());
+    let asked = AT.map(|r| h.get(r));
+    let mut l = ASKED.lock();
+    l.retain(|x| x.1 + 1 >= now);
+    if let Some((_, _, before)) = l.iter().find(|x| x.0 == body && x.1 + 1 == now) {
+        // SAFETY: the body the game's next instruction writes to; its speed as the last frame's physics left it.
+        let left: [f32; 3] = unsafe { rd(body + SPEED) };
+        let back = (2.0 * k / (1.0 + k)).min(1.0);
+        for i in 0..3 {
+            h.set(AT[i], asked[i] - (before[i] - left[i]) * (1.0 - back));
+        }
+    }
+    l.retain(|x| x.0 != body);
+    l.push((body, now, asked));
+}
+
 // --- What swings ------------------------------------------------------------------------------------------------------------------
 
 thread_local! {
@@ -528,6 +552,9 @@ const PLACES: &[Place] = &[
     // The same slope while he carries something, and on what else gives way under him.
     Place(0x7fc845, 0x0, After, All(&[(X(3), Keeps)])),
     Place(0x833084, 0x0, After, All(&[(X(4), Keeps)])),
+    // His own body while he drags or pushes something (`held_back`).
+    Place(0xbabb70, 0x0, Before, Own(held_back)),
+    Place(0xbabd4f, 0x0, Before, Own(held_back)),
     // On a chain: how his body comes to hang straight down from his hands, and to its place in the moment he takes hold.
     Place(0x8077e7, 0x0, After, All(&[(X(0), Takes)])),
     Place(0x8080ad, 0x0, After, All(&[(X(4), Takes)])),

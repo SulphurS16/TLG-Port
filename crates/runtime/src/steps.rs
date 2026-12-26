@@ -210,7 +210,19 @@ unsafe fn shares(world: u64, length: f32) {
     put(0x134, joint);
     put(0x138, 1.0 / slid);
     put(0x13c, slid);
+    let a = STRENGTH.load(Relaxed);
+    if a != 0 {
+        // SAFETY: our slots beside the game's program.
+        unsafe { *(a as *mut [f32; 4]) = [k; 4] };
+    }
 }
+
+/// Where the library takes the strongest twist and pull of a joint, which it holds against one step of its solver, however long that is (0xc8710, `hkpSetupStabilizationAtom`: `vbroadcastss xmm4, [r12+8]` and
+/// `xmm0, [r12+4]`). Most joints have none, but what brakes a chain that is pulled out of a wall is one that gives way (13.2 kg m/s a step): it braked a quarter stronger at 450 frames a second, and at 600 the
+/// boy couldn't pull it any more.
+const STRENGTHS: [(usize, [u8; 7]); 2] = [(0xca438, [0xC4, 0xC2, 0x79, 0x18, 0x64, 0x24, 0x08]), (0xca450, [0xC4, 0xC2, 0x79, 0x18, 0x44, 0x24, 0x04])];
+/// Four times how long a step is in the console's: a slot the library multiplies them by.
+static STRENGTH: AtomicU64 = AtomicU64::new(0);
 
 /// The first pass's steps in the lower half, all in the upper one.
 extern "sysv64" fn counted(step: f32, world: u64) -> u64 {
@@ -242,6 +254,19 @@ pub fn patch(p: &mut Patcher) -> Result<(), String> {
         if found != n {
             return Err(format!("the physics names +{from:#x} {found} times, not {n}"));
         }
+    }
+    let strength = p.alloc_data(&[1.0f32; 4].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).ok_or("no room for its numbers")?;
+    STRENGTH.store(strength, Relaxed);
+    for (n, (at, bytes)) in STRENGTHS.into_iter().enumerate() {
+        p.detour(at, &bytes, |a, ins| {
+            let r = [xmm4, xmm0][n];
+            a.add_instruction(*ins)?;
+            a.push(rax)?;
+            a.mov(rax, strength)?;
+            a.vmulps(r, r, xmmword_ptr(rax))?;
+            a.pop(rax)?;
+            a.jmp(base + (at + bytes.len()) as u64)
+        })?;
     }
     p.detour(COUNT_SITE, &COUNT_BYTES, |a, ins| {
         // (The game calls roundf right here: nothing but what a call keeps is in use, and the stack is as calls want it.)
