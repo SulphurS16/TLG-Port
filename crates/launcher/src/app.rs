@@ -9,7 +9,7 @@ use crate::work::{self, For, Told, Work};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use tlg_config::bindings::{Bindings, CONTROLS, Input, PAD_NAMES, PADS, PADS_LATER, input_label, key_name};
+use tlg_config::bindings::{Bindings, CONTROLS, Input, PADS, input_label, key_name, pad_label};
 use tlg_config::paths::{GAME, Layout, Paths, program};
 use tlg_config::saves::SaveInfo;
 use tlg_config::screens::Screen;
@@ -95,6 +95,8 @@ pub struct App {
     program: PathBuf,
     values: Values,
     bindings: Bindings,
+    /// The controller used last is a PlayStation one: its buttons are called so.
+    pub sony: bool,
     /// When the player's two files were last written.
     stamps: [Option<SystemTime>; 2],
     unread: bool,
@@ -133,7 +135,7 @@ impl App {
     pub fn new(paths: Paths, own: PathBuf, language: Option<&'static str>, pc: Option<(String, String)>, work: Work) -> App {
         let game = program(&paths.exe_dir, GAME);
         let mut a = App {
-            paths, own, program: game, values: Values::default(), bindings: Bindings::default(), stamps: [None; 2], unread: false, mine: BTreeSet::new(), here: Here::default(), pc, tab: 0, turned: false, game: None,
+            paths, own, program: game, values: Values::default(), bindings: Bindings::default(), sony: false, stamps: [None; 2], unread: false, mine: BTreeSet::new(), here: Here::default(), pc, tab: 0, turned: false, game: None,
             newcomer: true, wrong: Vec::new(), elsewhere: None, trophy_key: false, running: false, safe: false, custom_rate: false, status: Default::default(), ask: None, backups: Vec::new(), release: Release::None, dlss: None,
             catching: None, language, work, acts: Vec::new(),
         };
@@ -453,7 +455,7 @@ impl App {
         let named = |l: Vec<String>| if l.is_empty() { self.t("nothing") } else { l.join(", ") };
         match c {
             Catching::Key(i, _) => (CONTROLS[i].label, named(self.bindings.inputs(CONTROLS[i].control).iter().map(|k| self.t(&input_label(*k))).collect())),
-            Catching::Pad(i) => (label_of(PADS[i].0), named(self.bindings.pad(PADS[i].0).iter().map(|k| PAD_NAMES[*k as usize].to_string()).collect())),
+            Catching::Pad(i) => (label_of(PADS[i].0), named(self.bindings.pad(PADS[i].0).iter().map(|k| self.t(pad_label(*k, self.sony))).collect())),
             Catching::Free => ("Free the Mouse", self.t(&input_label(Input::Key(self.bindings.release_key)))),
         }
     }
@@ -487,7 +489,8 @@ impl App {
             (Catching::Pad(n), Some(Got::Pad(i))) => {
                 self.bindings.set_pad(PADS[n].0, Some(i));
                 self.write_bindings();
-                self.say(&format!("{name} is now {}.", PAD_NAMES[i as usize]));
+                let new = self.t(pad_label(i, self.sony));
+                self.say(&format!("{name} is now {new}."));
             }
             _ => {}
         }
@@ -994,20 +997,16 @@ impl App {
 
     /// Every control with its keys and its controller's button.
     fn bindings_page(&mut self, ui: &mut Ui) {
-        let pads = !PADS_LATER || table::shows_later();
         let pad = |i: usize| CONTROLS.get(i).and_then(|c| PADS.iter().position(|p| p.0 == c.name));
         let key = |i: usize, n: usize| CONTROLS.get(i).and_then(|c| self.bindings.inputs(c.control).get(n)).map_or(String::new(), |k| self.t(&input_label(*k)));
         // (Below the controls the key that lets go of the mouse.)
         let rows: Vec<Vec<String>> = (0..=CONTROLS.len())
             .map(|i| match CONTROLS.get(i) {
-                Some(c) => vec![self.t(c.label), key(i, 0), key(i, 1), pad(i).map_or(String::new(), |p| self.bindings.pad(PADS[p].0).iter().map(|k| PAD_NAMES[*k as usize]).collect::<Vec<_>>().join(", "))],
+                Some(c) => vec![self.t(c.label), key(i, 0), key(i, 1), pad(i).map_or(String::new(), |p| self.bindings.pad(PADS[p].0).iter().map(|k| self.t(pad_label(*k, self.sony))).collect::<Vec<_>>().join(", "))],
                 None => vec![self.t("Free the Mouse"), self.t(&input_label(Input::Key(self.bindings.release_key)))],
             })
             .collect();
-        let mut heads = vec![(String::new(), 220.0), (self.t("Keyboard & Mouse"), 180.0), (self.t("Second Key"), 180.0)];
-        if pads {
-            heads.push((self.t("Controller"), 145.0));
-        }
+        let heads = vec![(String::new(), 220.0), (self.t("Keyboard & Mouse"), 180.0), (self.t("Second Key"), 180.0), (self.t("Controller"), 145.0)];
         let table = ui.table(id("keys"), (LEFT, 58.0, WIDE, 402.0), &heads, &rows, None);
         let catch = |i: usize, column: usize| match (CONTROLS.get(i), column) {
             (None, _) => Some(Catching::Free),
@@ -1018,11 +1017,13 @@ impl App {
         let i = table.chosen;
         let bound = i < CONTROLS.len();
         let mut next = table.opened.and_then(|(i, column)| catch(i, column));
-        let mut buttons = vec![("change key", self.t("Keyboard & Mouse") + "...", true), ("second key", self.t("Second Key") + "...", bound)];
-        if pads {
-            buttons.push(("change button", self.t("Controller") + "...", pad(i).is_some()));
-        }
-        buttons.extend([("clear keys", self.t("Clear"), bound), ("reset keys", self.t("Reset"), true)]);
+        let buttons = vec![
+            ("change key", self.t("Keyboard & Mouse") + "...", true),
+            ("second key", self.t("Second Key") + "...", bound),
+            ("change button", self.t("Controller") + "...", pad(i).is_some()),
+            ("clear keys", self.t("Clear"), bound),
+            ("reset keys", self.t("Reset"), true),
+        ];
         match self.buttons(ui, LEFT, 470.0, &buttons) {
             Some("change key") => next = catch(i, 1),
             Some("second key") => next = catch(i, 2),

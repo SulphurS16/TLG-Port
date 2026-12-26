@@ -103,8 +103,7 @@ pub const CONTROLS: &[ControlInfo] = &[
 ];
 
 /// The controller's buttons: the game's, and what of a controller gives it at first, by the places of an Xbox controller.
-/// **Prepared**: the file is read and kept, but the game's side doesn't use it yet and nobody is shown it. Whoever teaches the game
-/// sets `PADS_LATER` to false (as for another port, `config/bindings.rs`, whose names these are).
+/// (The names are another port's, `config/bindings.rs`.) In menus each does what it does at first (`controllers`).
 pub const PADS: &[(&str, &str)] = &[
     ("cross", "A"),
     ("circle", "B"),
@@ -123,12 +122,22 @@ pub const PADS: &[(&str, &str)] = &[
     ("left", "DpadLeft"),
     ("right", "DpadRight"),
 ];
-pub const PADS_LATER: bool = true;
 /// The inputs of a controller, by the names the file uses (LT and RT are its triggers), in SDL's order of buttons as the launcher
 /// catches them.
 pub const PAD_NAMES: [&str; 22] = [
     "A", "B", "X", "Y", "LB", "RB", "LS", "RS", "Start", "Back", "DpadUp", "DpadDown", "DpadLeft", "DpadRight", "Touchpad", "Share", "Paddle1", "Paddle2", "Paddle3", "Paddle4", "LT", "RT",
 ];
+
+/// How an input of a controller reads: as a PlayStation one has it, or an Xbox one. (`words` has those with words in them in every language.)
+pub fn pad_label(i: u8, sony: bool) -> &'static str {
+    const XBOX: [&str; 22] =
+        ["A", "B", "X", "Y", "LB", "RB", "LS", "RS", "Menu", "View", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Touchpad", "Share", "Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4", "LT", "RT"];
+    const SONY: [&str; 22] = [
+        "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L3", "R3", "Options", "Share", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Touchpad", "Mute", "Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4", "L2",
+        "R2",
+    ];
+    if sony { &SONY } else { &XBOX }.get(i as usize).copied().unwrap_or("-")
+}
 
 /// The keys at first, as the file made at first has them.
 const KEYS: &str = "\
@@ -169,6 +178,26 @@ rs_right = L
 pause_back = Escape
 options = Tab
 touchpad = T
+
+# Controller buttons, by their places on an Xbox controller: A, B, X, Y, LB, RB, LT, RT, LS, RS, Start, Back, DpadUp, DpadDown, DpadLeft,
+# DpadRight, Touchpad, Share and Paddle1 to Paddle4. In menus they always do what they do at first.
+
+pad_cross = A
+pad_circle = B
+pad_square = X
+pad_triangle = Y
+pad_l1 = LB
+pad_r1 = RB
+pad_l2 = LT
+pad_r2 = RT
+pad_l3 = LS
+pad_r3 = RS
+pad_options = Start
+pad_touchpad = Touchpad, Back
+pad_up = DpadUp
+pad_down = DpadDown
+pad_left = DpadLeft
+pad_right = DpadRight
 ";
 
 /// The file as it is made at first: the keys, and the mouse's settings out of the table.
@@ -353,7 +382,7 @@ impl Default for Bindings {
 }
 
 /// A controller's inputs by their names, or the name that isn't one.
-fn pad_inputs(v: &str) -> Result<Vec<u8>, String> {
+pub fn pad_inputs(v: &str) -> Result<Vec<u8>, String> {
     v.split(',').map(str::trim).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("none")).map(|n| PAD_NAMES.iter().position(|p| p.eq_ignore_ascii_case(n)).map(|i| i as u8).ok_or_else(|| n.to_string())).collect()
 }
 

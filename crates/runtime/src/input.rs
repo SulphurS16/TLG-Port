@@ -592,7 +592,7 @@ fn keyboard_mouse(st: &mut PadState) {
 /// Current combined pad state.
 pub fn pad_state() -> PadState {
     use crate::pc_prompts::{Style, used};
-    let mut st = crate::controllers::read();
+    let mut st = crate::controllers::read_all();
     let a = st;
     keyboard_mouse(&mut st);
     if st.buttons != a.buttons || st.lx != a.lx || st.ly != a.ly || st.rx != a.rx || st.ry != a.ry {

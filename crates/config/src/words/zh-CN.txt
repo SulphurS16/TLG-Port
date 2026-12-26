@@ -20,6 +20,8 @@ Language, menu size and intro logos.	语言、菜单大小和开场标志
 Where saves are kept.	存档的保存位置
 Cut content still in the game's files.	仍留在游戏文件中的删减内容
 A key or mouse button for every control.	为每个操作设置按键或鼠标键
+Controller Buttons	控制器按钮
+A controller button for every control.	为每个操作设置控制器按钮
 The trophies you have and those still to come.	已获得的奖杯和尚未获得的奖杯
 # Settings and what they are for
 Frame Rate Limit	FPS 上限
@@ -221,6 +223,10 @@ Camera Right	视角向右
 Pause / Back	暂停 / 返回
 Options	OPTIONS 键
 Touchpad	触摸板
+Cross	× 键
+Circle	○ 键
+Square	□ 键
+Triangle	△ 键
 Left Mouse	鼠标左键
 Right Mouse	鼠标右键
 Middle Mouse	鼠标中键
@@ -249,7 +255,9 @@ nothing	空白
 Press the new key for {}. Escape keeps {}.	按下{}的新按键。Esc 保留 {}
 Press the new button for {}. Escape keeps {}.	按下{}的新按键。Esc 保留 {}
 Press the new key for {}. Backspace clears it, Escape keeps it.	按下{}的新按键。Backspace 清除，Esc 保留
+Press the new button for {}. Escape keeps it.	按下{}的新按钮。Esc 保留
 Select, then press a key or mouse button.	选择后按下按键或鼠标键
+Select, then press a button of the controller.	选择后按下控制器按钮
 {} is now {}.	{} 现在是 {}
 {} is now {}. {} has it no longer.	{}现为 {}。{}不再使用它
 {} can't be used. {} stays {}.	无法使用 {}。{} 仍为 {}

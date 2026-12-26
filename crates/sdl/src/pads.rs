@@ -72,6 +72,8 @@ pub enum Kind {
 
 #[derive(Clone, Debug)]
 pub struct Info {
+    /// SDL's number for it, as long as it is there.
+    pub id: u32,
     pub name: String,
     pub kind: Kind,
     pub vendor: u16,
@@ -97,6 +99,8 @@ pub struct Pads {
     want: (u16, u16),
     /// The one used last: it vibrates.
     last: u32,
+    /// Who vibrates is said by the caller (`vibrate_to`).
+    said: bool,
 }
 unsafe impl Send for Pads {}
 
@@ -125,7 +129,7 @@ impl Pads {
             // SAFETY: a path ending in 0.
             unsafe { (sdl.api.AddGamepadMappingsFromFile)(f.as_ptr()) };
         }
-        Ok(Pads { sdl, open: Vec::new(), looked: None, want: (0, 0), last: 0 })
+        Ok(Pads { sdl, open: Vec::new(), looked: None, want: (0, 0), last: 0, said: false })
     }
 
     fn look(&mut self) -> bool {
@@ -158,7 +162,7 @@ impl Pads {
                     _ => Kind::Other,
                 };
                 let motion = (a.GamepadHasSensor)(raw, ACCELERATION) && (a.GamepadHasSensor)(raw, TURNING);
-                let info = Info { name: text((a.GetGamepadName)(raw)), kind, vendor: (a.GetGamepadVendor)(raw), product: (a.GetGamepadProduct)(raw), touch: (a.GetNumGamepadTouchpads)(raw) > 0, motion };
+                let info = Info { id, name: text((a.GetGamepadName)(raw)), kind, vendor: (a.GetGamepadVendor)(raw), product: (a.GetGamepadProduct)(raw), touch: (a.GetNumGamepadTouchpads)(raw) > 0, motion };
                 self.open.push(Open { id, raw, info, state: State::default(), shakes: (0, 0) });
                 changed = true;
             }
@@ -206,7 +210,7 @@ impl Pads {
                     }
                 }
             }
-            if s.used() && s != p.state {
+            if s.used() && s != p.state && !self.said {
                 self.last = p.id;
             }
             p.state = s;
@@ -241,8 +245,14 @@ impl Pads {
         self.shake();
     }
 
+    /// The same for one the caller names (`Info::id`), from then on whoever is used.
+    pub fn vibrate_to(&mut self, id: u32, strong: u16, weak: u16) {
+        (self.last, self.said, self.want) = (id, true, (strong, weak));
+        self.shake();
+    }
+
     fn shake(&mut self) {
-        let one = self.open.iter().any(|p| p.id == self.last);
+        let one = self.said || self.open.iter().any(|p| p.id == self.last);
         for p in &mut self.open {
             let want = if p.id == self.last || !one { self.want } else { (0, 0) };
             if std::mem::replace(&mut p.shakes, want) != want {

@@ -21,6 +21,8 @@ Language, menu size and intro logos.
 Where saves are kept.
 Cut content still in the game's files.
 A key or mouse button for every control.
+Controller Buttons
+A controller button for every control.
 The trophies you have and those still to come.
 # Settings and what they are for
 Frame Rate Limit
@@ -222,6 +224,10 @@ Camera Right
 Pause / Back
 Options
 Touchpad
+Cross
+Circle
+Square
+Triangle
 Left Mouse
 Right Mouse
 Middle Mouse
@@ -250,7 +256,9 @@ nothing
 Press the new key for {}. Escape keeps {}.
 Press the new button for {}. Escape keeps {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.
+Press the new button for {}. Escape keeps it.
 Select, then press a key or mouse button.
+Select, then press a button of the controller.
 {} is now {}.
 {} is now {}. {} has it no longer.
 {} can't be used. {} stays {}.

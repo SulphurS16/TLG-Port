@@ -15,6 +15,7 @@
 
 use std::cell::Cell;
 use std::collections::HashSet;
+#[cfg(windows)]
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};

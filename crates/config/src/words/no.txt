@@ -20,6 +20,8 @@ Language, menu size and intro logos.	Språk, menystørrelse og intrologoer.
 Where saves are kept.	Hvor lagringene ligger.
 Cut content still in the game's files.	Fjernet innhold som fortsatt er i spillets filer.
 A key or mouse button for every control.	En tast eller museknapp for hver handling.
+Controller Buttons	Kontrollerknapper
+A controller button for every control.	En kontrollerknapp for hver handling.
 The trophies you have and those still to come.	Trofeene du har og de som gjenstår.
 # Settings and what they are for
 Frame Rate Limit	Grense for bildefrekvens
@@ -221,6 +223,10 @@ Camera Right	Kamera til høyre
 Pause / Back	Pause / Tilbake
 Options	Options
 Touchpad	Berøringsplate
+Cross	Kryss
+Circle	Sirkel
+Square	Firkant
+Triangle	Triangel
 Left Mouse	Venstre museknapp
 Right Mouse	Høyre museknapp
 Middle Mouse	Midtre museknapp
@@ -249,7 +255,9 @@ nothing	ingenting
 Press the new key for {}. Escape keeps {}.	Trykk den nye tasten for {}. Escape beholder {}.
 Press the new button for {}. Escape keeps {}.	Trykk den nye knappen for {}. Escape beholder {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.	Trykk den nye tasten for {}. Backspace tømmer, Escape beholder.
+Press the new button for {}. Escape keeps it.	Trykk den nye knappen for {}. Escape beholder.
 Select, then press a key or mouse button.	Velg, og trykk en tast eller museknapp.
+Select, then press a button of the controller.	Velg, og trykk en knapp på kontrolleren.
 {} is now {}.	{} er nå {}.
 {} is now {}. {} has it no longer.	{} er nå {}. {} har den ikke lenger.
 {} can't be used. {} stays {}.	{} kan ikke brukes. {} er fortsatt {}.

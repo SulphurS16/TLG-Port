@@ -20,6 +20,8 @@ Language, menu size and intro logos.	اللغة وحجم القوائم وشعا
 Where saves are kept.	مكان الملفات المحفوظة.
 Cut content still in the game's files.	محتوى محذوف ما زال في ملفات اللعبة.
 A key or mouse button for every control.	مفتاح أو زر فأرة لكل تحكم.
+Controller Buttons	أزرار وحدة التحكم
+A controller button for every control.	زر من وحدة التحكم لكل تحكم.
 The trophies you have and those still to come.	الجوائز التي لديك والتي لم تأت بعد.
 # Settings and what they are for
 Frame Rate Limit	حد معدل الإطارات
@@ -221,6 +223,10 @@ Camera Right	الكاميرا يمينا
 Pause / Back	إيقاف مؤقت / رجوع
 Options	Options
 Touchpad	لوحة اللمس
+Cross	إكس
+Circle	دائرة
+Square	مربع
+Triangle	مثلث
 Left Mouse	زر الفأرة الأيسر
 Right Mouse	زر الفأرة الأيمن
 Middle Mouse	زر الفأرة الأوسط
@@ -249,7 +255,9 @@ nothing	لا شيء
 Press the new key for {}. Escape keeps {}.	اضغط المفتاح الجديد لـ {}. يبقي Escape على {}.
 Press the new button for {}. Escape keeps {}.	اضغط الزر الجديد لـ {}. يبقي Escape على {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.	اضغط المفتاح الجديد لـ {}. يمسحه Backspace ويبقيه Escape.
+Press the new button for {}. Escape keeps it.	اضغط الزر الجديد لـ {}. يبقيه Escape.
 Select, then press a key or mouse button.	اختر، ثم اضغط مفتاحا أو زر فأرة.
+Select, then press a button of the controller.	اختر، ثم اضغط زرا في وحدة التحكم.
 {} is now {}.	{} الآن على {}.
 {} is now {}. {} has it no longer.	{} الآن على {}. لم يعد لدى {}.
 {} can't be used. {} stays {}.	لا يمكن استخدام {}. يبقى {} على {}.

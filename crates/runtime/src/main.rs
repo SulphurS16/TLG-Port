@@ -26,7 +26,6 @@ mod layers;
 mod loader;
 mod mem;
 mod pacing;
-mod padhid;
 mod pads;
 mod perf;
 mod menu_patches;
@@ -53,6 +52,7 @@ mod title_patches;
 mod track;
 mod tls;
 mod window;
+mod xinput;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -640,11 +640,8 @@ pub fn run_line(line: &str) {
                     None => Err("key: expected a virtual-key code in hex".into()),
                 }
             }
-            "fakepad" => {
-                // fakepad <1-8> off | rest | <buttons+axes>: a controller's state
-                // until changed, in place of the PC's (1-4 XInput, 5-8 PlayStation).
-                controllers::fake(parts.next().unwrap_or(""), parts.next().unwrap_or(""))
-            }
+            // pad plug <kind> | use <n> | hold <inputs> | press <inputs> [ms] | rest | unplug: controllers that aren't there (`controllers`).
+            "pad" => controllers::command(&parts.collect::<Vec<_>>()),
             "mousebtn" => {
                 // mousebtn <mask> [wheel]: a PC page's mouse buttons (1 left, 2 right).
                 let mask = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);

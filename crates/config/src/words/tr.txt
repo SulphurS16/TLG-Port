@@ -20,6 +20,8 @@ Language, menu size and intro logos.	Dil, menü boyutu ve giriş logoları.
 Where saves are kept.	Kayıtların nerede tutulduğu.
 Cut content still in the game's files.	Oyun dosyalarında duran kesilmiş içerik.
 A key or mouse button for every control.	Her eylem için bir tuş veya fare düğmesi.
+Controller Buttons	Kumanda Düğmeleri
+A controller button for every control.	Her eylem için bir kumanda düğmesi.
 The trophies you have and those still to come.	Kazandığın kupalar ve sırada olanlar.
 # Settings and what they are for
 Frame Rate Limit	Kare Hızı Sınırı
@@ -221,6 +223,10 @@ Camera Right	Kamera Sağa
 Pause / Back	Duraklat / Geri
 Options	Seçenekler
 Touchpad	Dokunmatik Yüzey
+Cross	Çarpı
+Circle	Yuvarlak
+Square	Kare
+Triangle	Üçgen
 Left Mouse	Sol Fare Düğmesi
 Right Mouse	Sağ Fare Düğmesi
 Middle Mouse	Orta Fare Düğmesi
@@ -249,7 +255,9 @@ nothing	boş
 Press the new key for {}. Escape keeps {}.	{} için yeni tuşa bas. Escape ile {} kalır.
 Press the new button for {}. Escape keeps {}.	{} için yeni düğmeye bas. Escape ile {} kalır.
 Press the new key for {}. Backspace clears it, Escape keeps it.	{} için yeni tuşa bas. Backspace temizler, Escape olduğu gibi bırakır.
+Press the new button for {}. Escape keeps it.	{} için yeni düğmeye bas. Escape olduğu gibi bırakır.
 Select, then press a key or mouse button.	Seç, sonra bir tuşa veya fare düğmesine bas.
+Select, then press a button of the controller.	Seç, sonra kumandada bir düğmeye bas.
 {} is now {}.	{} artık {}.
 {} is now {}. {} has it no longer.	{} artık {}. {} onu kaybetti.
 {} can't be used. {} stays {}.	{} kullanılamaz. {} hâlâ {}.

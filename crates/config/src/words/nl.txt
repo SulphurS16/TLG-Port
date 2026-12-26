@@ -20,6 +20,8 @@ Language, menu size and intro logos.	Taal, menugrootte en intrologo's.
 Where saves are kept.	Waar de opslag staat.
 Cut content still in the game's files.	Geschrapte inhoud die nog in de gamebestanden zit.
 A key or mouse button for every control.	Een toets of muisknop voor elke actie.
+Controller Buttons	Controllerknoppen
+A controller button for every control.	Een controllerknop voor elke actie.
 The trophies you have and those still to come.	Je trofeeën en die nog komen.
 # Settings and what they are for
 Frame Rate Limit	Beeldsnelheidslimiet
@@ -221,6 +223,10 @@ Camera Right	Camera rechts
 Pause / Back	Pauze / Terug
 Options	Options
 Touchpad	Touchpad
+Cross	Kruis
+Circle	Rond
+Square	Vierkant
+Triangle	Driehoek
 Left Mouse	Linkermuisknop
 Right Mouse	Rechtermuisknop
 Middle Mouse	Middelste muisknop
@@ -249,7 +255,9 @@ nothing	niets
 Press the new key for {}. Escape keeps {}.	Druk op de nieuwe toets voor {}. Escape houdt {}.
 Press the new button for {}. Escape keeps {}.	Druk op de nieuwe knop voor {}. Escape houdt {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.	Druk op de nieuwe toets voor {}. Backspace wist, Escape laat het zo.
+Press the new button for {}. Escape keeps it.	Druk op de nieuwe knop voor {}. Escape laat het zo.
 Select, then press a key or mouse button.	Selecteer en druk op een toets of muisknop.
+Select, then press a button of the controller.	Selecteer en druk op een knop van de controller.
 {} is now {}.	{} is nu {}.
 {} is now {}. {} has it no longer.	{} is nu {}. {} heeft die niet meer.
 {} can't be used. {} stays {}.	{} kan niet. {} blijft {}.

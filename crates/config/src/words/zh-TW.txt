@@ -20,6 +20,8 @@ Language, menu size and intro logos.	語言、選單大小與開場標誌
 Where saves are kept.	存檔的儲存位置
 Cut content still in the game's files.	仍留在遊戲檔案中的刪減內容
 A key or mouse button for every control.	為每個操作設定按鍵或滑鼠鍵
+Controller Buttons	控制器按鈕
+A controller button for every control.	為每個操作設定控制器按鈕
 The trophies you have and those still to come.	已獲得的獎盃與尚未獲得的獎盃
 # Settings and what they are for
 Frame Rate Limit	幀率上限
@@ -221,6 +223,10 @@ Camera Right	視角向右
 Pause / Back	暫停 / 返回
 Options	OPTIONS 按鈕
 Touchpad	觸碰板
+Cross	× 鍵
+Circle	○ 鍵
+Square	□ 鍵
+Triangle	△ 鍵
 Left Mouse	滑鼠左鍵
 Right Mouse	滑鼠右鍵
 Middle Mouse	滑鼠中鍵
@@ -249,7 +255,9 @@ nothing	空白
 Press the new key for {}. Escape keeps {}.	按下{}的新按鍵。Esc 保留 {}
 Press the new button for {}. Escape keeps {}.	按下{}的新按鈕。Esc 保留 {}
 Press the new key for {}. Backspace clears it, Escape keeps it.	按下{}的新按鍵。Backspace 清除，Esc 保留
+Press the new button for {}. Escape keeps it.	按下{}的新按鈕。Esc 保留
 Select, then press a key or mouse button.	選取後按下按鍵或滑鼠鍵
+Select, then press a button of the controller.	選取後按下控制器按鈕
 {} is now {}.	{} 現在是 {}
 {} is now {}. {} has it no longer.	{}現為 {}。{}不再使用它
 {} can't be used. {} stays {}.	無法使用 {}。{} 仍為 {}

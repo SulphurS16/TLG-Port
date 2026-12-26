@@ -20,6 +20,8 @@ Language, menu size and intro logos.	언어, 메뉴 크기와 시작 로고
 Where saves are kept.	저장 데이터가 있는 곳
 Cut content still in the game's files.	게임 파일에 남아 있는 삭제된 콘텐츠
 A key or mouse button for every control.	모든 조작에 키나 마우스 버튼을 지정합니다
+Controller Buttons	컨트롤러 버튼
+A controller button for every control.	모든 조작에 컨트롤러 버튼을 지정합니다
 The trophies you have and those still to come.	획득한 트로피와 남은 트로피
 # Settings and what they are for
 Frame Rate Limit	프레임 제한
@@ -221,6 +223,10 @@ Camera Right	카메라 오른쪽
 Pause / Back	일시 정지 / 뒤로
 Options	OPTIONS 버튼
 Touchpad	터치패드
+Cross	× 버튼
+Circle	○ 버튼
+Square	□ 버튼
+Triangle	△ 버튼
 Left Mouse	마우스 왼쪽
 Right Mouse	마우스 오른쪽
 Middle Mouse	마우스 가운데
@@ -249,7 +255,9 @@ nothing	없음
 Press the new key for {}. Escape keeps {}.	{}의 새 키를 누르십시오. Esc를 누르면 {} 그대로 둡니다
 Press the new button for {}. Escape keeps {}.	{}의 새 버튼을 누르십시오. Esc를 누르면 {} 그대로 둡니다
 Press the new key for {}. Backspace clears it, Escape keeps it.	{}의 새 키를 누르십시오. Backspace는 지우고 Esc는 그대로 둡니다
+Press the new button for {}. Escape keeps it.	{}의 새 버튼을 누르십시오. Esc는 그대로 둡니다
 Select, then press a key or mouse button.	선택한 뒤 키나 마우스 버튼을 누르십시오
+Select, then press a button of the controller.	선택한 뒤 컨트롤러 버튼을 누르십시오
 {} is now {}.	{} 설정이 {}(으)로 바뀌었습니다
 {} is now {}. {} has it no longer.	{}의 키가 {}(으)로 바뀌었습니다. {}에서는 빠졌습니다
 {} can't be used. {} stays {}.	{}은(는) 사용할 수 없습니다. {} 설정은 {} 그대로입니다

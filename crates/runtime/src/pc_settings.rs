@@ -18,7 +18,7 @@ use crate::pc_menu::tr;
 use parking_lot::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
-use tlg_config::bindings::{CONTROLS, Input, input_label};
+use tlg_config::bindings::{CONTROLS, Input, PADS, input_label, pad_label};
 use tlg_config::table::{self, Def, KEPT, Kind, OWN, PAGES, Page, Shown, def};
 use tlg_config::Values;
 
@@ -136,10 +136,11 @@ pub fn page_rows(id: &str) -> Vec<String> {
             ("PC Settings", l)
         }
         ("keys", _) => ("Keys and Buttons", keys_rows()),
+        ("buttons", _) => ("Controller Buttons", buttons_rows()),
         (_, Some(p)) => {
             let mut l: Vec<Row> = settings_on(p).map(|d| setting(d, &v)).collect();
             match p {
-                Page::Controls => l.push(to("keys", "Keys and Buttons", "A key or mouse button for every control.")),
+                Page::Controls => l.extend([to("keys", "Keys and Buttons", "A key or mouse button for every control."), to("buttons", "Controller Buttons", "A controller button for every control.")]),
                 Page::Saves => l.splice(1..1, [row("action", "choose_folder", "Choose Folder", String::new(), String::new(), "Another folder for saves. An empty one gets a copy of them.", ""), row("action", "open_folder", "Open Folder", String::new(), String::new(), "Shows the save folder.", "")]).for_each(drop),
                 _ => {}
             }
@@ -165,11 +166,27 @@ fn keys_rows() -> Vec<Row> {
     l
 }
 
+/// The Controller Buttons page's rows: what each of the game's buttons does, and what of the controller gives it.
+fn buttons_rows() -> Vec<Row> {
+    let b = crate::input::bindings();
+    PADS.iter().filter_map(|(name, _)| CONTROLS.iter().find(|c| c.name == *name)).map(|c| row("bind", &format!("pad:{}", c.name), c.label, buttons_named(b.pad(c.name)), String::new(), "Select, then press a button of the controller.", "")).collect()
+}
+fn buttons_named(l: &[u8]) -> String {
+    let sony = crate::controllers::is_sony();
+    if l.is_empty() { "-".to_string() } else { l.iter().map(|&i| tr(pad_label(i, sony))).collect::<Vec<_>>().join(", ") }
+}
+
 /// A key or mouse button being chosen: for which row (`bind:<name>`), and the keys held when the choice began.
 static CAPTURE: Mutex<Option<(String, [bool; 256])>> = Mutex::new(None);
 
 /// Starts choosing a control's key (`bind:<name>`): "ok" and what the page says meanwhile.
 pub fn bind_start(key: &str) -> Vec<String> {
+    if let Some(c) = key.strip_prefix("pad:").and_then(|n| CONTROLS.iter().find(|c| c.name == n)) {
+        *CAPTURE.lock() = Some((key.to_string(), std::array::from_fn(|k| crate::window::key_down(k as u8))));
+        *WAITS.lock() = Some(std::time::Instant::now());
+        crate::controllers::catch(true);
+        return vec!["ok".into(), tr(&format!("Press the new button for {}. Escape keeps it.", tr(c.label)))];
+    }
     let name = key.strip_prefix("bind:").unwrap_or("");
     let label = match CONTROLS.iter().find(|c| c.name == name) {
         Some(c) => c.label,
@@ -182,8 +199,37 @@ pub fn bind_start(key: &str) -> Vec<String> {
     vec!["ok".into(), tr(&format!("Press the new key for {}. Backspace clears it, Escape keeps it.", tr(label)))]
 }
 
+/// Since when a button of a controller is waited for: with nothing but that controller in hand there is no other way out than time.
+static WAITS: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// The same for a controller's button.
+fn button_poll(name: &str) -> String {
+    let done = |r: String| {
+        crate::controllers::catch(false);
+        *CAPTURE.lock() = None;
+        r
+    };
+    if let Some(i) = crate::controllers::caught() {
+        let mut b = crate::input::bindings().clone();
+        let other = b.pads.iter().find(|p| p.0 != name && p.1.contains(&i)).map(|p| p.0);
+        b.set_pad(name, Some(i));
+        crate::info!("pc settings: pad_{name} = {}", tlg_config::bindings::PAD_NAMES[i as usize]);
+        apply_bindings(b);
+        let label = |n: &str| CONTROLS.iter().find(|c| c.name == n).map_or(String::new(), |c| tr(c.label));
+        return done(other.map_or("done".to_string(), |o| tr(&format!("{} is now {}. {} has it no longer.", label(name), buttons_named(&[i]), label(o)))));
+    }
+    if crate::window::key_down(0x1B) || WAITS.lock().is_none_or(|t| t.elapsed().as_secs() >= 6) {
+        return done("cancel".into());
+    }
+    "wait".into()
+}
+
 /// While choosing: "wait", "done" (bound), "cleared", "cancel", or a note.
 pub fn bind_poll() -> String {
+    let pad = CAPTURE.lock().as_ref().and_then(|c| c.0.strip_prefix("pad:").map(str::to_string));
+    if let Some(name) = pad {
+        return button_poll(&name);
+    }
     let mut cap = CAPTURE.lock();
     let Some((name, held)) = cap.as_ref() else { return "cancel".into() };
     let down = |k: usize| crate::window::key_down(k as u8);
@@ -375,11 +421,14 @@ pub fn act(key: &str) -> String {
 
 /// Puts a page's settings back to what they are at first on this PC.
 pub fn reset_page(id: &str) {
-    if id == "keys" {
+    if id == "keys" || id == "buttons" {
+        let first = tlg_config::bindings::Bindings::default();
         let mut b = crate::input::bindings().clone();
-        b.reset();
+        if id == "keys" { b.map = first.map } else { b.pads = first.pads }
         apply_bindings(b);
-        set("release_mouse", def("release_mouse").expect("in the table").default);
+        if id == "keys" {
+            set("release_mouse", def("release_mouse").expect("in the table").default);
+        }
         return;
     }
     let here = crate::pc_here::here();

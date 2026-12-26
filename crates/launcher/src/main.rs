@@ -23,7 +23,7 @@ mod work;
 
 use app::{Act, App, Got};
 use letters::paper::Paper;
-use sdl::pads::{Pads, State, button};
+use sdl::pads::{Kind, Pads, State, button};
 use sdl::window::{Event, Options, Window, keys};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -295,6 +295,8 @@ fn window(own: &Path, updated: bool) -> Result<(), String> {
         }
         if let Some(p) = pads.as_mut().filter(|_| !hidden) {
             p.poll();
+            let sony = p.last().or(p.each().next().map(|c| c.0)).is_some_and(|i| i.kind == Kind::PlayStation);
+            dirty |= std::mem::replace(&mut app.sony, sony) != sony;
             let mut now = State::default();
             for (_, st) in p.each() {
                 now.buttons |= st.buttons;

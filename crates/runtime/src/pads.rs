@@ -1,29 +1,26 @@
-//! Which controller counts. Up to four XInput pads and four DualShock 4 or
-//! DualSense pads (HID) can be connected at once, and some of them are
-//! nobody's: a virtual pad another program left in the first slot, a wheel,
-//! a wireless adapter without its pad, a second pad on the desk. Nothing
-//! here calls Windows: `Pads::read` gets every controller's state and
-//! answers what the game sees (`controllers` does the reading).
+//! Which controller counts. Several can be connected at once, and some of them are
+//! nobody's: a virtual pad another program left behind, a wheel, a wireless adapter
+//! without its pad, a second pad on the desk. Nothing here calls the system:
+//! `Pads::read` gets every controller's state and answers what the game sees
+//! (`controllers` does the reading).
 //!
 //! - A controller counts from the first button pressed or stick or trigger
-//!   moved on it. One that only holds a slot never counts, whatever state it
+//!   moved on it. One that is only there never counts, whatever state it
 //!   reports, so it cannot hide the pad in hand.
 //! - All that count add up: buttons together, for each stick and trigger the
 //!   one pushed furthest. Idle ones add nothing.
 //! - The one used last is the pad in use: its kind picks the button prompts,
 //!   and vibration goes to it.
-//! - One that goes away lets go of everything at once. Back in another slot
+//! - One that goes away lets go of everything at once. Back in another place
 //!   it counts again from its first button.
-//! - A pad another program also presents as XInput (DS4Windows, Steam) is
-//!   seen twice. Its XInput copy does not change the prompts, and is where
+//! - A pad another program also presents as an Xbox one (DS4Windows, Steam) is
+//!   seen twice. That copy does not change the prompts, and is where
 //!   its vibration goes: that program passes it on.
 
 use crate::input::{BTN_L2, BTN_R2, BTN_TOUCHPAD, PadState};
 
-/// XInput's slots, then the pads read over HID.
-pub const XINPUT: usize = 4;
-pub const HID: usize = 4;
-pub const PADS: usize = XINPUT + HID;
+/// So many can be connected.
+pub const PADS: usize = 8;
 
 /// A stick (128 each way) or trigger (255) moved this far since it was last
 /// noted is in someone's hand. Less is noise or drift.
@@ -46,7 +43,7 @@ pub struct Read {
     pub state: PadState,
     /// The controller used just now: the prompts follow it.
     pub used: Option<usize>,
-    /// The XInput slot vibration goes to.
+    /// The one vibration goes to.
     pub vibrate: Option<usize>,
     pub changes: Vec<Change>,
 }
@@ -62,7 +59,7 @@ struct Pad {
     /// When it was last used, and last reported any change (ms).
     used: f64,
     changed: f64,
-    /// (An XInput slot's) HID pad this is a copy of.
+    /// (Of one that looks like an Xbox pad:) the pad this is a copy of.
     copy_of: Option<usize>,
 }
 
@@ -117,9 +114,11 @@ impl Pads {
         Pads { pads: [GONE; PADS], in_use: None }
     }
 
-    /// Every controller's state now (None: not connected) at `now` (ms): what
+    /// Every controller's state now (None: not connected) at `now` (ms), and whether it looks like an Xbox pad: what
     /// the game sees.
-    pub fn read(&mut self, now: f64, states: &[Option<PadState>; PADS]) -> Read {
+    pub fn read(&mut self, now: f64, given: &[Option<(PadState, bool)>; PADS]) -> Read {
+        let states = given.map(|s| s.map(|s| s.0));
+        let xbox = |i: usize| given[i].is_some_and(|s| s.1);
         let mut changes = Vec::new();
         let mut hand = [false; PADS];
         for i in 0..PADS {
@@ -144,12 +143,12 @@ impl Pads {
                 }
             }
         }
-        // The pad in use: HID pads first, so that a pad seen both ways is
-        // itself and not its XInput copy.
-        let mut used = (XINPUT..PADS).find(|&i| hand[i]);
-        for i in (0..XINPUT).filter(|&i| hand[i]) {
+        // The pad in use: those that aren't Xbox pads first, so that a pad seen both ways is
+        // itself and not its copy.
+        let mut used = (0..PADS).find(|&i| hand[i] && !xbox(i));
+        for i in (0..PADS).filter(|&i| hand[i] && xbox(i)) {
             let s = self.pads[i].state.unwrap_or_default();
-            let of = (XINPUT..PADS).find(|&h| self.pads[h].counts && self.pads[h].state.is_some_and(|o| same_hand(&s, &o)));
+            let of = (0..PADS).filter(|&h| !xbox(h)).find(|&h| self.pads[h].counts && self.pads[h].state.is_some_and(|o| same_hand(&s, &o)));
             self.pads[i].copy_of = of;
             if of.is_none() && used.is_none() {
                 used = Some(i);
@@ -183,11 +182,7 @@ impl Pads {
                 (state.rx, state.ry) = (s.rx, s.ry);
             }
         }
-        let vibrate = match self.in_use {
-            Some(i) if i < XINPUT => Some(i),
-            Some(h) => (0..XINPUT).find(|&i| self.pads[i].copy_of == Some(h)),
-            None => None,
-        };
+        let vibrate = self.in_use.map(|h| (0..PADS).find(|&i| self.pads[i].state.is_some() && self.pads[i].copy_of == Some(h)).unwrap_or(h));
         Read { state, used, vibrate, changes }
     }
 }
@@ -198,8 +193,8 @@ mod tests {
     use crate::input::{BTN_CIRCLE, BTN_CROSS, BTN_OPTIONS, BTN_SQUARE, BTN_TRIANGLE};
 
     const REST: PadState = GONE.noted;
-    /// The HID pads' first place.
-    const H: usize = XINPUT;
+    /// Places before this one hold Xbox pads here, the others pads of another kind.
+    const H: usize = 4;
 
     fn held(buttons: u32) -> PadState {
         PadState { buttons, ..REST }
@@ -210,24 +205,24 @@ mod tests {
     }
 
     /// The controllers connected, by place.
-    fn now(list: &[(usize, PadState)]) -> [Option<PadState>; PADS] {
+    fn now(list: &[(usize, PadState)]) -> [Option<(PadState, bool)>; PADS] {
         let mut v = [None; PADS];
         for &(i, s) in list {
-            v[i] = Some(s);
+            v[i] = Some((s, i < H));
         }
         v
     }
 
     /// What 0.8.3 did: the first XInput slot that answers, whatever it is.
-    fn old_rule(states: &[Option<PadState>; PADS]) -> PadState {
-        states[..XINPUT].iter().flatten().next().copied().unwrap_or_default()
+    fn old_rule(states: &[Option<(PadState, bool)>; PADS]) -> PadState {
+        states[..H].iter().flatten().next().map(|s| s.0).unwrap_or_default()
     }
 
     /// GitHub issue #32's likeliest case: something else answers in the
     /// first slot, the pad in hand has a later one.
     #[test]
     fn the_pad_in_hand_counts_in_any_slot() {
-        for slot in 1..XINPUT {
+        for slot in 1..H {
             let mut p = Pads::new();
             let r = p.read(0.0, &now(&[(0, REST), (slot, REST)]));
             assert_eq!((r.state, r.used, r.vibrate), (REST, None, None));
@@ -306,7 +301,7 @@ mod tests {
         assert_eq!((r.state, r.used, r.vibrate), (run, Some(0), Some(0)));
     }
 
-    /// One pad seen twice (over HID, and as XInput through another program):
+    /// One pad seen twice (itself, and as an Xbox pad through another program):
     /// it stays a PlayStation pad, and vibration goes to its copy.
     #[test]
     fn a_wrapped_pad_is_itself() {
@@ -314,8 +309,8 @@ mod tests {
         p.read(0.0, &now(&[(0, REST), (1, REST), (H, REST)]));
         let s = held(BTN_CROSS);
         let r = p.read(16.0, &now(&[(0, REST), (1, REST), (H, s)]));
-        assert_eq!((r.used, r.vibrate), (Some(H), None));
-        // The copy follows a read later.
+        assert_eq!((r.used, r.vibrate), (Some(H), Some(H)));
+        // The copy follows a read later: it has the vibration.
         let r = p.read(32.0, &now(&[(0, REST), (1, s), (H, s)]));
         assert_eq!((r.state, r.used, r.vibrate), (s, None, Some(1)));
         assert_eq!(r.changes, vec![]);

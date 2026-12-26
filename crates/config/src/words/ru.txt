@@ -20,6 +20,8 @@ Language, menu size and intro logos.	Язык, размер меню и лого
 Where saves are kept.	Где лежат сохранения.
 Cut content still in the game's files.	Вырезанное, что ещё есть в файлах игры.
 A key or mouse button for every control.	Клавиша или кнопка мыши для каждого действия.
+Controller Buttons	Кнопки контроллера
+A controller button for every control.	Кнопка контроллера для каждого действия.
 The trophies you have and those still to come.	Полученные трофеи и те, что ещё впереди.
 # Settings and what they are for
 Frame Rate Limit	Предел частоты кадров
@@ -221,6 +223,10 @@ Camera Right	Камера вправо
 Pause / Back	Пауза / Назад
 Options	Настройки
 Touchpad	Сенсорная панель
+Cross	Крест
+Circle	Круг
+Square	Квадрат
+Triangle	Треугольник
 Left Mouse	Левая кнопка мыши
 Right Mouse	Правая кнопка мыши
 Middle Mouse	Средняя кнопка мыши
@@ -249,7 +255,9 @@ nothing	пусто
 Press the new key for {}. Escape keeps {}.	Нажмите новую клавишу для {}. Escape оставит {}.
 Press the new button for {}. Escape keeps {}.	Нажмите новую кнопку для {}. Escape оставит {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.	Нажмите новую клавишу для {}. Backspace очистит, Escape оставит.
+Press the new button for {}. Escape keeps it.	Нажмите новую кнопку для {}. Escape оставит.
 Select, then press a key or mouse button.	Выберите и нажмите клавишу или кнопку мыши.
+Select, then press a button of the controller.	Выберите и нажмите кнопку контроллера.
 {} is now {}.	{} теперь {}.
 {} is now {}. {} has it no longer.	{} теперь {}. У {} её больше нет.
 {} can't be used. {} stays {}.	{} использовать нельзя. {} остаётся {}.

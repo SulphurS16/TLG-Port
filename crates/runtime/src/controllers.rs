@@ -1,310 +1,406 @@
-//! Reading the controllers for `pads`, which decides what counts: XInput's
-//! four slots, the DualShock 4 and DualSense pads of `padhid`, vibration,
-//! and the log's lines about what is connected.
+//! Controllers of every make, for the game: SDL reads them (`sdl::pads`: Xbox, DualShock 4, DualSense, Nintendo's, the Steam Deck's own, whatever else it or `gamecontrollerdb.txt` beside the program
+//! knows), by cable or Bluetooth, plugged in at any time. A thread of their own asks a thousand times a second, so the game finds them as they are now and what was tapped between two of its frames isn't
+//! lost. `pads` decides which of them count, the player's bindings what each button does. (The thread and the controllers that aren't there: after another port, `crates/runtime/src/controllers.rs`.)
 //!
-//! XInput is loaded while the port runs (the newest version there is, beside
-//! the program or Windows' own), so the port starts without it too. The game
-//! thread reads only the slots that hold a pad. A thread of its own asks the
-//! empty ones once a second - that can take milliseconds - and looks for
-//! PlayStation pads. Headless runs read no controller at all, a test sets
-//! their states (`fake`, the control command `fakepad`).
+//! An Xbox controller that SDL doesn't show is read by Windows' own way (`xinput`), as until 0.8.3.
+//!
+//! In menus every button does what it does at first, whatever the player gave it: nobody can lock themselves out.
+//!
+//! A test run reads none of the PC's, only those that aren't there: `pad plug xbox|playstation|nintendo`, `pad use <n>` (which of those plugged in the next commands mean, from 1 on), `pad hold <inputs>`,
+//! `pad press <inputs> [<ms>]`, `pad rest`, `pad unplug`. Inputs by their names in input.txt, joined by +, also `LS=<x>,<y>` and `RS=<x>,<y>` (-1 to 1), `LT=<0..1>`, `RT=<0..1>`.
 
 use crate::input::PadState;
-use crate::pads::{Change, HID, PADS, Pads, XINPUT};
+use crate::pads::{Change, PADS, Pads as Choice};
 use crate::pc_prompts::Style;
+use crate::xinput;
 use parking_lot::Mutex;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::Duration;
-use windows_sys::Win32::Foundation::ERROR_DEVICE_NOT_CONNECTED;
-use windows_sys::Win32::UI::Input::XboxController::{XINPUT_CAPABILITIES, XINPUT_STATE, XINPUT_VIBRATION};
+use sdl::pads::{Info, Kind, Pads, State, Virtual, button};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+use tlg_config::bindings::{Bindings, CONTROLS, Control, PAD_NAMES, PADS as BUTTONS};
 
-/// No controller of this PC is read (headless runs).
+/// No controller of this PC is read (test runs).
 pub static NONE_READ: AtomicBool = AtomicBool::new(false);
 
-struct XInput {
-    dll: &'static str,
-    get: unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32,
-    set: unsafe extern "system" fn(u32, *const XINPUT_VIBRATION) -> u32,
-    caps: Option<unsafe extern "system" fn(u32, u32, *mut XINPUT_CAPABILITIES) -> u32>,
-}
+/// SDL's bits in the order of `PAD_NAMES`; behind them come the two triggers.
+const BITS: [u32; 20] = [
+    button::A, button::B, button::X, button::Y, button::LB, button::RB, button::LS, button::RS, button::START, button::BACK, button::UP, button::DOWN, button::LEFT, button::RIGHT, button::TOUCHPAD, button::MISC,
+    button::PADDLE1, button::PADDLE2, button::PADDLE3, button::PADDLE4,
+];
+const LT: usize = 20;
+const _: () = assert!(PAD_NAMES.len() == LT + 2);
+/// How far a trigger is pulled to count as pressed, of 32767. (The game's own is 30 of 255.)
+const PULLED: i16 = 3900;
 
-fn xinput() -> Option<&'static XInput> {
-    static X: OnceLock<Option<XInput>> = OnceLock::new();
-    X.get_or_init(|| {
-        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-        for dll in ["xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"] {
-            let name: Vec<u16> = dll.encode_utf16().chain([0]).collect();
-            // SAFETY: a library name, and functions by their documented
-            // names and types.
-            unsafe {
-                let m = LoadLibraryW(name.as_ptr());
-                if m.is_null() {
-                    continue;
-                }
-                let (Some(get), Some(set)) = (GetProcAddress(m, c"XInputGetState".as_ptr().cast()), GetProcAddress(m, c"XInputSetState".as_ptr().cast())) else { continue };
-                let caps = GetProcAddress(m, c"XInputGetCapabilities".as_ptr().cast());
-                return Some(XInput { dll, get: std::mem::transmute(get), set: std::mem::transmute(set), caps: caps.map(|c| std::mem::transmute(c)) });
-            }
-        }
-        None
-    })
-    .as_ref()
-}
-
-/// The XInput slots that hold a controller: its last state, and when it was
-/// read (ms).
-static HELD: Mutex<[Option<(PadState, f64)>; XINPUT]> = Mutex::new([None; XINPUT]);
-
-/// What a slot's holder gives after a read: None once Windows says it is
-/// gone. Any other error is no news, for a second the last state stands.
-fn after_read(held: (PadState, f64), read: Result<PadState, u32>, now: f64) -> Option<(PadState, f64)> {
-    match read {
-        Ok(s) => Some((s, now)),
-        Err(e) => (e != ERROR_DEVICE_NOT_CONNECTED && now - held.1 < 1000.0).then_some(held),
+/// The inputs of a controller that are down, a bit each in the order of `PAD_NAMES`.
+fn inputs(s: &State) -> u32 {
+    let mut m = 0;
+    for (i, b) in BITS.iter().enumerate() {
+        m |= ((s.buttons & b != 0) as u32) << i;
     }
+    m | ((s.triggers[0] > PULLED) as u32) << LT | ((s.triggers[1] > PULLED) as u32) << (LT + 1)
 }
 
-fn axis(v: i16, invert: bool) -> u8 {
-    let f = (v as f32 + 32768.0) / 65535.0;
-    let f = if invert { 1.0 - f } else { f };
-    (f * 255.0).round().clamp(0.0, 255.0) as u8
+/// A controller that is there.
+struct Seen {
+    /// SDL's number, or `WINDOWS` and the slot.
+    id: u32,
+    name: String,
+    kind: Kind,
+    state: State,
+    /// Its inputs that are down, and those pressed since the game last looked.
+    down: u32,
+    tapped: u32,
+    /// Those pressed in a menu and still held: they do what they do at first.
+    fixed: u32,
+    before: u32,
 }
+/// Marks the numbers of controllers read by Windows' own way.
+const WINDOWS: u32 = 1 << 31;
+static SEEN: Mutex<[Option<Seen>; PADS]> = Mutex::new([const { None }; PADS]);
 
-/// An XInput state in the DualShock 4's terms.
-fn from_xinput(s: &XINPUT_STATE) -> PadState {
-    use crate::input::*;
-    let g = &s.Gamepad;
-    let map = [
-        (0x0001, BTN_UP),
-        (0x0002, BTN_DOWN),
-        (0x0004, BTN_LEFT),
-        (0x0008, BTN_RIGHT),
-        (0x0010, BTN_OPTIONS),  // Start
-        (0x0020, BTN_TOUCHPAD), // Back
-        (0x0040, BTN_L3),
-        (0x0080, BTN_R3),
-        (0x0100, BTN_L1),
-        (0x0200, BTN_R1),
-        (0x1000, BTN_CROSS),
-        (0x2000, BTN_CIRCLE),
-        (0x4000, BTN_SQUARE),
-        (0x8000, BTN_TRIANGLE),
-    ];
-    PadState {
-        buttons: map.iter().filter(|(x, _)| g.wButtons & x != 0).fold(0, |b, (_, p)| b | p),
-        lx: axis(g.sThumbLX, false),
-        ly: axis(g.sThumbLY, true),
-        rx: axis(g.sThumbRX, false),
-        ry: axis(g.sThumbRY, true),
-        l2: g.bLeftTrigger,
-        r2: g.bRightTrigger,
-    }
-}
+/// The vibration wanted: which controller's number above, the strong and the weak motor below. And what was last carried out.
+static SHAKE: AtomicU64 = AtomicU64::new(0);
+static SHAKEN: AtomicU64 = AtomicU64::new(0);
+static RUNS: AtomicBool = AtomicBool::new(false);
 
-/// A slot's state, or Windows' error.
-fn slot(x: &XInput, i: usize) -> Result<PadState, u32> {
-    // SAFETY: XInput's own function and structure.
-    unsafe {
-        let mut s: XINPUT_STATE = std::mem::zeroed();
-        match (x.get)(i as u32, &mut s) {
-            0 => Ok(from_xinput(&s)),
-            e => Err(e),
-        }
-    }
-}
-
-/// What kind of XInput device is in a slot, for the log.
-fn kind(i: usize) -> &'static str {
-    let Some(caps) = xinput().and_then(|x| x.caps) else { return "controller" };
-    // SAFETY: as `slot`.
-    let sub = unsafe {
-        let mut c: XINPUT_CAPABILITIES = std::mem::zeroed();
-        if caps(i as u32, 0, &mut c) != 0 {
-            return "controller";
-        }
-        c.SubType
-    };
-    match sub {
-        1 => "gamepad",
-        2 => "wheel",
-        3 => "arcade stick",
-        4 => "flight stick",
-        5 => "dance pad",
-        6 | 7 | 11 => "guitar",
-        8 => "drum kit",
-        0x13 => "arcade pad",
-        _ => "controller",
-    }
-}
-
-/// Starts the thread that finds controllers (once).
+/// Starts the thread that reads them, once. (A test run starts it only for controllers that aren't there.)
 pub fn start() {
-    static STARTED: AtomicBool = AtomicBool::new(false);
-    if STARTED.swap(true, Ordering::Relaxed) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !NONE_READ.load(Relaxed) {
+        run();
+    } else if !SAID.swap(true, Relaxed) {
+        crate::info!("controllers: none of this PC's is read (a test run)");
+    }
+}
+fn run() {
+    if RUNS.swap(true, Relaxed) {
         return;
     }
-    if NONE_READ.load(Ordering::Relaxed) {
-        crate::info!("controllers: none read (a headless run)");
-        return;
-    }
-    let find = || {
+    let read = || {
         crate::log::set_thread_name("controllers");
-        match xinput() {
-            Some(x) => crate::info!("controllers: XInput from {}", x.dll),
-            None => crate::warn!("controllers: this PC has no XInput, only DUALSHOCK 4 and DualSense controllers work"),
-        }
-        loop {
-            if let Some(x) = xinput() {
-                for i in 0..XINPUT {
-                    // (Asked without the lock: an empty slot can take a while.)
-                    if HELD.lock()[i].is_none() {
-                        if let Ok(s) = slot(x, i) {
-                            HELD.lock()[i] = Some((s, crate::log::elapsed_ms()));
-                        }
-                    }
-                }
-            }
-            crate::padhid::look();
-            std::thread::sleep(Duration::from_secs(1));
+        if let Err(e) = read() {
+            crate::warn!("controllers: {e}");
         }
     };
-    if let Err(e) = std::thread::Builder::new().name("controllers".into()).spawn(find) {
+    if let Err(e) = std::thread::Builder::new().name("controllers".into()).spawn(read) {
         crate::warn!("controllers: {e}");
     }
 }
 
-/// Tests: states set in place of the PC's controllers, by place as in
-/// `pads` (the outer None: nothing set there).
-static FAKE: Mutex<[Option<Option<PadState>>; PADS]> = Mutex::new([None; PADS]);
-
-/// `fakepad <1-8> off | rest | <buttons and axes as for press>`: 1 to 4 are
-/// XInput's slots, 5 to 8 PlayStation pads. The state stays until changed.
-pub fn fake(place: &str, what: &str) -> Result<(), String> {
-    let i = place.parse::<usize>().ok().filter(|n| (1..=PADS).contains(n)).ok_or("fakepad: expected 1 to 8")? - 1;
-    let s = match what {
-        "off" => None,
-        "rest" | "" => Some(PadState::default()),
-        names => Some(crate::input::named_state(names)?),
-    };
-    FAKE.lock()[i] = Some(s);
-    Ok(())
+/// SDL's library: beside the program, or where `tools/sdl/build.sh` puts it.
+fn library() -> Result<&'static sdl::Sdl, String> {
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
+    let mut folders = vec![beside.clone()];
+    folders.extend(beside.ancestors().flat_map(|d| [d.join("sdl3").join("out"), d.join("local").join("native").join("sdl3").join("out")]));
+    sdl::load(&folders)
 }
 
-fn states(now: f64) -> [Option<PadState>; PADS] {
-    let mut v = [None; PADS];
-    if !NONE_READ.load(Ordering::Relaxed) {
-        if let Some(x) = xinput() {
-            for (i, held) in HELD.lock().iter_mut().enumerate() {
-                *held = held.and_then(|h| after_read(h, slot(x, i), now));
-                v[i] = held.map(|h| h.0);
+fn read() -> Result<(), String> {
+    let real = !NONE_READ.load(Relaxed);
+    let mappings = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("gamecontrollerdb.txt")));
+    let mut pads = match library().and_then(|s| Ok((s, Pads::start(s, real, mappings.as_deref())?))) {
+        Ok((s, p)) => {
+            crate::info!("controllers: SDL {}.{}.{}", s.version.0, s.version.1, s.version.2);
+            Some((s, p))
+        }
+        Err(e) => {
+            crate::warn!("controllers: only Xbox controllers work now, by {} ({e})", xinput::library().unwrap_or("nothing"));
+            None
+        }
+    };
+    let mut slots = xinput::Slots::default();
+    let mut unreal: Vec<Unreal> = Vec::new();
+    let mut chosen = 0;
+    loop {
+        if let Some((s, _)) = &pads {
+            for o in ORDERS.lock().drain(..) {
+                obey(s, o, &mut unreal, &mut chosen);
+            }
+            for (i, u) in unreal.iter_mut().enumerate() {
+                if u.until.is_some_and(|t| Instant::now() >= t) {
+                    u.pad.set(&State::default());
+                    u.until = None;
+                }
+                u.pad.told().iter().for_each(|t| crate::info!("controllers: the test controller {} is told: {t}", i + 1));
             }
         }
-        v[XINPUT..].copy_from_slice(&crate::padhid::states());
+        let mut now: Vec<(u32, Info, State)> = Vec::new();
+        if let Some((_, p)) = pads.as_mut() {
+            p.poll();
+            now.extend(p.each().map(|(i, s)| (i.id, i.clone(), *s)));
+        }
+        if real && !now.iter().any(|n| matches!(n.1.kind, Kind::Xbox | Kind::Other)) {
+            let info = |i: u32| Info { id: WINDOWS | i, name: format!("XInput slot {}", i + 1), kind: Kind::Xbox, vendor: 0, product: 0, touch: false, motion: false };
+            now.extend(slots.read().map(|(i, s)| (WINDOWS | i, info(i), s)));
+        }
+        see(&now);
+        let want = SHAKE.load(Relaxed);
+        let had = SHAKEN.load(Relaxed);
+        if want != had {
+            let shake = |id: u32, strong: u16, weak: u16, pads: &mut Option<(&'static sdl::Sdl, Pads)>| match pads {
+                _ if id & WINDOWS != 0 => xinput::vibrate(id & !WINDOWS, strong, weak),
+                Some((_, p)) => p.vibrate_to(id, strong, weak),
+                None => {}
+            };
+            if had >> 32 != want >> 32 && had as u32 != 0 {
+                shake((had >> 32) as u32, 0, 0, &mut pads);
+            }
+            shake((want >> 32) as u32, (want >> 16) as u16, want as u16, &mut pads);
+            SHAKEN.store(want, Relaxed);
+        }
+        std::thread::sleep(Duration::from_millis(if now.is_empty() { 40 } else { 1 }));
     }
-    for (s, f) in v.iter_mut().zip(FAKE.lock().iter()) {
-        if let Some(f) = f {
-            *s = *f;
+}
+
+/// Puts down what was read. (A controller keeps its place as long as it is there.)
+fn see(now: &[(u32, Info, State)]) {
+    let mut l = SEEN.lock();
+    for s in l.iter_mut() {
+        if s.as_ref().is_some_and(|s| !now.iter().any(|n| n.0 == s.id)) {
+            *s = None;
         }
     }
-    v
-}
-
-fn name(i: usize) -> String {
-    let fake = FAKE.lock()[i].is_some();
-    match i {
-        _ if fake => format!("test controller {}", i + 1),
-        i if i < XINPUT => format!("XInput {} in slot {}", kind(i), i + 1),
-        i => crate::padhid::name(i - XINPUT),
+    for (id, info, state) in now {
+        let place = l.iter().position(|s| s.as_ref().is_some_and(|s| s.id == *id)).or_else(|| l.iter().position(|s| s.is_none()));
+        let Some(i) = place else { continue };
+        let s = l[i].get_or_insert_with(|| Seen {
+            id: *id,
+            name: if info.vendor == 0 { info.name.clone() } else { format!("{} ({:04x}:{:04x})", info.name, info.vendor, info.product) },
+            kind: info.kind,
+            state: *state,
+            down: 0,
+            tapped: 0,
+            fixed: 0,
+            before: 0,
+        });
+        let down = inputs(state);
+        s.tapped |= down & !s.down;
+        (s.state, s.down) = (*state, down);
     }
 }
 
-static PADS_NOW: Mutex<Pads> = Mutex::new(Pads::new());
+/// A controller's state as the game's pad has it: `down` are its inputs, of which `fixed` do what they do at first.
+fn as_pad(s: &State, down: u32, fixed: u32, b: &Bindings) -> PadState {
+    let stick = |v: i16| ((v as i32 + 32768) >> 8) as u8;
+    let mut st = PadState { buttons: 0, lx: stick(s.sticks[0]), ly: stick(s.sticks[1]), rx: stick(s.sticks[2]), ry: stick(s.sticks[3]), l2: 0, r2: 0 };
+    for (name, first) in BUTTONS {
+        let Some(Control::Button(bit)) = CONTROLS.iter().find(|c| c.name == *name).map(|c| c.control) else { continue };
+        let of = |l: &[u8]| l.iter().fold(0u32, |m, i| m | 1 << i);
+        let (own, first) = (of(b.pad(name)), of(&tlg_config::bindings::pad_inputs(first).unwrap_or_default()));
+        let on = down & !fixed & own | down & fixed & first;
+        if on != 0 {
+            st.buttons |= bit;
+        }
+        // How far it is pulled, for the two that have a way to go.
+        let way = match *name {
+            "l2" => &mut st.l2,
+            "r2" => &mut st.r2,
+            _ => continue,
+        };
+        let pulled = |i: usize| if (own & !fixed | first & fixed) >> (LT + i) & 1 != 0 { (s.triggers[i] as i32 * 255 / 32767) as u8 } else { 0 };
+        *way = pulled(0).max(pulled(1)).max(if on & !(3 << LT) != 0 { 255 } else { 0 });
+    }
+    st
+}
+
+static CHOICE: Mutex<Choice> = Mutex::new(Choice::new());
+
+fn style_of(k: Kind) -> Style {
+    match k {
+        Kind::PlayStation => Style::PlayStation,
+        Kind::Nintendo => Style::Nintendo,
+        _ => Style::Xbox,
+    }
+}
 
 /// What the controllers give now: read at the game's pad reads.
-pub fn read() -> PadState {
+pub fn read_all() -> PadState {
     start();
     let now = crate::log::elapsed_ms();
-    let r = PADS_NOW.lock().read(now, &states(now));
+    let menu = crate::title_patches::in_menu() == Some(true) || crate::pc_menu::is_open();
+    let bindings = crate::input::bindings();
+    let mut states = [None; PADS];
+    let mut kinds = [None; PADS];
+    let mut said: Vec<(usize, String)> = Vec::new();
+    for (i, s) in SEEN.lock().iter_mut().enumerate() {
+        let Some(s) = s else { continue };
+        let down = s.down | std::mem::take(&mut s.tapped);
+        s.fixed = s.fixed & s.down | if menu { down & !s.before } else { 0 };
+        s.before = s.down;
+        states[i] = Some((as_pad(&s.state, down, s.fixed, bindings), matches!(s.kind, Kind::Xbox | Kind::Other)));
+        kinds[i] = Some((s.kind, s.id));
+        said.push((i, s.name.clone()));
+    }
+    let r = CHOICE.lock().read(now, &states);
     for c in &r.changes {
         // (Two pads used in turn would fill the log.)
         static SAID: AtomicU32 = AtomicU32::new(0);
+        let name = |i: usize| said.iter().find(|s| s.0 == i).map_or("one".to_string(), |s| s.1.clone());
         match *c {
-            Change::Came(i) => crate::info!("controllers: {} connected", name(i)),
-            Change::Went(i) => crate::info!("controllers: {} disconnected", if i < XINPUT { format!("XInput slot {}", i + 1) } else { format!("PlayStation controller {}", i - XINPUT + 1) }),
-            Change::InUse(i) if SAID.fetch_add(1, Ordering::Relaxed) < 40 => crate::info!("controllers: {} is in use", name(i)),
+            Change::Came(i) => crate::info!("controllers: {} connected ({:?})", name(i), kinds[i].map_or(Kind::Other, |k| k.0)),
+            Change::Went(i) => crate::info!("controllers: number {} disconnected", i + 1),
+            Change::InUse(i) if SAID.fetch_add(1, Relaxed) < 40 => crate::info!("controllers: {} is in use", name(i)),
             Change::InUse(_) => {}
         }
     }
     static USED: Mutex<f64> = Mutex::new(f64::NEG_INFINITY);
-    if let Some(i) = r.used {
+    if let Some(k) = r.used.and_then(|i| kinds[i]) {
         *USED.lock() = now;
-        crate::pc_prompts::used(if i < XINPUT { Style::Xbox } else { Style::PlayStation });
+        crate::pc_prompts::used(style_of(k.0));
     }
     // (A pad on the desk stays still while keys and mouse are used.)
     let in_hand = crate::pc_prompts::last_used() != Style::Keyboard || now - *USED.lock() < 10_000.0;
-    vibrate_at(r.vibrate.filter(|_| in_hand), as_set(WANTED.load(Ordering::Relaxed)));
+    let to = r.vibrate.filter(|_| in_hand).and_then(|i| kinds[i]).map(|k| k.1);
+    TO.store(to.map_or(0, |id| id as u64 + 1), Relaxed);
+    shake();
     r.state
 }
 
-/// The vibration the game wants now: its large and small motor.
+/// Who has the vibration (its number and one, 0: nobody), and what the game wants of it: its large and small motor.
+static TO: AtomicU64 = AtomicU64::new(0);
 static WANTED: AtomicU32 = AtomicU32::new(0);
 
 pub fn vibrate(large: u8, small: u8) {
-    let want = (large as u32) << 8 | small as u32;
-    WANTED.store(want, Ordering::Relaxed);
-    let to = SENT.lock().0;
-    vibrate_at(to, as_set(want));
+    WANTED.store((large as u32) << 8 | small as u32, Relaxed);
+    shake();
+}
+fn shake() {
+    let (to, want) = (TO.load(Relaxed), WANTED.load(Relaxed));
+    let s = strength();
+    let motor = |v: u32| (v * 257 * s / 100) as u64;
+    SHAKE.store(if to == 0 { SHAKE.load(Relaxed) & !0xFFFF_FFFF } else { (to - 1) << 32 | motor(want >> 8) << 16 | motor(want & 0xFF) }, Relaxed);
 }
 
 /// How strongly it is to vibrate, in hundredths of what the game asks for (u32::MAX: not asked yet).
 static STRENGTH: AtomicU32 = AtomicU32::new(u32::MAX);
 pub fn set_strength(v: &str) {
-    STRENGTH.store(v.parse().unwrap_or(100).min(100), Ordering::Relaxed);
+    STRENGTH.store(v.parse().unwrap_or(100).min(100), Relaxed);
 }
-fn as_set(want: u32) -> u32 {
-    if STRENGTH.load(Ordering::Relaxed) == u32::MAX {
+fn strength() -> u32 {
+    if STRENGTH.load(Relaxed) == u32::MAX {
         set_strength(&crate::pc_settings::get("vibration"));
     }
-    let s = STRENGTH.load(Ordering::Relaxed);
-    ((want >> 8) * s / 100) << 8 | (want & 0xFF) * s / 100
+    STRENGTH.load(Relaxed)
 }
 
-/// No controller keeps vibrating when the port ends.
+/// No controller keeps vibrating when the port ends or rests.
 pub fn quiet() {
-    vibrate_at(None, 0);
+    let want = SHAKE.load(Relaxed) & !0xFFFF_FFFF;
+    SHAKE.store(want, Relaxed);
+    let until = Instant::now() + Duration::from_millis(30);
+    while RUNS.load(Relaxed) && SHAKEN.load(Relaxed) != want && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
-/// The slot that has the vibration, and what it was sent.
-static SENT: Mutex<(Option<usize>, u32)> = Mutex::new((None, 0));
+// ---- A button being chosen (the pages of the game's own menu) ------------------------------------------------------------------------------------------
 
-/// Vibration to slot `to`, sent when it changes. The slot that had it stops.
-fn vibrate_at(to: Option<usize>, want: u32) {
-    let mut sent = SENT.lock();
-    if *sent == (to, want) {
-        return;
+/// The inputs of all controllers that were down when the choice began or since then: only what is pressed anew counts.
+static HELD: Mutex<Option<u32>> = Mutex::new(None);
+pub fn catch(on: bool) {
+    *HELD.lock() = on.then(|| SEEN.lock().iter().flatten().fold(0, |m, s| m | s.down));
+}
+/// The input pressed since, by its place in `PAD_NAMES`.
+pub fn caught() -> Option<u8> {
+    let mut held = HELD.lock();
+    let h = held.as_mut()?;
+    let mut hit = None;
+    let mut down = 0;
+    for s in SEEN.lock().iter_mut().flatten() {
+        let now = s.down | std::mem::take(&mut s.tapped);
+        down |= s.down;
+        hit = hit.or((now & !*h != 0).then(|| (now & !*h).trailing_zeros() as u8));
     }
-    let send = |i: usize, v: u32| {
-        if FAKE.lock()[i].is_some() {
-            crate::info!("controllers: vibration {} {} to test controller {}", v >> 8, v & 0xFF, i + 1);
-        } else if let Some(x) = xinput() {
-            let v = XINPUT_VIBRATION { wLeftMotorSpeed: (v >> 8) as u16 * 257, wRightMotorSpeed: (v & 0xFF) as u16 * 257 };
-            // SAFETY: as `slot`.
-            unsafe { (x.set)(i as u32, &v) };
+    *h &= down;
+    hit
+}
+/// Whose buttons the one used last has, for their names.
+pub fn is_sony() -> bool {
+    matches!(crate::pc_prompts::pads_style(), Style::PlayStation)
+}
+
+// ---- Controllers that aren't there, for tests ------------------------------------------------------------------------------------------------------------
+
+struct Unreal {
+    pad: Virtual,
+    until: Option<Instant>,
+}
+enum Order {
+    Plug(Kind),
+    Use(usize),
+    Press(State, Option<Duration>),
+    Unplug,
+}
+static ORDERS: Mutex<Vec<Order>> = Mutex::new(Vec::new());
+
+fn obey(s: &'static sdl::Sdl, o: Order, l: &mut Vec<Unreal>, chosen: &mut usize) {
+    match o {
+        Order::Plug(k) => match Virtual::new(s, k) {
+            Ok(pad) => {
+                l.push(Unreal { pad, until: None });
+                *chosen = l.len() - 1;
+            }
+            Err(e) => crate::warn!("controllers: no test controller: {e}"),
+        },
+        Order::Use(n) => *chosen = n.min(l.len().saturating_sub(1)),
+        Order::Press(state, time) => {
+            if let Some(u) = l.get_mut(*chosen) {
+                u.pad.set(&state);
+                u.until = time.map(|t| Instant::now() + t);
+            }
         }
-    };
-    let (had, was) = *sent;
-    if let Some(old) = had.filter(|_| was != 0 && had != to) {
-        send(old, 0);
+        Order::Unplug => {
+            if *chosen < l.len() {
+                l.remove(*chosen);
+            }
+            *chosen = l.len().saturating_sub(1);
+        }
     }
-    // (A slot new to it needs no zero.)
-    if let Some(i) = to.filter(|_| want != 0 || had == to) {
-        send(i, want);
-    }
-    *sent = (to, want);
 }
 
-const _: () = assert!(HID == crate::padhid::MAX);
+fn parse(text: &str) -> Result<State, String> {
+    let mut s = State::default();
+    for p in text.split('+') {
+        let (name, value) = p.split_once('=').unwrap_or((p, ""));
+        let numbers: Vec<f32> = value.split(',').filter_map(|v| v.parse().ok()).collect();
+        let full = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0) as i16;
+        match (name.to_ascii_lowercase().as_str(), &numbers[..]) {
+            ("ls", &[x, y]) => (s.sticks[0], s.sticks[1]) = (full(x), full(y)),
+            ("rs", &[x, y]) => (s.sticks[2], s.sticks[3]) = (full(x), full(y)),
+            ("lt", v) => s.triggers[0] = full(v.first().copied().unwrap_or(1.0)),
+            ("rt", v) => s.triggers[1] = full(v.first().copied().unwrap_or(1.0)),
+            (n, &[]) => s.buttons |= PAD_NAMES.iter().position(|k| k.eq_ignore_ascii_case(n)).and_then(|i| BITS.get(i)).ok_or_else(|| format!("unknown input '{p}'"))?,
+            _ => return Err(format!("'{p}'?")),
+        }
+    }
+    Ok(s)
+}
+
+/// Control `pad ...`.
+pub fn command(args: &[&str]) -> Result<(), String> {
+    let o = match args {
+        ["plug", kind] => Order::Plug(match *kind {
+            "xbox" => Kind::Xbox,
+            "playstation" => Kind::PlayStation,
+            "nintendo" => Kind::Nintendo,
+            _ => return Err("pad plug xbox|playstation|nintendo".into()),
+        }),
+        ["use", n] => Order::Use(n.parse::<usize>().map_err(|_| "pad use <number>")?.max(1) - 1),
+        ["hold", what] => Order::Press(parse(what)?, None),
+        ["press", what] => Order::Press(parse(what)?, Some(Duration::from_millis(150))),
+        ["press", what, ms] => Order::Press(parse(what)?, Some(Duration::from_millis(ms.parse().map_err(|_| "pad press <inputs> <ms>")?))),
+        ["rest"] => Order::Press(State::default(), None),
+        ["unplug"] => Order::Unplug,
+        _ => return Err("pad plug <kind> | use <number> | hold <inputs> | press <inputs> [<ms>] | rest | unplug".into()),
+    };
+    if !NONE_READ.load(Relaxed) {
+        return Err("only in a test run".into());
+    }
+    run();
+    ORDERS.lock().push(o);
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -312,48 +408,30 @@ mod tests {
     use crate::input::*;
 
     #[test]
-    fn xinput_states() {
-        let mut s: XINPUT_STATE = unsafe { std::mem::zeroed() };
-        // (Up is 0 on the PS4: turned round, the middle rounds to 127.)
-        assert_eq!(from_xinput(&s), PadState { ly: 127, ry: 127, ..PadState::default() }, "at rest");
-        s.Gamepad.wButtons = 0x1000 | 0x0010 | 0x0001;
-        (s.Gamepad.sThumbLX, s.Gamepad.sThumbLY, s.Gamepad.sThumbRX, s.Gamepad.sThumbRY) = (32767, 32767, -32768, -32768);
-        s.Gamepad.bRightTrigger = 200;
-        let p = from_xinput(&s);
-        assert_eq!(p.buttons, BTN_CROSS | BTN_OPTIONS | BTN_UP);
-        assert_eq!((p.lx, p.ly, p.rx, p.ry, p.l2, p.r2), (255, 0, 0, 255, 0, 200));
+    fn a_controllers_buttons_do_what_they_are_given() {
+        let mut b = Bindings::default();
+        let s = parse("A+Back+DpadUp+LS=0,-1+RS=1,1+RT=0.5+LB").unwrap();
+        let all = inputs(&s);
+        let p = as_pad(&s, all, 0, &b);
+        assert_eq!(p.buttons, BTN_CROSS | BTN_TOUCHPAD | BTN_UP | BTN_L1 | BTN_R2);
+        assert_eq!((p.lx, p.ly, p.rx, p.ry, p.l2, p.r2), (0x80, 0, 255, 255, 0, 127));
+        assert_eq!(as_pad(&State::default(), 0, 0, &b), PadState::default(), "at rest");
+        // Jump on A, throw on the right trigger, which pulls nothing then.
+        b.set_pad("triangle", Some(0));
+        b.set_pad("square", Some(21));
+        let p = as_pad(&s, all, 0, &b);
+        assert_eq!((p.buttons, p.r2), (BTN_TRIANGLE | BTN_SQUARE | BTN_TOUCHPAD | BTN_UP | BTN_L1, 0));
+        // What was pressed in a menu does what it does at first until it is let go.
+        assert_eq!(as_pad(&s, all, 1, &b).buttons, BTN_CROSS | BTN_SQUARE | BTN_TOUCHPAD | BTN_UP | BTN_L1);
+        // A button for a trigger pulls it whole.
+        b.set_pad("r2", Some(4));
+        assert_eq!(as_pad(&s, all, 0, &b).r2, 255);
     }
 
-    /// Only "not connected" means gone at once, so that a read that fails
-    /// does not drop what is held.
     #[test]
-    fn a_failed_read_is_not_gone() {
-        let run = (PadState { ly: 0, ..PadState::default() }, 5000.0);
-        let next = PadState { ly: 10, ..PadState::default() };
-        assert_eq!(after_read(run, Ok(next), 5016.0), Some((next, 5016.0)));
-        assert_eq!(after_read(run, Err(ERROR_DEVICE_NOT_CONNECTED), 5016.0), None);
-        assert_eq!(after_read(run, Err(31), 5016.0), Some(run));
-        assert_eq!(after_read(run, Err(31), 6001.0), None);
-    }
-
-    /// The whole way on this PC, by hand (`--ignored --nocapture`): it finds
-    /// and reads the controllers there are, so never in an automatic run.
-    #[test]
-    #[ignore]
-    fn this_pcs_controllers() {
-        start();
-        for _ in 0..4 {
-            std::thread::sleep(Duration::from_millis(600));
-            let v = states(crate::log::elapsed_ms());
-            println!("connected: {:?}, read: {:?}", (0..PADS).filter(|&i| v[i].is_some()).map(name).collect::<Vec<_>>(), read());
-        }
-    }
-
-    /// This Windows' XInput loads with the functions the port uses.
-    #[test]
-    fn xinput_loads() {
-        let x = xinput().expect("XInput");
-        assert_eq!(x.dll, "xinput1_4.dll");
-        assert!(x.caps.is_some());
+    fn inputs_by_name() {
+        assert!(parse("Jump").is_err() && parse("LS=1").is_err());
+        let s = parse("Touchpad+Paddle4+LT").unwrap();
+        assert_eq!(inputs(&s), 1 << 14 | 1 << 19 | 1 << 20);
     }
 }

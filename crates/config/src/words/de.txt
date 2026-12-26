@@ -20,6 +20,8 @@ Language, menu size and intro logos.	Sprache, Menügröße und Logos am Anfang.
 Where saves are kept.	Wo Spielstände liegen.
 Cut content still in the game's files.	Entfallene Inhalte aus den Spieldateien.
 A key or mouse button for every control.	Eine Taste oder Maustaste für jede Aktion.
+Controller Buttons	Controllertasten
+A controller button for every control.	Eine Controllertaste für jede Aktion.
 The trophies you have and those still to come.	Deine Trophäen und die, die noch fehlen.
 # Settings and what they are for
 Frame Rate Limit	Bildratenbegrenzung
@@ -221,6 +223,10 @@ Camera Right	Kamera rechts
 Pause / Back	Pause / Zurück
 Options	Optionen
 Touchpad	Touchpad
+Cross	Kreuz
+Circle	Kreis
+Square	Quadrat
+Triangle	Dreieck
 Left Mouse	Linke Maustaste
 Right Mouse	Rechte Maustaste
 Middle Mouse	Mittlere Maustaste
@@ -249,7 +255,9 @@ nothing	nichts
 Press the new key for {}. Escape keeps {}.	Neue Taste für {} drücken. Escape behält {}.
 Press the new button for {}. Escape keeps {}.	Neue Controllertaste für {} drücken. Escape behält {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.	Neue Taste für {} drücken. Rücktaste leert, Escape lässt es so.
+Press the new button for {}. Escape keeps it.	Neue Taste für {} drücken. Escape lässt es so.
 Select, then press a key or mouse button.	Auswählen, dann eine Taste oder Maustaste drücken.
+Select, then press a button of the controller.	Auswählen, dann eine Controllertaste drücken.
 {} is now {}.	{} ist jetzt {}.
 {} is now {}. {} has it no longer.	{} ist jetzt {}. {} hat sie nicht mehr.
 {} can't be used. {} stays {}.	{} geht nicht. {} bleibt {}.

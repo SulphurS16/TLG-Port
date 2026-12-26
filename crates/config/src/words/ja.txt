@@ -20,6 +20,8 @@ Language, menu size and intro logos.	言語、メニューの大きさ、起動�
 Where saves are kept.	セーブの保存場所
 Cut content still in the game's files.	ゲームのファイルに残るカットされた内容
 A key or mouse button for every control.	すべての操作にキーかマウスボタンを割り当てます
+Controller Buttons	コントローラのボタン
+A controller button for every control.	すべての操作にコントローラのボタンを割り当てます
 The trophies you have and those still to come.	獲得したトロフィーとこれからのトロフィー
 # Settings and what they are for
 Frame Rate Limit	フレームレート上限
@@ -221,6 +223,10 @@ Camera Right	カメラ右
 Pause / Back	ポーズ / 戻る
 Options	OPTIONSボタン
 Touchpad	タッチパッド
+Cross	×ボタン
+Circle	○ボタン
+Square	□ボタン
+Triangle	△ボタン
 Left Mouse	マウス左
 Right Mouse	マウス右
 Middle Mouse	マウス中央
@@ -249,7 +255,9 @@ nothing	なし
 Press the new key for {}. Escape keeps {}.	{}に割り当てる新しいキーを押してください。Escで{}のままにします
 Press the new button for {}. Escape keeps {}.	{}に割り当てる新しいボタンを押してください。Escで{}のままにします
 Press the new key for {}. Backspace clears it, Escape keeps it.	{}に割り当てる新しいキーを押してください。BackSpaceで消去、Escでそのまま
+Press the new button for {}. Escape keeps it.	{}に割り当てる新しいボタンを押してください。Escでそのまま
 Select, then press a key or mouse button.	選んでからキーかマウスボタンを押します
+Select, then press a button of the controller.	選んでからコントローラのボタンを押します
 {} is now {}.	{}を{}に設定しました
 {} is now {}. {} has it no longer.	{}は{}になりました。{}からは外れました
 {} can't be used. {} stays {}.	{}は使えません。{}は{}のままです

@@ -125,9 +125,6 @@ impl Submission {
     pub fn missing(gpu: &'static Gpu) -> Submission {
         Submission(Arc::new(Held { r: None, gpu, last: AtomicU64::new(0), begun: Begun::new(gpu), broken: true, apart: AtomicBool::new(false) }))
     }
-    pub(super) fn raw(&self) -> vk::CommandBuffer {
-        self.0.r.as_ref().map_or(vk::CommandBuffer::null(), |r| r.raw)
-    }
     /// It is part of submission `n`, which is counted by now.
     pub(super) fn submitted(&self, n: u64) {
         self.0.last.store(n, Release);

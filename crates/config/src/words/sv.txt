@@ -20,6 +20,8 @@ Language, menu size and intro logos.	Språk, menystorlek och intrologotyper.
 Where saves are kept.	Var sparfilerna ligger.
 Cut content still in the game's files.	Struket innehåll som finns kvar i spelets filer.
 A key or mouse button for every control.	En tangent eller musknapp för varje handling.
+Controller Buttons	Handkontrollens knappar
+A controller button for every control.	En knapp på handkontrollen för varje handling.
 The trophies you have and those still to come.	Troféerna du har och de som återstår.
 # Settings and what they are for
 Frame Rate Limit	Gräns för bildfrekvens
@@ -221,6 +223,10 @@ Camera Right	Kamera höger
 Pause / Back	Paus / Tillbaka
 Options	Options
 Touchpad	Styrplatta
+Cross	Kryss
+Circle	Cirkel
+Square	Fyrkant
+Triangle	Triangel
 Left Mouse	Vänster musknapp
 Right Mouse	Höger musknapp
 Middle Mouse	Mittersta musknappen
@@ -249,7 +255,9 @@ nothing	inget
 Press the new key for {}. Escape keeps {}.	Tryck på ny tangent för {}. Escape behåller {}.
 Press the new button for {}. Escape keeps {}.	Tryck på ny knapp för {}. Escape behåller {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.	Tryck på ny tangent för {}. Backspace rensar, Escape behåller.
+Press the new button for {}. Escape keeps it.	Tryck på ny knapp för {}. Escape behåller.
 Select, then press a key or mouse button.	Välj och tryck på en tangent eller musknapp.
+Select, then press a button of the controller.	Välj och tryck på en knapp på handkontrollen.
 {} is now {}.	{} är nu {}.
 {} is now {}. {} has it no longer.	{} är nu {}. {} har den inte längre.
 {} can't be used. {} stays {}.	{} går inte att använda. {} förblir {}.

@@ -20,6 +20,8 @@ Language, menu size and intro logos.	Kieli, valikoiden koko ja alkulogot.
 Where saves are kept.	Missä tallennukset ovat.
 Cut content still in the game's files.	Pelin tiedostoissa yhä olevaa poistettua sisältöä.
 A key or mouse button for every control.	Näppäin tai hiiren painike jokaiselle toiminnolle.
+Controller Buttons	Ohjaimen painikkeet
+A controller button for every control.	Ohjaimen painike jokaiselle toiminnolle.
 The trophies you have and those still to come.	Saamasi pokaalit ja ne, jotka puuttuvat.
 # Settings and what they are for
 Frame Rate Limit	Kuvataajuuden rajoitus
@@ -221,6 +223,10 @@ Camera Right	Kamera oikealle
 Pause / Back	Tauko / Takaisin
 Options	Options
 Touchpad	Kosketuslevy
+Cross	Risti
+Circle	Ympyrä
+Square	Neliö
+Triangle	Kolmio
 Left Mouse	Hiiren vasen
 Right Mouse	Hiiren oikea
 Middle Mouse	Hiiren keskimmäinen
@@ -249,7 +255,9 @@ nothing	tyhjä
 Press the new key for {}. Escape keeps {}.	Paina uusi näppäin toiminnolle {}. Escape säilyttää näppäimen {}.
 Press the new button for {}. Escape keeps {}.	Paina uusi painike toiminnolle {}. Escape säilyttää painikkeen {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.	Paina uusi näppäin toiminnolle {}. Askelpalautin tyhjentää, Escape säilyttää.
+Press the new button for {}. Escape keeps it.	Paina uusi painike toiminnolle {}. Escape säilyttää.
 Select, then press a key or mouse button.	Valitse ja paina näppäintä tai hiiren painiketta.
+Select, then press a button of the controller.	Valitse ja paina ohjaimen painiketta.
 {} is now {}.	{} on nyt {}.
 {} is now {}. {} has it no longer.	{} on nyt {}. Toiminnolla {} ei ole sitä enää.
 {} can't be used. {} stays {}.	{} ei kelpaa käyttöön. {} on yhä {}.

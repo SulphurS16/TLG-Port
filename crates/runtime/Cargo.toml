@@ -23,6 +23,7 @@ watch = { path = "../watch" }
 between = { path = "../between" }
 cores = { path = "../cores" }
 sync = { path = "../sync" }
+sdl = { path = "../sdl" }
 shaders = { path = "../shaders" }
 parking_lot = "0.12"
 parking_lot_core = "0.9"

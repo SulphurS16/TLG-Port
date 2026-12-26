@@ -5,7 +5,8 @@
 //! labels). PC Settings `button_prompts`: automatic follows the device
 //! last used, or one style always, or hides them (`guides`).
 //!
-//! - Xbox pad: the pad's picture, the glow on its button.
+//! - Xbox pad: the pad's picture, the glow on its button. (Others that aren't
+//!   PlayStation's too; Nintendo's with their own letters.)
 //! - Keyboard and mouse: the prompt's own keys, large and named as bound
 //!   in input.txt, without a glow (it would cover the key's name); the
 //!   camera's prompt shows the mouse, glowing.
@@ -38,10 +39,14 @@ pub enum Style {
     PlayStation = 0,
     Xbox = 1,
     Keyboard = 2,
+    /// An Xbox pad's picture with the letters where Nintendo has them.
+    Nintendo = 3,
 }
 
 /// The device last used (`Style` as u8).
 static LAST: AtomicU8 = AtomicU8::new(Style::PlayStation as u8);
+/// The kind of controller last used, whatever else was used since.
+static LAST_PAD: AtomicU8 = AtomicU8::new(Style::Xbox as u8);
 /// The pictures are to be written (a style change, a picture seen, a
 /// keyboard picture ready).
 static WRITE_DUE: AtomicBool = AtomicBool::new(false);
@@ -56,12 +61,16 @@ fn from_u8(v: u8) -> Style {
     match v {
         1 => Style::Xbox,
         2 => Style::Keyboard,
+        3 => Style::Nintendo,
         _ => Style::PlayStation,
     }
 }
 
 /// Input came from this kind of device.
 pub fn used(s: Style) {
+    if s != Style::Keyboard {
+        LAST_PAD.store(s as u8, Ordering::Relaxed);
+    }
     if LAST.swap(s as u8, Ordering::Relaxed) != s as u8 && crate::pc_settings::get("button_prompts") == "auto" {
         crate::debug!("prompts: device in use {s:?}");
         refresh();
@@ -71,6 +80,15 @@ pub fn used(s: Style) {
 /// The kind of device last used, whatever the prompts show.
 pub fn last_used() -> Style {
     from_u8(LAST.load(Ordering::Relaxed))
+}
+
+/// The kind of controller whose buttons are named: the one last used, or the one whose prompts are always shown.
+pub fn pads_style() -> Style {
+    match crate::pc_settings::get("button_prompts").as_str() {
+        "playstation" => Style::PlayStation,
+        "xbox" => Style::Xbox,
+        _ => from_u8(LAST_PAD.load(Ordering::Relaxed)),
+    }
 }
 
 /// The prompt style in force (hidden prompts: as automatic).
@@ -337,9 +355,13 @@ const NO_UV: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
 /// the game's own.
 fn glow(s: Style, name: &str, slot: Option<&Slot>) -> Option<([f32; 2], [f32; 4])> {
     let at = |x: f32, y: f32| [x - GLOW_SHIFT.0, y - GLOW_SHIFT.1];
+    let nowhere = Some((at(0.0, 0.0), NO_UV));
     match s {
-        Style::PlayStation => None,
-        Style::Xbox => XBOX.iter().find(|p| p.0 == name).map(|&(k, x, y)| (at(x, y), uv_of(k))),
+        Style::PlayStation => match given_by(name) {
+            Some(k) if k == name => None,
+            k => k.and_then(|k| PLAYSTATION.iter().find(|p| p.0 == k)).map(|&(k, x, y)| ([x, y], uv_of(k))).or(nowhere),
+        },
+        Style::Xbox | Style::Nintendo => given_by(name).and_then(|k| XBOX.iter().find(|p| p.0 == k)).map(|&(k, x, y)| (at(x, y), uv_of(k))).or(nowhere),
         Style::Keyboard => {
             // The camera's own prompt: the mouse glows; keys never do.
             let mouse = slot.and_then(|s| keyboard_scene(&s.set).mouse_glow);
@@ -349,6 +371,36 @@ fn glow(s: Style, name: &str, slot: Option<&Slot>) -> Option<([f32; 2], [f32; 4]
             }
         }
     }
+}
+
+/// The button of the pictures that gives one of the game's now (`Triangle`), by the game's name for what it does at first; the same where the player changed nothing. None: none does, or one that isn't in
+/// the pictures.
+fn given_by(name: &str) -> Option<&str> {
+    /// The game's names, its controls, and what of a controller gives each at first (places in `PAD_NAMES`).
+    const NAMES: &[(&str, &str, &[u8])] = &[
+        ("Cross", "cross", &[0]),
+        ("Circle", "circle", &[1]),
+        ("Square", "square", &[2]),
+        ("Triangle", "triangle", &[3]),
+        ("L1", "l1", &[4]),
+        ("R1", "r1", &[5]),
+        ("Push", "l3", &[6]),
+        ("PushR", "r3", &[7]),
+        ("Start", "options", &[8]),
+        ("Select", "touchpad", &[14, 9]),
+        ("Up", "up", &[10]),
+        ("Down", "down", &[11]),
+        ("Left", "left", &[12]),
+        ("Right", "right", &[13]),
+        ("L2", "l2", &[20]),
+        ("R2", "r2", &[21]),
+    ];
+    let Some((_, control, first)) = NAMES.iter().find(|n| n.0 == name) else { return Some(name) };
+    let now = crate::input::bindings().pad(control);
+    if now.iter().any(|i| first.contains(i)) {
+        return Some(name);
+    }
+    now.iter().find_map(|i| NAMES.iter().find(|n| n.2.contains(i))).map(|n| n.0)
 }
 
 /// Writes the style's places into the recorded entries.
@@ -434,6 +486,22 @@ const XBOX: &[(&str, f32, f32)] = &[
     ("Select", 112.0, 41.0),
     ("Start", 144.0, 41.0),
     ("PS", 128.0, 25.0),
+];
+
+/// Where the glow of each button lies in the game's own picture of a DualShock 4 (its table's offsets, as the guides have them).
+const PLAYSTATION: &[(&str, f32, f32)] = &[
+    ("Triangle", 165.0, 44.0),
+    ("Circle", 178.0, 55.0),
+    ("Cross", 165.0, 66.0),
+    ("Square", 151.0, 55.0),
+    ("Up", 59.0, 45.0),
+    ("Right", 68.0, 55.0),
+    ("Down", 59.0, 65.0),
+    ("Left", 49.0, 55.0),
+    ("L1", 58.0, 17.0),
+    ("R1", 161.0, 17.0),
+    ("L2", 52.0, 11.0),
+    ("R2", 156.0, 11.0),
 ];
 
 // ---------------------------------------------------------------------------
@@ -809,9 +877,13 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
     b * (1.0 - h) + a * h - k * h * (1.0 - h)
 }
 
-/// An Xbox-style pad: left stick high, d-pad low, A/B/X/Y, bumpers and
+/// The letters of an Xbox pad's four buttons, and of a Nintendo one's: up, left, right, down.
+const LETTERS: [&str; 4] = ["Y", "X", "B", "A"];
+const NINTENDOS: [&str; 4] = ["X", "Y", "A", "B"];
+
+/// An Xbox-style pad: left stick high, d-pad low, four buttons with these letters, bumpers and
 /// triggers, View, Menu and the guide button.
-fn draw_xbox() -> Vec<u8> {
+fn draw_xbox(letters: [&str; 4]) -> Vec<u8> {
     let mut c = Canvas::new();
     for (x, rot) in [(74.0, -0.10f32), (182.0, 0.10)] {
         c.part(rbox(x, 8.0, 15.0, 6.0, 4.0, rot));
@@ -835,7 +907,7 @@ fn draw_xbox() -> Vec<u8> {
     let v = rbox(dx, dy, 4.0, 11.0, 1.5, 0.0);
     c.part(move |x, y| h(x, y).min(v(x, y)));
     // A, B, X and Y.
-    for (l, x, y) in [("Y", 184.0, 33.0), ("X", 171.0, 46.0), ("B", 197.0, 46.0), ("A", 184.0, 59.0)] {
+    for (l, (x, y)) in letters.into_iter().zip([(184.0, 33.0), (171.0, 46.0), (197.0, 46.0), (184.0, 59.0)]) {
         c.part(circle(x, y, 6.5));
         c.text(l, 10, x, y);
     }
@@ -1134,6 +1206,7 @@ struct Pictures {
     /// The game's own texels (its file's, after the 256-byte header).
     own: Vec<u8>,
     xbox: Vec<u8>,
+    nintendo: Vec<u8>,
     /// The shared picture's keyboard version.
     keyboard: Vec<u8>,
 }
@@ -1147,7 +1220,7 @@ fn pictures() -> Option<&'static Pictures> {
             return None;
         }
         let t0 = std::time::Instant::now();
-        let p = Pictures { own: f[256..256 + PAD_BYTES].to_vec(), xbox: bc7_tiled(&draw_xbox()), keyboard: bc7_tiled(&draw_keyboard_all()) };
+        let p = Pictures { own: f[256..256 + PAD_BYTES].to_vec(), xbox: bc7_tiled(&draw_xbox(LETTERS)), nintendo: bc7_tiled(&draw_xbox(NINTENDOS)), keyboard: bc7_tiled(&draw_keyboard_all()) };
         crate::info!("prompts: Xbox and keyboard pictures drawn and encoded in {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
         Some(p)
     })
@@ -1225,12 +1298,14 @@ fn write_pictures(s: Style) {
     put(st.shared, match s {
         Style::PlayStation => &p.own,
         Style::Xbox => &p.xbox,
+        Style::Nintendo => &p.nintendo,
         Style::Keyboard => &p.keyboard,
     }, None);
     for (i, slot) in st.slots.iter().enumerate() {
         let data = match s {
             Style::PlayStation => Some(&p.own),
             Style::Xbox => Some(&p.xbox),
+            Style::Nintendo => Some(&p.nintendo),
             Style::Keyboard => match &slot.keyboard {
                 Some((g, k)) if *g == bgen => Some(k),
                 _ => {
@@ -1369,7 +1444,8 @@ mod tests {
         let Ok(dir) = std::env::var("TLG_DUMP_DIR") else { return };
         let set = |s: &str| s.split('+').map(str::to_string).collect::<Vec<_>>();
         let pics = [
-            ("xbox", draw_xbox()),
+            ("xbox", draw_xbox(LETTERS)),
+            ("nintendo", draw_xbox(NINTENDOS)),
             ("kb_move", draw_keyboard_set(&set("StickBaseL"))),
             ("kb_camera", draw_keyboard_set(&set("StickBaseR"))),
             ("kb_jump_move", draw_keyboard_set(&set("StickBaseL+Triangle"))),
@@ -1397,7 +1473,7 @@ mod tests {
 
     #[test]
     fn pictures_draw() {
-        let x = draw_xbox();
+        let x = draw_xbox(LETTERS);
         assert_eq!(x.len(), W * H * 4);
         // Something drawn, the corners empty.
         assert!(x.chunks(4).filter(|p| p[3] > 0).count() > 4000);
