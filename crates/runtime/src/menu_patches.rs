@@ -16,6 +16,11 @@
 //!   symbol reference, skipped), which hides the list the way the game's
 //!   pages do (its title, items and cursor: "reqHide") and opens the PC
 //!   settings (`pc_menu`).
+//!   The pause menu's Controls item (`OptionMenu_ITEM_GUIDE`) goes the same
+//!   way where the game's page of it, one picture of a DualShock 4 with what
+//!   each button does, isn't true: with the keyboard and mouse in hand, or a
+//!   controller whose buttons do something else. The port's page of the keys
+//!   or buttons opens instead, which can change them too.
 //! - Part requests (0x93dc50: menu manager, part key symbol, request
 //!   symbol): while the PC settings are open, the list's per-frame
 //!   "reqShow" of its cursor is dropped (`menu_request`); after they close,
@@ -143,8 +148,8 @@ static SLOTS: AtomicU64 = AtomicU64::new(0);
 
 struct State {
     /// Symbols, once interned: PC title, PC pause, title, title 2, cursor,
-    /// PC pause without Treasure.
-    syms: Option<[u32; 6]>,
+    /// PC pause without Treasure, Controls.
+    syms: Option<[u32; 7]>,
     /// The menu manager the requests go to (the game has one).
     seen_mgr: u64,
     /// The previous list pick had the PC item (its part existed).
@@ -245,8 +250,9 @@ fn patch(p: &mut Patcher) -> Result<(), String> {
     }
     let base = p.base;
     BASE.store(base, Ordering::Relaxed);
-    // (Two symbols, the filter's switch and answer, the third symbol.)
-    let slots = p.alloc_data(&[0u8; 16]).ok_or("no data space")?;
+    // (Two symbols, the filter's switch and answer, the third symbol, the
+    // Controls item's while the port's page stands in for its own.)
+    let slots = p.alloc_data(&[0u8; 20]).ok_or("no data space")?;
     SLOTS.store(slots, Ordering::Relaxed);
     let list_fn = tlg_options_list as *const () as usize as u64;
     let choice_fn = tlg_options_choice as *const () as usize as u64;
@@ -349,6 +355,8 @@ fn patch(p: &mut Patcher) -> Result<(), String> {
         a.je(ours)?;
         a.cmp(eax, dword_ptr(r11 + 12))?;
         a.je(ours)?;
+        a.cmp(eax, dword_ptr(r11 + 16))?;
+        a.je(ours)?;
         a.pop(r11)?;
         a.add_instruction(*ins)?;
         a.jmp(base + (CHOICE_SITE + CHOICE_BYTES.len()) as u64)?;
@@ -401,11 +409,11 @@ fn intern(name: &str) -> u32 {
     }
 }
 
-fn syms(st: &mut State) -> [u32; 6] {
+fn syms(st: &mut State) -> [u32; 7] {
     if let Some(s) = st.syms {
         return s;
     }
-    let s = [intern(KEY_TITLE), intern(KEY_PAUSE), intern("OptionMenu_TITLE"), intern("OptionMenu_TITLE2"), intern("OptionMenu_ITEM_CURSOR"), intern(KEY_PAUSE3)];
+    let s = [intern(KEY_TITLE), intern(KEY_PAUSE), intern("OptionMenu_TITLE"), intern("OptionMenu_TITLE2"), intern("OptionMenu_ITEM_CURSOR"), intern(KEY_PAUSE3), intern("OptionMenu_ITEM_GUIDE")];
     // SAFETY: the patch's data slots (writable, never freed).
     unsafe {
         let slots = SLOTS.load(Ordering::Relaxed) as *mut u32;
@@ -430,6 +438,20 @@ fn send(mgr: u64, part: u32, req: u32) {
     OWN.with(|o| o.set(true));
     unsafe { crate::hle::call_guest(BASE.load(Ordering::Relaxed) + SEND_REQUEST, &[mgr, part as u64, req as u64]) };
     OWN.with(|o| o.set(false));
+}
+
+/// The page of the port's that stands in for the game's Controls page, none where the game's picture is true.
+fn controls_page() -> Option<crate::pc_menu::First> {
+    use crate::{pc_menu::First, pc_prompts::Style};
+    match crate::pc_prompts::last_used() {
+        Style::Keyboard => Some(First::Keys),
+        _ => (crate::input::bindings().layout() != "ps4").then_some(First::Buttons),
+    }
+}
+
+/// Whether a list's item is "PC Settings" (its place is `item_label`'s).
+pub fn pc_item(sym: u32) -> bool {
+    sym != 0 && STATE.lock().syms.is_some_and(|s| [s[0], s[1], s[5]].contains(&sym))
 }
 
 /// The Options update's list (pointer and count, in place): a copy with the
@@ -495,6 +517,8 @@ fn options_list(list_var: u64, count_var: u64, mgr: u64) {
         return;
     }
     st.seen_mgr = mgr;
+    // SAFETY: the patch's data slot (writable, never freed). (No item's symbol is `u32::MAX`.)
+    unsafe { std::ptr::write_volatile((SLOTS.load(Ordering::Relaxed) as *mut u32).add(4), if controls_page().is_some() { s[6] } else { u32::MAX }) };
     // SAFETY: the game's static array of `count` symbols.
     let items = unsafe { std::slice::from_raw_parts(list as *const u32, count as usize) };
     let mut v: Vec<u32> = items[..count as usize - 1].to_vec();
@@ -545,7 +569,7 @@ fn options_choice(ctx: u64, sym: u32) {
     }
     send(mgr, s[4], hide);
     set_filter(true);
-    crate::pc_menu::open_from_options();
+    crate::pc_menu::open_from_options(if sym == s[6] { controls_page().unwrap_or(crate::pc_menu::First::Buttons) } else { crate::pc_menu::First::Main });
 }
 
 /// When the list last showed its cursor (process ms; the list state shows
@@ -715,6 +739,10 @@ pub fn item_label() -> Option<(f32, f32, bool)> {
     Some((148.0, 543.4 - 1001.3 * st.row, st.title))
 }
 
+/// When the port's pages last closed into the list, and when it was shown again (process ms).
+static CLOSED_AT: AtomicU64 = AtomicU64::new(0);
+static SHOWN_AT: AtomicU64 = AtomicU64::new(0);
+
 /// The PC settings closed after `options_choice`: the list comes back at
 /// the game's next part request.
 pub fn closed() {
@@ -722,7 +750,16 @@ pub fn closed() {
     if st.from_list {
         st.from_list = false;
         st.show_pending = true;
+        CLOSED_AT.store(crate::log::elapsed_ms() as u64, Ordering::Relaxed);
     }
+}
+
+/// The list is only just coming back: the game gets no button yet. (Told to leave the list before it stands, by a quick second press of Back, the game hid the title and waited
+/// for ever for items that weren't there: an empty menu nothing closed.)
+pub fn settles() -> bool {
+    let (closed, shown) = (CLOSED_AT.load(Ordering::Relaxed), SHOWN_AT.load(Ordering::Relaxed));
+    let now = crate::log::elapsed_ms() as u64;
+    closed != 0 && now.saturating_sub(closed) < 1000 && (shown < closed || now.saturating_sub(shown) < 150)
 }
 
 /// The request the game sends every item of a list as the list is left
@@ -771,6 +808,7 @@ fn menu_request(mgr: u64, part: u32, req: u32, rbp: u64) {
             // (Its cancel would never read as done: the item is hidden.)
             drop = true;
         } else if show {
+            SHOWN_AT.store(crate::log::elapsed_ms() as u64, Ordering::Relaxed);
             send(mgr, title_sym, global_u32(REQ_SHOW));
             for &i in &items {
                 send(mgr, i, global_u32(REQ_SELECT));

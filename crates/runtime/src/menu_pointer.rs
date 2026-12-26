@@ -68,6 +68,10 @@ pub fn note_part_table(text: &[u8]) {
 
 /// An item's place on screen (its layout's first position), by symbol.
 fn place(sym: u32) -> Option<(f32, f32)> {
+    // (The port's own item stands where the script draws it.)
+    if crate::menu_patches::pc_item(sym) {
+        return crate::menu_patches::item_label().map(|(x, y, _)| (x, y));
+    }
     if let Some(p) = PLACES.lock().as_ref().and_then(|m| m.get(&sym)) {
         return *p;
     }
@@ -212,10 +216,15 @@ pub fn click() -> u32 {
             }
             None => 0,
         },
-        Some((items, Sel::Cursor(_))) => match hit(&items, x, y) {
-            Some((_, -1)) => BTN_LEFT,
-            Some((_, 1)) => BTN_RIGHT,
-            Some(_) => BTN_CROSS,
+        Some((items, Sel::Cursor(cursor))) => match hit(&items, x, y) {
+            Some((i, side)) => {
+                // (The list may have come up under a pointer at rest.)
+                if cursor_at(cursor).is_some_and(|c| c as usize != i) {
+                    // SAFETY: as in `moved`.
+                    unsafe { std::ptr::write_volatile(cursor as *mut u32, i as u32) };
+                }
+                [BTN_LEFT, BTN_CROSS, BTN_RIGHT][(side + 1) as usize]
+            }
             None => 0,
         },
         None => BTN_CROSS,

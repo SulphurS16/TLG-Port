@@ -104,8 +104,18 @@ pub fn request_open() {
     OPEN_REQUEST.store(true, Ordering::Relaxed);
 }
 
-/// The Options list's PC Settings item was chosen (`menu_patches`).
-pub fn open_from_options() {
+/// The page the script opens first.
+#[derive(Clone, Copy)]
+pub enum First {
+    Main = 0,
+    Keys = 1,
+    Buttons = 2,
+}
+static FIRST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The Options list's PC Settings item was chosen, or its Controls item where the port's own page is the true one (`menu_patches`).
+pub fn open_from_options(first: First) {
+    FIRST.store(first as u8, Ordering::Relaxed);
     FROM_OPTIONS.store(true, Ordering::Relaxed);
     OPEN.store(true, Ordering::Relaxed);
     request_open();
@@ -115,6 +125,10 @@ pub fn open_from_options() {
 /// page and the game gets a neutral pad.
 pub fn take_pad(mut st: crate::input::PadState) -> crate::input::PadState {
     if !is_open() {
+        if crate::menu_patches::settles() {
+            MASK.fetch_or(st.buttons, Ordering::Relaxed);
+            return crate::input::PadState::default();
+        }
         let m = MASK.load(Ordering::Relaxed);
         if m != 0 {
             MASK.store(m & st.buttons, Ordering::Relaxed);
@@ -190,6 +204,8 @@ pub fn call(args: &[String]) -> Vec<String> {
         }
         // poll -> "open" once after a request
         "poll" => vec![if OPEN_REQUEST.swap(false, Ordering::Relaxed) { "open".into() } else { String::new() }],
+        // first -> the page to begin with
+        "first" => vec![["main", "keys", "buttons"][FIRST.swap(0, Ordering::Relaxed) as usize % 3].into()],
         "opened" => {
             OPEN.store(true, Ordering::Relaxed);
             let mut n = NAV.lock();

@@ -41,6 +41,9 @@ pub static CLIENT_H: AtomicU32 = AtomicU32::new(720);
 /// Virtual-key states (true = down). Shift, Ctrl and Alt are recorded as
 /// their left/right codes (VK_LSHIFT...); the generic codes are set too.
 pub static KEYS: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
+/// Those that went down since the game last looked, mouse buttons too: a tap between two of its looks isn't lost (`take_taps`).
+static KEY_TAPS: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
+static MOUSE_TAPS: AtomicU32 = AtomicU32::new(0);
 
 /// The mouse is captured (raw counts and buttons go to the game).
 pub static CAPTURED: AtomicBool = AtomicBool::new(false);
@@ -139,6 +142,11 @@ pub fn key_down(vk: u8) -> bool {
     KEYS[vk as usize].load(Ordering::Relaxed)
 }
 
+/// What was pressed since the previous call, whether it is still down or not: by key, and the mouse's buttons.
+pub fn take_taps() -> ([bool; 256], u32) {
+    (std::array::from_fn(|k| KEY_TAPS[k].swap(false, Ordering::Relaxed)), MOUSE_TAPS.swap(0, Ordering::Relaxed))
+}
+
 /// Raw mouse counts and wheel notches since the previous call.
 pub fn take_mouse() -> (i64, i64, i32) {
     (MOUSE_DX.swap(0, Ordering::Relaxed), MOUSE_DY.swap(0, Ordering::Relaxed), WHEEL.swap(0, Ordering::Relaxed))
@@ -204,6 +212,18 @@ pub fn inject_mouse_buttons(mask: u32, wheel: i32) {
     }
 }
 
+/// Debug (control `click <mask> <ms>`): a click as a hand makes it, so many milliseconds long.
+pub fn inject_click(mask: u32, ms: u64) {
+    let _ = std::thread::Builder::new().name("mouse-inject".into()).spawn(move || {
+        if !crate::pc_menu::is_open() {
+            MOUSE_TAPS.fetch_or(mask, Ordering::Relaxed);
+        }
+        inject_mouse_buttons(mask, 0);
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        inject_mouse_buttons(0, 0);
+    });
+}
+
 /// The mouse buttons a PC settings page has seen held (bit 0 left, 1 right).
 static PC_BUTTONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -261,7 +281,9 @@ pub fn inject_key(vk: u8, ms: u64) {
 
 fn set_key(wp: WPARAM, lp: LPARAM, down: bool) {
     let vk = specific_vk(wp, lp);
-    KEYS[vk].store(down, Ordering::Relaxed);
+    if !KEYS[vk].swap(down, Ordering::Relaxed) && down {
+        KEY_TAPS[vk].store(true, Ordering::Relaxed);
+    }
     // The generic modifier is down while either side is.
     let generic = match vk {
         0xA0 | 0xA1 => Some((VK_SHIFT, 0xA0, 0xA1)),
@@ -275,10 +297,11 @@ fn set_key(wp: WPARAM, lp: LPARAM, down: bool) {
 }
 
 fn clear_input() {
-    for k in KEYS.iter() {
+    for k in KEYS.iter().chain(&KEY_TAPS) {
         k.store(false, Ordering::Relaxed);
     }
     MOUSE_BUTTONS.store(0, Ordering::Relaxed);
+    MOUSE_TAPS.store(0, Ordering::Relaxed);
     MOUSE_DX.store(0, Ordering::Relaxed);
     MOUSE_DY.store(0, Ordering::Relaxed);
     WHEEL.store(0, Ordering::Relaxed);
@@ -361,6 +384,7 @@ unsafe fn raw_input(lp: LPARAM) {
         let (down, up) = (1u32 << (2 * b), 2u32 << (2 * b));
         if flags & down != 0 {
             MOUSE_BUTTONS.fetch_or(1 << b, Ordering::Relaxed);
+            MOUSE_TAPS.fetch_or(1 << b, Ordering::Relaxed);
         }
         if flags & up != 0 {
             MOUSE_BUTTONS.fetch_and(!(1 << b), Ordering::Relaxed);

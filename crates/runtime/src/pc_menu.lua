@@ -295,7 +295,7 @@ function P.open_pages()
   P.open = true
   P.stack = {}
   P.confirm = nil
-  open_page("main")
+  open_page(call("first"))
   call("opened")
   P.repeat_t, P.repeat_b = 0, 0
   P.fade = 0
@@ -408,6 +408,13 @@ local GAGE_X0, GAGE_X1 = 550, 956
 -- (What is seen of the gauge: its picture has some room to both sides.)
 local SCALE_X0, SCALE_X1 = 608, 891
 
+-- A slider to where the mouse is.
+local function slide(row, mx)
+  local f = math.max(0, math.min(1, (mx - SCALE_X0) / (SCALE_X1 - SCALE_X0)))
+  local v = floor((row.min + f * (row.max - row.min)) / row.step + 0.5) * row.step
+  if tostring(v) ~= row.value then set_value(row, tostring(v)) end
+end
+
 local function pointer_input(mx, my, moved, mp, wheel)
   local rows = P.page.rows
   local n = #rows
@@ -450,11 +457,8 @@ local function pointer_input(mx, my, moved, mp, wheel)
     end
   elseif row.kind == "slider" then
     if mx >= GAGE_X0 - 20 and mx <= GAGE_X1 + 20 then
-      local f = (mx - SCALE_X0) / (SCALE_X1 - SCALE_X0)
-      if f < 0 then f = 0 elseif f > 1 then f = 1 end
-      local v = row.min + f * (row.max - row.min)
-      v = floor(v / row.step + 0.5) * row.step
-      set_value(row, tostring(v))
+      slide(row, mx)
+      P.drag = hit
     end
   else
     activate(row)
@@ -531,6 +535,15 @@ local function page_input(dt)
       activate(rows[P.sel])
     end
     return
+  end
+  -- (A slider taken with the mouse follows it until the button is let go.)
+  if P.drag then
+    local row = rows[P.drag]
+    if has(tonumber(mh) or 0, 1) and row and row.kind == "slider" then
+      slide(row, mx)
+      return
+    end
+    P.drag = nil
   end
   pointer_input(mx, my, moved, mp, wheel)
 end

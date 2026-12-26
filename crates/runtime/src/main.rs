@@ -649,6 +649,13 @@ pub fn run_line(line: &str) {
                 window::inject_mouse_buttons(mask, wheel);
                 Ok(())
             }
+            // click <mask> <ms>: one click as a hand makes it.
+            "click" => {
+                let mut n = || parts.next().and_then(|v| v.parse::<u64>().ok());
+                let (mask, ms) = (n().unwrap_or(1), n().unwrap_or(80));
+                window::inject_click(mask as u32, ms);
+                Ok(())
+            }
             "memsearch" => debug_mem::memsearch(parts.next().unwrap_or("")),
             "memfind" => {
                 // memfind <width> [small|step] (debug_mem::memfind_mode), or
