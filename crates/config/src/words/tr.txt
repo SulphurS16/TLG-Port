@@ -1,0 +1,396 @@
+# The port's own texts in the language of trico_*.psarc this file is for (words.rs): the English text of en.txt, a tab, this language's. Short, without colons and semicolons.
+# Pages
+Game	Oyun
+Display	Ekran
+Graphics	Grafik
+Effects	Efektler
+Sound	Ses
+Controls	Kontroller
+Keys and Buttons	Tuşlar ve Düğmeler
+Interface	Arayüz
+Saves	Kayıtlar
+Extras	Ekstralar
+PC Settings	PC Ayarları
+Frame rate, resolution, screen and window.	Kare hızı, çözünürlük, ekran ve pencere.
+Anti-aliasing, upscaling, shadows and lighting.	Kenar yumuşatma, yükseltme, gölgeler ve ışık.
+Blur, glow and other effects.	Bulanıklık, parıltı ve diğer efektler.
+Volume, speakers and audio device.	Ses düzeyi, hoparlörler ve ses aygıtı.
+Mouse, button prompts, keys and buttons.	Fare, düğme ipuçları, tuşlar ve düğmeler.
+Language, menu size and intro logos.	Dil, menü boyutu ve giriş logoları.
+Where saves are kept.	Kayıtların nerede tutulduğu.
+Cut content still in the game's files.	Oyun dosyalarında duran kesilmiş içerik.
+A key or mouse button for every control.	Her eylem için bir tuş veya fare düğmesi.
+The trophies you have and those still to come.	Kazandığın kupalar ve sırada olanlar.
+# Settings and what they are for
+Frame Rate Limit	Kare Hızı Sınırı
+The most frames per second. The game keeps its speed.	Saniyede en fazla kare. Oyunun hızı değişmez.
+Enter a number from {} to {}.	{} ile {} arasında bir sayı gir.
+Stops tearing. Fast has less delay. Off has the least.	Yırtılmayı önler. Hızlı daha az geciktirir. Kapalı en az.
+Low Latency	Düşük Gecikme
+Starts each frame as late as possible for faster response.	Daha hızlı tepki için her kareyi olabildiğince geç başlatır.
+Frames In Between	Ara Kareler
+Draws more frames for smoother motion when the card has time.	Kartın vakti varsa daha akıcı hareket için fazladan kare çizer.
+Resolution	Çözünürlük
+The size of the picture.	Görüntünün boyutu.
+Aspect Ratio	En Boy Oranı
+A wider picture shows more to the sides.	Daha geniş görüntü yanlarda daha çok şey gösterir.
+Window Mode	Pencere Modu
+Alt+Enter switches between a window and the whole screen.	Alt+Enter pencere ile tam ekran arasında geçiş yapar.
+Monitor	Monitör
+The screen the game is on.	Oyunun bulunduğu ekran.
+Fullscreen Resolution	Tam Ekran Çözünürlüğü
+The screen's size in fullscreen.	Ekranın tam ekrandaki çözünürlüğü.
+Refresh Rate	Yenileme Hızı
+The screen's rate in fullscreen.	Tam ekranda ekranın yenileme hızı.
+Window Size	Pencere Boyutu
+The size of the window.	Pencerenin boyutu.
+Image Shape	Görüntü Oranı
+How the picture fits a window of another shape.	Görüntünün farklı oranlı pencereye nasıl sığdığı.
+Window Scaling	Pencereye Ölçekleme
+How the picture is enlarged to the window.	Görüntünün pencereye nasıl büyütüldüğü.
+Needs HDR turned on in the system.	Sistemde HDR açık olmalıdır.
+HDR Brightness	HDR Parlaklığı
+How bright white is in HDR.	HDR'de beyazın parlaklığı.
+Graphics Card	Ekran Kartı
+The card that draws the game.	Oyunu çizen kart.
+Quality Preset	Kalite Ön Ayarı
+Sets filtering, shadows and lighting together.	Filtreleme, gölge ve ışığı birlikte ayarlar.
+Anti-Aliasing	Kenar Yumuşatma
+Smooths edges. DLSS, FSR and XeSS can also upscale.	Kenarları yumuşatır. DLSS, FSR ve XeSS yükseltme de yapabilir.
+Download DLSS	DLSS'i indir
+Upscaling	Yükseltme
+DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR ve XeSS küçük bir görüntüyü büyütür. Daha hızlı.
+Render Scale	Render Ölçeği
+Lower is faster. Higher is smoother.	Düşük daha hızlıdır. Yüksek daha pürüzsüzdür.
+Sharpening	Keskinleştirme
+Makes the picture crisper.	Görüntüyü keskinleştirir.
+Shadow Quality	Gölge Kalitesi
+How sharp shadows are. High needs more video memory.	Gölgelerin keskinliği. Yüksek daha çok ekran belleği ister.
+Texture Filtering	Doku Filtreleme
+Keeps textures sharp at an angle.	Açılı görülen dokuları keskin tutar.
+Ambient Occlusion	Ortam Gölgelemesi
+Soft shading in corners.	Köşelerde yumuşak gölge.
+Ray-Traced AO	Işın İzlemeli AO
+Truer shading in corners. Half Resolution is faster.	Köşelerde daha gerçekçi gölge. Yarım çözünürlük daha hızlıdır.
+Ray-Traced Shadows	Işın İzlemeli Gölgeler
+Truer shadows of the sun.	Güneşin daha gerçekçi gölgeleri.
+This graphics card has no ray tracing.	Bu ekran kartında ışın izleme yok.
+Field of View	Görüş Alanı
+How much you see at once.	Bir bakışta ne kadar gördüğün.
+Camera Distance	Kamera Uzaklığı
+How far the camera stays behind the boy.	Kameranın çocuğun ne kadar gerisinde kaldığı.
+Motion Blur	Hareket Bulanıklığı
+Blurs the picture when the camera turns quickly.	Kamera hızlı dönünce görüntüyü bulanıklaştırır.
+Depth of Field	Alan Derinliği
+Blurs what is out of focus.	Odak dışını bulanıklaştırır.
+Bloom	Işık Taşması
+A glow around bright lights.	Parlak ışıkların çevresinde parıltı.
+Chromatic Aberration	Renk Sapması
+Colour fringes in light shafts.	Işık huzmelerinde renk saçakları.
+Vignette	Kenar Karartma
+Darker corners of the picture.	Görüntünün koyu köşeleri.
+Reflections	Yansımalar
+Reflections on water and wet surfaces.	Suda ve ıslak yüzeylerde yansımalar.
+Volumetric Fog	Hacimsel Sis
+Fog that light shines through.	İçinden ışık geçen sis.
+Light Shafts	Işık Huzmeleri
+Rays of light through mist and gaps.	Sis ve aralıklardan süzülen ışık huzmeleri.
+Volume	Ses Düzeyi
+How loud the whole game is.	Tüm oyunun ses düzeyi.
+Speaker Setup	Hoparlör Düzeni
+Headphones needs Windows Sonic or Dolby Atmos.	Kulaklık, Windows Sonic veya Dolby Atmos ister.
+Audio Device	Ses Aygıtı
+The device that plays the sound.	Sesi çalan aygıt.
+Mute in Background	Arka Planda Sessiz
+Mutes the game while another window is in front.	Başka bir pencere öndeyken oyunun sesini kapatır.
+Pause in Background	Arka Planda Duraklat
+Pauses the game while another window is in front.	Başka bir pencere öndeyken oyunu duraklatır.
+Mouse Look	Fareyle Bakış
+The mouse turns the camera.	Fare kamerayı döndürür.
+Mouse Sensitivity	Fare Hassasiyeti
+How fast the mouse turns the camera.	Farenin kamerayı döndürme hızı.
+Vertical Sensitivity	Dikey Hassasiyet
+How fast the mouse turns the camera up and down.	Farenin kamerayı yukarı ve aşağı döndürme hızı.
+Invert Mouse X	Fare X Ters
+Moving the mouse right looks left.	Fareyi sağa götürmek sola baktırır.
+Invert Mouse Y	Fare Y Ters
+Moving the mouse forward looks down.	Fareyi ileri götürmek aşağı baktırır.
+Mouse in Menus	Menülerde Fare
+Left selects, right goes back, the wheel moves.	Sol seçer, sağ geri döner, tekerlek ilerletir.
+Mouse Pointer	Fare İmleci
+Point and click in the menus.	Menülerde işaret et ve tıkla.
+Button Prompts	Düğme İpuçları
+The buttons the game shows. Automatic follows the last device used.	Oyunun gösterdiği düğmeler. Otomatik, son kullanılan aygıta uyar.
+Vibration	Titreşim
+How strongly the controller vibrates.	Oyun kolunun titreşim gücü.
+Language	Dil
+The language of menus, subtitles and voices.	Menülerin, altyazıların ve seslerin dili.
+Menu and HUD Size	Menü ve HUD Boyutu
+The size of menus, prompts and subtitles.	Menülerin, ipuçlarının ve altyazıların boyutu.
+HUD Width	HUD Genişliği
+Where the HUD sits on wide screens.	Geniş ekranlarda HUD'un yeri.
+HUD Edge Distance	HUD Kenar Payı
+How far the HUD stays from the screen's edges.	HUD'un ekran kenarlarından uzaklığı.
+Skip Intro Logos	Açılış Logolarını Atla
+Starts at the title screen.	Giriş ekranında başlar.
+Performance Overlay	Performans Göstergesi
+Shows the frame rate and more in the corner.	Kare hızını ve dahasını köşede gösterir.
+Save Folder	Kayıt Klasörü
+Save Backups	Kayıt Yedekleri
+How many backups to keep of each save.	Her kaydın kaç yedeği saklansın.
+Trico's Drool	Trico'nun Salyası
+Trico drools over the smell pots. Cut before release.	Trico kokulu çömleklere salya akıtır. Çıkıştan önce kesildi.
+Cut Narration	Kesilmiş Anlatım
+Hints cut before release. They don't count for the hints trophy.	Çıkıştan önce kesilen ipuçları. İpucu kupasına sayılmaz.
+E3 Slow Motion	E3 Ağır Çekimi
+The jump at the collapsing bridge slows down as in the E3 demo.	Çöken köprüdeki atlayış E3 demosundaki gibi yavaşlar.
+Trico Plays	Trico Oynuyor
+Trico now and then sniffs and paws the boy. Cut before release.	Trico ara sıra çocuğu koklar ve patisiyle dokunur. Çıkıştan önce kesildi.
+Game Folder	Oyun Klasörü
+The folder of the game, version 01.00.	Oyunun klasörü, sürüm 01.00.
+Update Folder	Güncelleme Klasörü
+The folder of update 01.03. Empty if the game folder holds it.	01.03 güncellemesinin klasörü. Oyun klasöründeyse boş kalır.
+Overlays	Katmanlar
+Other programs draw over the game. Off helps if one crashes it.	Başka programlar oyunun üstüne çizer. Biri oyunu çökertirse Kapalı işe yarar.
+Check for Updates	Güncellemeleri Denetle
+Looks for a new version at every start.	Her açılışta yeni sürüm arar.
+Free the Mouse	Fareyi Bırak
+The key that lets go of the mouse.	Fareyi serbest bırakan tuş.
+# Values
+On	Açık
+Off	Kapalı
+Low	Düşük
+High	Yüksek
+Max	En Yüksek
+Small	Küçük
+Full	Tam
+Fast	Hızlı
+Boost	Boost
+Smooth	Yumuşak
+Sharp	Keskin
+Custom	Özel
+Custom...	Özel...
+{} (Custom)	{} (Özel)
+Automatic	Otomatik
+Default	Varsayılan
+Documents	Belgeler
+Unlimited	Sınırsız
+Display ({})	Ekranınki ({})
+Windowed	Pencereli
+Borderless	Çerçevesiz
+Fullscreen	Tam Ekran
+Black Bars	Siyah Şeritler
+Stretch	Esnet
+Same as Desktop	Masaüstüyle Aynı
+Centred	Ortalanmış
+Full Width	Tam Genişlik
+{} (Ultrawide)	{} (Ultra Geniş)
+{} (Super Ultrawide)	{} (Süper Ultra Geniş)
+{} % (Supersampling)	%{} (Süper Örnekleme)
+{} % (Native)	%{} (Doğal)
+{} % (Ultra Quality)	%{} (Ultra Kalite)
+{} % (Quality)	%{} (Kalite)
+{} % (Balanced)	%{} (Dengeli)
+{} % (Performance)	%{} (Performans)
+{} % (Ultra Performance)	%{} (Ultra Performans)
+Game's Filter	Oyunun Filtresi
+Half Resolution	Yarım Çözünürlük
+Full Resolution	Tam Çözünürlük
+Keyboard & Mouse	Klavye ve Fare
+Stereo	Stereo
+Headphones	Kulaklık
+# Keys and buttons
+Move Forward	İleri Git
+Move Back	Geri Git
+Move Left	Sola Git
+Move Right	Sağa Git
+Walk (Hold)	Yürü (Basılı Tut)
+Jump (Triangle)	Zıpla (Üçgen)
+Grab (Circle)	Tutun (Yuvarlak)
+Crouch (Cross)	Çömel (Çarpı)
+Throw (Square)	Fırlat (Kare)
+D-pad Up	Yön Düğmesi Yukarı
+D-pad Down	Yön Düğmesi Aşağı
+D-pad Left	Yön Düğmesi Sol
+D-pad Right	Yön Düğmesi Sağ
+Camera Up	Kamera Yukarı
+Camera Down	Kamera Aşağı
+Camera Left	Kamera Sola
+Camera Right	Kamera Sağa
+Pause / Back	Duraklat / Geri
+Options	Seçenekler
+Touchpad	Dokunmatik Yüzey
+Left Mouse	Sol Fare Düğmesi
+Right Mouse	Sağ Fare Düğmesi
+Middle Mouse	Orta Fare Düğmesi
+Mouse {}	Fare Düğmesi {}
+Wheel Up	Tekerlek Yukarı
+Wheel Down	Tekerlek Aşağı
+Up Arrow	Yukarı Ok
+Down Arrow	Aşağı Ok
+Left Arrow	Sol Ok
+Right Arrow	Sağ Ok
+Space	Boşluk
+Enter	Enter
+Left Shift	Sol Shift
+Right Shift	Sağ Shift
+Left Ctrl	Sol Ctrl
+Right Ctrl	Sağ Ctrl
+Left Alt	Sol Alt
+Right Alt	Sağ Alt
+Page Up	Page Up
+Page Down	Page Down
+Second Key	İkinci Tuş
+Controller	Kumanda
+Clear	Temizle
+Reset	Sıfırla
+nothing	boş
+Press the new key for {}. Escape keeps {}.	{} için yeni tuşa bas. Escape ile {} kalır.
+Press the new button for {}. Escape keeps {}.	{} için yeni düğmeye bas. Escape ile {} kalır.
+Press the new key for {}. Backspace clears it, Escape keeps it.	{} için yeni tuşa bas. Backspace temizler, Escape olduğu gibi bırakır.
+Select, then press a key or mouse button.	Seç, sonra bir tuşa veya fare düğmesine bas.
+{} is now {}.	{} artık {}.
+{} is now {}. {} has it no longer.	{} artık {}. {} onu kaybetti.
+{} can't be used. {} stays {}.	{} kullanılamaz. {} hâlâ {}.
+All keys and buttons are back to default.	Tüm tuş ve düğmeler varsayılana döndü.
+# In the game's menu
+Back	Geri
+Yes	Evet
+No	Hayır
+Trophies	Kupalar
+Quit Game	Oyundan Çık
+Quit the game?	Oyundan çıkılsın mı?
+Progress is kept up to the last checkpoint.	İlerleme son kontrol noktasına kadar saklanır.
+Put this page back to default?	Bu sayfa sıfırlansın mı?
+Counts from the next start.	Sonraki başlatmada geçerli olur.
+That can't be changed right now.	Bu şu anda değiştirilemez.
+Choose Folder	Klasör Seç
+Another folder for saves. An empty one gets a copy of them.	Kayıtlar için başka bir klasör. Boş olana kayıtlar kopyalanır.
+Open Folder	Klasörü Aç
+Shows the save folder.	Kayıt klasörünü gösterir.
+Trophy Key	Kupa Anahtarı
+Saved	Kaydedildi
+Paste	Yapıştır
+Copy your PS4 trophy key and select this. With it the game names its trophies.	PS4 kupa anahtarını kopyala ve bunu seç. Oyun onunla kupalarına ad verir.
+Your PS4 trophy key names the trophies. Copy another one and select this to change it.	PS4 kupa anahtarın kupalara ad verir. Değiştirmek için başka birini kopyala ve bunu seç.
+The clipboard is empty. Copy the trophy key first.	Pano boş. Önce kupa anahtarını kopyala.
+Trophy {}	Kupa {}
+Trophy Earned	Kupa Kazanıldı
+Hidden Trophy	Gizli Kupa
+Its name needs your PS4 trophy key.	Adı için PS4 kupa anahtarın gerekir.
+Earned	Kazanıldı
+Not Earned	Kazanılmadı
+Platinum	Platin
+Gold	Altın
+Silver	Gümüş
+Bronze	Bronz
+# The launcher
+Play	Oyna
+Reset Settings	Ayarları Sıfırla
+Open Logs	Günlükleri Aç
+Join the Discord	Discord'a Katıl
+Uninstall	Kaldır
+Update	Güncelle
+Undo Update	Güncellemeyi Geri Al
+Choose...	Seç...
+Open	Aç
+The game's files are fine.	Oyun dosyaları sorunsuz.
+And {} more.	Ve {} tane daha.
+Move Here	Buraya Taşı
+The game lies in the folder of another version, {}. Deleting that deletes the game too.	Oyun başka bir sürümün klasöründe, {}. Onu silmek oyunu da siler.
+Move the game into this version's folder?	Oyun bu sürümün klasörüne taşınsın mı?
+Move	Taşı
+The folder can't be moved. {}	Klasör taşınamıyor. {}
+Your PS4 trophy key, 32 digits. With it the game names its trophies.	PS4 kupa anahtarın, 32 basamak. Oyun onunla kupalarına ad verir.
+That is no trophy key. One has 32 digits from 0 to F.	Bu bir kupa anahtarı değil. Anahtar 0 ile F arasında 32 basamaktır.
+The trophy key doesn't open this game's trophies.	Anahtar bu oyunun kupalarını açmıyor.
+The game's files hold no trophies.	Oyun dosyalarında kupa yok.
+The trophy key is saved.	Kupa anahtarı kaydedildi.
+The trophy key can't be written. {}	Kupa anahtarı yazılamıyor. {}
+Safe Mode	Güvenli Mod
+Starts once with default graphics and without overlays.	Bir kez varsayılan grafiklerle ve katmansız başlatır.
+Desktop Shortcut	Masaüstü Kısayolu
+Start Menu Shortcut	Başlat Menüsü Kısayolu
+Menu Entry	Menü Girdisi
+Cancel	İptal
+OK	Tamam
+Close	Kapat
+Restore	Geri Yükle
+No Backup	Yedek Yok
+Backup of {}	{} yedeği
+Replaced {}	Değiştirildi {}
+Restored the backup of {}.	{} yedeği geri yüklendi.
+Import PS4 Save	PS4 Kaydı Aktar
+The save is imported.	Kayıt içe aktarıldı.
+There is no PS4 save in that folder.	O klasörde PS4 kaydı yok.
+The save can't be copied. {}	Kayıt kopyalanamıyor. {}
+That backup is gone.	O yedek artık yok.
+The backup can't be read. {}	Yedek okunamıyor. {}
+The save is in use. Nothing was changed. {}	Kayıt kullanımda. Değişmedi. {}
+The backup can't be put back. Nothing was changed. {}	Yedek geri yüklenemiyor. Hiçbir şey değişmedi. {}
+The saves can't be copied there. {}	Kayıtlar oraya kopyalanamıyor. {}
+Settings and saves are taken over from {}.	Ayarlar ve kayıtlar {} klasöründen alındı.
+The version before can't be taken over. {}	Önceki sürüm devralınamıyor. {}
+The settings can't be read. {}	Ayarlar okunamıyor. {}
+The settings can't be read now.	Ayarlar şu an okunamıyor.
+The settings can't be written. {}	Ayarlar yazılamıyor. {}
+Put all settings back to default?	Tüm ayarlar varsayılana dönsün mü?
+All settings are back to default.	Tüm ayarlar varsayılana döndü.
+Remove the port from this PC? The game's files stay.	Port bu PC'den kaldırılsın mı? Oyun dosyaları kalır.
+Delete saves too	Kayıtları da sil
+The port is removed.	Port kaldırıldı.
+The port is removed. Delete what is left by hand. {}	Port kaldırıldı. Kalanı elle sil. {}
+There are no logs yet.	Henüz günlük yok.
+# The game's files
+Choose your game folder, CUSA03627 or CUSA03745.	Oyun klasörünü seç, CUSA03627 veya CUSA03745.
+There are no game files in {}.	{} içinde oyun dosyası yok.
+{} is missing.	{} eksik.
+{} is missing or damaged.	{} eksik veya hasarlı.
+{} is damaged.	{} hasarlı.
+{} is incomplete. Copy it again.	{} eksik kopyalanmış. Yeniden kopyala.
+{} is still encrypted. The port needs decrypted files.	{} hâlâ şifreli. Port, şifresi çözülmüş dosyalar ister.
+{} holds {}. The port needs {} or {}.	{} içinde {} var. Port {} veya {} ister.
+{} is version {}. The port needs {}.	{} sürümü {}. Portun istediği {}.
+There is no language file in {}, such as {}.	{} içinde dil dosyası yok, örneğin {}.
+The game folder holds only the update. Choose version {} there.	Oyun klasöründe yalnızca güncelleme var. Orada {} sürümünü seç.
+The game folder holds the update already. Leave the update folder empty.	Oyun klasöründe güncelleme zaten var. Güncelleme klasörünü boş bırak.
+The update {} is missing. Choose its folder too.	{} güncellemesi eksik. Onun klasörünü de seç.
+The update folder holds the game. Choose the update {} there.	Güncelleme klasöründe oyun var. Orada {} güncellemesini seç.
+The update is for {}. The game is {}.	Güncelleme {} için. Oyun ise {}.
+# How the game ended
+The game is running.	Oyun çalışıyor.
+The game can't be started. {}	Oyun başlatılamıyor. {}
+The game didn't end properly last time. Safe Mode may help.	Oyun geçen sefer düzgün kapanmadı. Güvenli Mod yardımcı olabilir.
+The game couldn't start. A current graphics driver may help.	Oyun başlayamadı. Güncel bir ekran kartı sürücüsü yardımcı olabilir.
+No graphics card here can draw the game. A current driver may help.	Buradaki hiçbir ekran kartı oyunu çizemiyor. Güncel bir sürücü yardımcı olabilir.
+The game was started in a way it doesn't know.	Oyun tanımadığı bir şekilde başlatıldı.
+The game's files aren't right.	Oyun dosyaları sorunlu.
+Another program is in the way of the game. Close overlays and try again.	Başka bir program oyuna engel oluyor. Katmanları kapatıp tekrar dene.
+The game doesn't run under Wine or Proton yet.	Oyun henüz Wine veya Proton altında çalışmıyor.
+The game is already running.	Oyun zaten çalışıyor.
+The game can't write to its folder. Move it to another one.	Oyun kendi klasörüne yazamıyor. Başka bir klasöre taşı.
+Another program is using your save. Close it and start the game again.	Başka bir program kaydını kullanıyor. Onu kapatıp oyunu yeniden başlat.
+The PC ran out of memory. Close other programs and try again.	PC'nin belleği doldu. Diğer programları kapatıp tekrar dene.
+This PC's processor is too old for the game.	Bu PC'nin işlemcisi oyun için çok eski.
+The graphics card stopped answering. A current driver may help.	Ekran kartı yanıt vermiyor. Güncel bir sürücü yardımcı olabilir.
+The game stopped because of a fault.	Oyun bir hata yüzünden durdu.
+The logs show what happened.	Ne olduğu günlüklerde yazar.
+Another program was drawing over it. Start the game without such overlays from now on?	Başka bir program üstüne çiziyordu. Oyun bundan sonra böyle katmanlar olmadan başlasın mı?
+Turn Off Overlays	Katmanları Kapat
+# Updates and downloads
+Version {} is out.	{} sürümü çıktı.
+Downloading version {}, {} %	{} sürümü indiriliyor, %{}
+Installing...	Kuruluyor...
+Version {} is installed.	{} sürümü kuruldu.
+The update was interrupted. The old version is back.	Güncelleme yarıda kaldı. Eski sürüm geri geldi.
+The new version didn't start. The old one is back.	Yeni sürüm başlamadı. Eskisi geri geldi.
+Close the game first.	Önce oyunu kapat.
+The download stopped. {}	İndirme durdu. {}
+The download isn't right. Nothing was changed.	İndirilen dosya hatalı. Hiçbir şey değişmedi.
+The folder can't be written to. {}	Klasöre yazılamıyor. {}
+The disk can't take the update. {}	Disk güncellemeyi alamıyor. {}
+Download	İndir
+Download DLSS from NVIDIA? By doing so you accept NVIDIA's license.	DLSS, NVIDIA'dan indirilsin mi? Böylece NVIDIA'nın lisansı kabul edilir.
+License	Lisans
+Downloading DLSS, {} %	DLSS indiriliyor, %{}
+DLSS is ready.	DLSS hazır.

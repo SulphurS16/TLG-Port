@@ -1,6 +1,6 @@
-//! The PC Settings pages' settings: what each page holds (`PAGES`), the
-//! values in force (settings.txt and input.txt, changed by the pages while
-//! the game runs and written back at once) and what applies them.
+//! The PC Settings pages of the game's own menus: what each page holds, the settings as they are now, and what applies them. The
+//! settings themselves (names, helps, values, defaults) are `tlg_config::table`'s, the same the launcher and the player's files have; a new
+//! line there is a new row here. Changes are in force at once and written to the player's files.
 //!
 //! Where the game itself holds a setting, its own object does the work:
 //! the engine's post-processing (`_default_env_pp`), render (`_rcfg`) and
@@ -14,150 +14,13 @@
 //! shape: the game allocates its render targets once) is marked as taking
 //! effect at the next start, and the page says so.
 
+use crate::pc_menu::tr;
 use parking_lot::Mutex;
-use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
-
-pub enum Kind {
-    /// One of these (value, label).
-    Choice(&'static [(&'static str, &'static str)]),
-    /// A control's keys (input.txt): chosen by pressing them.
-    Bind,
-    /// A whole number: min, max, step, the unit after it.
-    Slider(i32, i32, i32, &'static str),
-    /// Opens the page with this id.
-    Page(&'static str),
-    /// Runs `act(key)`.
-    Action,
-}
-
-pub struct Item {
-    pub key: &'static str,
-    pub label: &'static str,
-    pub help: &'static str,
-    pub kind: Kind,
-}
-
-pub struct Page {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub items: &'static [Item],
-}
-
-const ON_OFF: &[(&str, &str)] = &[("on", "On"), ("off", "Off")];
-
-const fn item(key: &'static str, label: &'static str, help: &'static str, kind: Kind) -> Item {
-    Item { key, label, help, kind }
-}
-
-pub static PAGES: &[Page] = &[
-    Page {
-        id: "main",
-        title: "PC Settings",
-        items: &[
-            item("display", "Display", "Window, resolution and frame rate.", Kind::Page("display")),
-            item("graphics", "Graphics", "Anti-aliasing, upscaling, shadows and lighting.", Kind::Page("graphics")),
-            item("effects", "Camera Effects", "Motion blur, depth of field, bloom and lens effects.", Kind::Page("effects")),
-            item("sound", "Sound", "Speakers, headphones and sound device.", Kind::Page("sound")),
-            item("controls", "Controls", "Button prompts, mouse and keys.", Kind::Page("controls")),
-            item("interface", "Interface", "Menu size, mouse pointer and intro logos.", Kind::Page("interface")),
-            item("saves", "Saved Games", "Where saved games are kept.", Kind::Page("saves")),
-            item("achievements", "Achievements", "Trophies and which you have.", Kind::Page("achievements")),
-            item("extras", "Extras", "Cut content still in the game files.", Kind::Page("extras")),
-            item("quit_game", "Quit Game", "Closes the game. Progress is kept up to the last checkpoint.", Kind::Action),
-        ],
-    },
-    Page {
-        id: "display",
-        title: "Display",
-        items: &[
-            item("display_mode", "Display Mode", "Windowed, borderless or exclusive full screen.", Kind::Choice(&[("windowed", "Windowed"), ("borderless", "Borderless"), ("fullscreen", "Full Screen")])),
-            item("aspect_ratio", "Aspect Ratio", "Automatic matches the screen. Wider shows more to the sides.", Kind::Choice(&[("auto", "Automatic"), ("16:9", "16:9"), ("16:10", "16:10"), ("21:9", "21:9"), ("32:9", "32:9")])),
-            item("render_resolution", "Render Resolution", "The game's render height. Display uses the screen's.", Kind::Choice(&[("display", "Display"), ("1280x720", "720p"), ("1600x900", "900p"), ("1920x1080", "1080p"), ("2560x1440", "1440p"), ("3840x2160", "2160p")])),
-            item("frame_cap", "Frame Rate Limit", "30 is the game's own. Game speed stays the same.", Kind::Choice(&[("game", "30"), ("60", "60"), ("90", "90"), ("120", "120"), ("144", "144"), ("off", "None")])),
-            item("vsync", "Vertical Sync", "On: no tearing. Fast: no tearing, less lag. Off: least lag.", Kind::Choice(&[("on", "On"), ("fast", "Fast"), ("off", "Off")])),
-            item("hdr", "HDR", "HDR when Windows HDR is on.", Kind::Choice(&[("auto", "Automatic"), ("off", "Off")])),
-            item("filter", "Scaling Filter", "Smooth or sharp scaling to the window.", Kind::Choice(&[("smooth", "Smooth"), ("sharp", "Sharp")])),
-        ],
-    },
-    Page {
-        id: "graphics",
-        title: "Graphics",
-        items: &[
-            item("upscaler", "Anti-Aliasing", "SMAA is the game's own. DLSS needs your nvngx_dlss.dll (see the readme).", Kind::Choice(&[("off", "SMAA (the game's)")])),
-            item("upscaling", "Upscaling", "DLSS, XeSS or FSR render lower and scale up. Faster on weaker graphics.", Kind::Choice(&[("off", "Off"), ("quality", "Quality (67%)"), ("balanced", "Balanced (58%)"), ("performance", "Performance (50%)"), ("ultra_performance", "Ultra Performance (33%)")])),
-            item("sharpening", "Sharpening", "100 is the game's own.", Kind::Slider(0, 200, 10, "")),
-            item("shadows", "Shadows", "PS4 is the game's own. High is sharper and uses more video memory.", Kind::Choice(&[("low", "Low"), ("ps4", "PS4"), ("high", "High")])),
-            item("texture_filtering", "Texture Filtering", "Keeps textures sharp at an angle. 4x is the PS4's.", Kind::Choice(&[("2x", "2x"), ("4x", "4x"), ("8x", "8x"), ("16x", "16x")])),
-            item("ambient_occlusion", "Ambient Occlusion", "Soft shadowing where surfaces meet. Half is the PS4's.", Kind::Choice(&[("off", "Off"), ("half", "Half"), ("full", "Full")])),
-            item("reflections", "Reflections", "Reflections on water and wet surfaces.", Kind::Choice(ON_OFF)),
-            item("volumetric_fog", "Volumetric Fog", "Fog that light shines through.", Kind::Choice(ON_OFF)),
-            item("light_shafts", "Light Shafts", "Rays of light through openings and foliage.", Kind::Choice(ON_OFF)),
-        ],
-    },
-    Page {
-        id: "effects",
-        title: "Camera Effects",
-        items: &[
-            item("motion_blur", "Motion Blur", "Blur when the camera turns quickly.", Kind::Choice(ON_OFF)),
-            item("depth_of_field", "Depth of Field", "Blur of what is out of focus.", Kind::Choice(ON_OFF)),
-            item("bloom", "Bloom", "Glow around bright light.", Kind::Choice(ON_OFF)),
-            item("chromatic_aberration", "Chromatic Aberration", "Colour fringes in light shafts.", Kind::Choice(ON_OFF)),
-            item("vignette", "Vignette", "Darker corners of the picture.", Kind::Choice(ON_OFF)),
-        ],
-    },
-    Page {
-        id: "sound",
-        title: "Sound",
-        items: &[
-            item("speakers", "Speakers", "Automatic follows Windows. Headphones uses Windows Sonic or Dolby Atmos.", Kind::Choice(&[("auto", "Automatic"), ("stereo", "Stereo"), ("5.1", "5.1"), ("7.1", "7.1"), ("headphones", "Headphones")])),
-            item("audio_device", "Sound Device", "The device the game plays on.", Kind::Choice(&[])),
-            item("volume", "Master Volume", "Overall volume. The game's Audio page sets the rest.", Kind::Slider(0, 100, 5, "")),
-        ],
-    },
-    Page {
-        id: "controls",
-        title: "Controls",
-        items: &[
-            item("button_prompts", "Button Prompts", "Automatic shows the device you last used. Off hides the prompts.", Kind::Choice(&[("auto", "Automatic"), ("playstation", "PlayStation"), ("xbox", "Xbox"), ("keyboard", "Keyboard"), ("off", "Off")])),
-            item("mouse_sensitivity", "Mouse Sensitivity", "How fast the mouse turns the camera.", Kind::Slider(10, 300, 10, "")),
-            item("keys", "Key Bindings", "Keys and mouse buttons for each control.", Kind::Page("keys")),
-        ],
-    },
-    // (Its rows: `keys_rows`, one per control of input.txt.)
-    Page { id: "keys", title: "Key Bindings", items: &[] },
-    Page {
-        id: "interface",
-        title: "Interface",
-        items: &[
-            item("hud_size", "Menu and HUD Size", "Size of menus, prompts and subtitles.", Kind::Slider(60, 110, 5, "%")),
-            item("menu_pointer", "Mouse Pointer", "Point and click in the menus.", Kind::Choice(ON_OFF)),
-            item("skip_intro", "Skip Intro Logos", "Start at the title screen.", Kind::Choice(&[("off", "Off"), ("on", "On")])),
-        ],
-    },
-    Page {
-        id: "saves",
-        title: "Saved Games",
-        items: &[
-            item("save_folder", "Save Folder", "Where saved games are kept. Changing it copies them there.", Kind::Choice(&[])),
-            item("choose_folder", "Choose a Folder...", "Pick another folder for saved games.", Kind::Action),
-            item("open_folder", "Open the Folder", "Shows the save folder in Explorer.", Kind::Action),
-        ],
-    },
-    // (What each one switches on: script_fixes' EXTRAS.)
-    Page {
-        id: "extras",
-        title: "Extras",
-        items: &[
-            item("trico_drool", "Trico's Drool", "Trico drools over the smell pots. Cut before release.", Kind::Choice(OFF_ON)),
-            item("cut_hints", "Cut Narration", "Narrator hints cut shortly before release. They don't count for the hints trophy.", Kind::Choice(OFF_ON)),
-            item("e3_slow_motion", "E3 Slow Motion", "The jump at the collapsing bridge slows down as in the E3 demo.", Kind::Choice(OFF_ON)),
-            item("trico_play", "Trico Plays", "Trico now and then sniffs and paws the boy. Cut before release.", Kind::Choice(OFF_ON)),
-        ],
-    },
-];
-
-const OFF_ON: &[(&str, &str)] = &[("off", "Off"), ("on", "On")];
+use tlg_config::bindings::{CONTROLS, Input, input_label};
+use tlg_config::table::{self, Def, KEPT, Kind, OWN, PAGES, Page, Shown, def};
+use tlg_config::Values;
 
 /// The Extras page's settings and the globals that switch them on in the
 /// game's scripts (script_fixes' EXTRAS).
@@ -168,90 +31,35 @@ pub fn extras() -> Vec<String> {
     EXTRAS.iter().flat_map(|&(k, g)| [g.to_string(), if get(k) == "on" { "1".to_string() } else { String::new() }]).collect()
 }
 
-/// Settings that take effect when the game next starts.
-const AT_START: &[&str] = &["aspect_ratio", "render_resolution", "skip_intro", "upscaling", "shadows"];
-
-pub fn page(id: &str) -> Option<&'static Page> {
-    PAGES.iter().find(|p| p.id == id)
+/// What the script calls a page.
+fn id_of(name: &str) -> String {
+    name.to_ascii_lowercase()
+}
+fn page_of(id: &str) -> Option<Page> {
+    PAGES.iter().find(|p| id_of(p.1) == id).map(|p| p.0)
+}
+/// A page's settings, in order. (Not the launcher's own.)
+fn settings_on(page: Page) -> impl Iterator<Item = &'static Def> {
+    table::on(page, table::shows_later()).filter(|d| d.shown != Shown::Launcher)
 }
 
-fn find(key: &str) -> Option<&'static Item> {
-    PAGES.iter().flat_map(|p| p.items.iter()).find(|i| i.key == key)
+/// The settings the game started with (for those that count from a start on).
+fn started() -> &'static Values {
+    static V: OnceLock<Values> = OnceLock::new();
+    V.get_or_init(crate::config::values)
 }
-
-/// Settings.txt keys the pages show besides `tlg_config::settings::PC`.
-const SETTINGS_KEYS: &[&str] = &["display_mode", "render_resolution", "frame_cap", "vsync", "hdr", "filter", "volume"];
-
-struct State {
-    values: BTreeMap<&'static str, String>,
-    /// The values the game started with (for `AT_START` settings).
-    started: BTreeMap<&'static str, String>,
-}
-
-static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// Changes with every engine override change (the script refetches).
 static ENGINE_GEN: AtomicU32 = AtomicU32::new(1);
 
-fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
-    let mut g = STATE.lock();
-    let st = g.get_or_insert_with(|| {
-        let s = crate::config::settings();
-        let mut f = tlg_config::kv::KvFile::parse("");
-        s.store(&mut f);
-        let mut values = BTreeMap::new();
-        for &(k, _, _) in tlg_config::settings::PC {
-            values.insert(k, s.pc[k].clone());
-        }
-        for &k in SETTINGS_KEYS {
-            values.insert(k, f.get(k).unwrap_or_default().to_string());
-        }
-        // (The pages' 16:9 render sizes; another size from settings.txt stays as it is.)
-        let b = crate::input::bindings();
-        values.insert("mouse_sensitivity", format!("{}", (b.sensitivity_x * 100.0).round() as i32));
-        State { started: values.clone(), values }
-    });
-    f(st)
-}
-
 pub fn get(key: &str) -> String {
-    with(|s| s.values.get(key).cloned().unwrap_or_default())
+    crate::config::values().get(key)
 }
 
-/// The choices of a setting whose list depends on the PC.
-fn dynamic_choices(key: &str) -> Option<Vec<(String, String)>> {
-    match key {
-        "audio_device" => {
-            let mut v = vec![("default".to_string(), "Windows Default".to_string())];
-            v.extend(crate::audio::devices().into_iter().map(|n| (n.clone(), n)));
-            let cur = get(key);
-            if !v.iter().any(|(k, _)| *k == cur) {
-                v.push((cur.clone(), cur));
-            }
-            Some(v)
-        }
-        "upscaler" => {
-            let mut v = crate::native::upscaling::choices();
-            let cur = get(key);
-            if !v.iter().any(|(k, _)| *k == cur) {
-                v.push((cur.clone(), format!("{} (not available)", cur.to_uppercase())));
-            }
-            Some(v)
-        }
-        "save_folder" => {
-            let cur = get(key);
-            let mut v = vec![("default".to_string(), "Default".to_string())];
-            if let Some(d) = documents_saves() {
-                v.push((d.display().to_string(), "Documents".to_string()));
-            }
-            if !v.iter().any(|(k, _)| *k == cur) {
-                v.push((cur.clone(), short_path(&cur)));
-            }
-            Some(v)
-        }
-        _ => None,
-    }
+/// `Documents\The Last Guardian (tlg)\Saves`.
+fn documents_saves() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("USERPROFILE")?;
+    Some(std::path::PathBuf::from(home).join("Documents").join("The Last Guardian (tlg)").join("Saves"))
 }
-
 fn short_path(p: &str) -> String {
     if p.chars().count() <= 40 {
         return p.to_string();
@@ -260,56 +68,124 @@ fn short_path(p: &str) -> String {
     format!("...{tail}")
 }
 
-/// `Documents\The Last Guardian (tlg)\Saves`.
-fn documents_saves() -> Option<std::path::PathBuf> {
-    let home = std::env::var_os("USERPROFILE")?;
-    Some(std::path::PathBuf::from(home).join("Documents").join("The Last Guardian (tlg)").join("Saves"))
-}
-
-/// A short name for an input on the pages.
-fn input_short(i: tlg_config::bindings::Input) -> String {
-    use tlg_config::bindings::Input;
-    match i {
-        Input::Mouse(0) => "Left Mouse".into(),
-        Input::Mouse(1) => "Right Mouse".into(),
-        Input::Mouse(2) => "Middle Mouse".into(),
-        Input::Mouse(b) => format!("Mouse {}", b + 1),
-        Input::WheelUp => "Wheel Up".into(),
-        Input::WheelDown => "Wheel Down".into(),
-        Input::Key(_) => tlg_config::bindings::input_label(i),
+/// What a setting can be set to here, and how each reads.
+fn choices(d: &Def, v: &Values) -> Vec<(String, String)> {
+    let now = v.get(d.key);
+    if d.key == "save_folder" {
+        let mut l = vec![("default".to_string(), tr("Default"))];
+        l.extend(documents_saves().map(|p| (p.display().to_string(), tr("Documents"))));
+        if !l.iter().any(|e| e.0 == now) {
+            l.push((now.clone(), short_path(&now)));
+        }
+        return l;
     }
+    let mut here = crate::pc_here::here();
+    if d.key == "audio_device" {
+        here.sound = crate::audio::devices();
+    }
+    let mut l = table::values(d.key, &here, v);
+    // (A number of the player's own is written in the launcher: here it is one of the values, once there is one.)
+    if let Some(i) = l.iter().position(|e| e.0 == OWN) {
+        if now.parse::<u32>().is_ok() && !l.iter().any(|e| e.0 == now) { l[i] = (now.clone(), now) } else { drop(l.remove(i)) }
+    }
+    l.into_iter().map(|(v, n)| (v, tr(&n))).collect()
 }
 
-/// The Key Bindings page's rows: per control its label and keys.
-fn keys_rows() -> Vec<String> {
+/// A row for the script: kind, key, label, value, options, help, flags.
+type Row = [String; 7];
+fn row(kind: &str, key: &str, label: &str, value: String, options: String, help: &str, flags: &str) -> Row {
+    [kind.into(), key.into(), tr(label), value, options, tr(help), flags.into()]
+}
+
+/// A setting's row.
+fn setting(d: &'static Def, v: &Values) -> Row {
+    let now = v.get(d.key);
+    let (kind, value, options) = match d.kind {
+        Kind::Slider(lo, hi, step, unit) => ("slider", now.clone(), format!("{lo}\t{hi}\t{step}\t{unit}")),
+        Kind::Share(lo, hi, step) => ("slider", table::hundredths(&now).to_string(), format!("{lo}\t{hi}\t{step}\t %")),
+        _ => {
+            let l = choices(d, v);
+            // (Monitors by name and the like may be written in more than one way.)
+            let at = l.get(table::index(&l, &now)).map_or(now.clone(), |e| e.0.clone());
+            ("choice", at, l.iter().flat_map(|(v, n)| [v.as_str(), n.as_str()]).collect::<Vec<_>>().join("\t"))
+        }
+    };
+    let waits = d.start && now != started().get(d.key);
+    let help = table::lacks(d.key, &crate::pc_here::here()).unwrap_or(d.help);
+    row(kind, d.key, d.label, value, options, help, if waits { "sp" } else if d.start { "s" } else { "" })
+}
+
+/// One page for the script: title, row count, then per row kind, key,
+/// label, value, options (choices: value and label pairs; sliders: min,
+/// max, step, unit; tab-separated), help and flags (`s`: takes effect at
+/// the next start, `p`: a change waits for the next start).
+pub fn page_rows(id: &str) -> Vec<String> {
+    if id == "achievements" {
+        return crate::achievements::page_rows();
+    }
+    let v = crate::config::values();
+    let to = |id: &str, name: &str, help: &str| row("page", id, name, String::new(), id.into(), help, "");
+    let (title, rows): (&str, Vec<Row>) = match (id, page_of(id)) {
+        ("main", _) => {
+            // (Screens and sound devices may have come or gone.)
+            crate::pc_here::look();
+            let mut l: Vec<Row> = PAGES.iter().map(|p| to(&id_of(p.1), p.1, p.2)).collect();
+            l.insert(l.len() - 1, to("achievements", "Trophies", "The trophies you have and those still to come."));
+            // (An action's options: the question asked first, Yes or No, if any.)
+            l.push(row("action", "quit_game", "Quit Game", String::new(), tr("Quit the game?"), "Progress is kept up to the last checkpoint.", ""));
+            ("PC Settings", l)
+        }
+        ("keys", _) => ("Keys and Buttons", keys_rows()),
+        (_, Some(p)) => {
+            let mut l: Vec<Row> = settings_on(p).map(|d| setting(d, &v)).collect();
+            match p {
+                Page::Controls => l.push(to("keys", "Keys and Buttons", "A key or mouse button for every control.")),
+                Page::Saves => l.splice(1..1, [row("action", "choose_folder", "Choose Folder", String::new(), String::new(), "Another folder for saves. An empty one gets a copy of them.", ""), row("action", "open_folder", "Open Folder", String::new(), String::new(), "Shows the save folder.", "")]).for_each(drop),
+                _ => {}
+            }
+            (PAGES.iter().find(|x| x.0 == p).map_or("", |x| x.1), l)
+        }
+        _ => return vec![],
+    };
+    [tr(title), rows.len().to_string()].into_iter().chain(rows.into_iter().flatten()).collect()
+}
+
+/// How a control's inputs read.
+fn named(l: &[Input]) -> String {
+    if l.is_empty() { "-".to_string() } else { l.iter().map(|&i| tr(&input_label(i))).collect::<Vec<_>>().join(", ") }
+}
+
+/// The Keys and Buttons page's rows: per control its label and keys, then the key that lets go of the mouse.
+fn keys_rows() -> Vec<Row> {
     let b = crate::input::bindings();
-    let mut out = vec![crate::pc_menu::tr("Key Bindings").to_string(), tlg_config::bindings::CONTROLS.len().to_string()];
-    for info in tlg_config::bindings::CONTROLS {
-        let v: Vec<String> = b.inputs(info.control).iter().map(|&i| input_short(i)).collect();
-        let value = if v.is_empty() { "-".to_string() } else { v.join(", ") };
-        out.extend(["bind".to_string(), format!("bind:{}", info.name), info.label.to_string(), value, String::new(), crate::pc_menu::tr("Select, then press a key or mouse button. Backspace clears.").to_string(), String::new()]);
-    }
-    out
+    let help = "Select, then press a key or mouse button.";
+    let mut l: Vec<Row> = CONTROLS.iter().map(|c| row("bind", &format!("bind:{}", c.name), c.label, named(b.inputs(c.control)), String::new(), help, "")).collect();
+    let free = def("release_mouse").expect("in the table");
+    l.push(row("bind", "bind:release_mouse", free.label, named(&[Input::Key(b.release_key)]), String::new(), free.help, ""));
+    l
 }
 
-/// A key or mouse button being chosen for a control: (its input.txt name,
-/// the keys held when the choice began).
-static CAPTURE: Mutex<Option<(&'static str, [bool; 256])>> = Mutex::new(None);
+/// A key or mouse button being chosen: for which row (`bind:<name>`), and the keys held when the choice began.
+static CAPTURE: Mutex<Option<(String, [bool; 256])>> = Mutex::new(None);
 
-/// Starts choosing a control's key (`bind:<name>`).
-pub fn bind_start(key: &str) -> String {
-    let Some(info) = key.strip_prefix("bind:").and_then(|n| tlg_config::bindings::CONTROLS.iter().find(|c| c.name == n)) else { return "unknown".into() };
+/// Starts choosing a control's key (`bind:<name>`): "ok" and what the page says meanwhile.
+pub fn bind_start(key: &str) -> Vec<String> {
+    let name = key.strip_prefix("bind:").unwrap_or("");
+    let label = match CONTROLS.iter().find(|c| c.name == name) {
+        Some(c) => c.label,
+        None if name == "release_mouse" => def(name).expect("in the table").label,
+        None => return vec!["unknown".into()],
+    };
     let held = std::array::from_fn(|k| crate::window::key_down(k as u8));
     crate::pc_menu::take_mouse_presses();
-    *CAPTURE.lock() = Some((info.name, held));
-    "ok".into()
+    *CAPTURE.lock() = Some((name.to_string(), held));
+    vec!["ok".into(), tr(&format!("Press the new key for {}. Backspace clears it, Escape keeps it.", tr(label)))]
 }
 
 /// While choosing: "wait", "done" (bound), "cleared", "cancel", or a note.
 pub fn bind_poll() -> String {
-    use tlg_config::bindings::Input;
     let mut cap = CAPTURE.lock();
-    let Some((name, held)) = *cap else { return "cancel".into() };
+    let Some((name, held)) = cap.as_ref() else { return "cancel".into() };
     let down = |k: usize| crate::window::key_down(k as u8);
     // (A key newly down; Shift, Ctrl and Alt by their left/right codes.)
     let key = (8..256usize).find(|&k| !matches!(k, 0x10 | 0x11 | 0x12) && down(k) && !held[k]);
@@ -320,26 +196,44 @@ pub fn bind_poll() -> String {
             return "cancel".into();
         }
         Some(0x08) => None,
-        Some(k) if k == 0x79 || k == 0x7A => {
-            *cap = None;
-            return crate::pc_menu::tr("F10 and F11 are taken (PC Settings, full screen).").to_string();
-        }
         Some(k) => Some(Input::Key(k as u8)),
         None if mouse & 1 != 0 => Some(Input::Mouse(0)),
         None if mouse & 2 != 0 => Some(Input::Mouse(1)),
         None => return "wait".into(),
     };
+    let name = name.clone();
     *cap = None;
     drop(cap);
-    let Some(info) = tlg_config::bindings::CONTROLS.iter().find(|c| c.name == name) else { return "cancel".into() };
     let mut b = crate::input::bindings().clone();
+    let info = CONTROLS.iter().find(|c| c.name == name);
+    let cant = |i: Input| {
+        let (label, now) = match info {
+            Some(c) => (c.label, named(b.inputs(c.control))),
+            None => (def("release_mouse").expect("in the table").label, named(&[Input::Key(b.release_key)])),
+        };
+        tr(&format!("{} can't be used. {} stays {now}.", tr(&input_label(i)), tr(label)))
+    };
+    // (F10 opens these pages, F11 switches to the whole screen.)
+    if let Some(i @ Input::Key(0x79 | 0x7A)) = input {
+        return cant(i);
+    }
+    let Some(info) = info else {
+        return match input {
+            Some(Input::Key(k)) => {
+                set("release_mouse", &tlg_config::bindings::key_name(k));
+                "done".into()
+            }
+            Some(i) => cant(i),
+            None => "cancel".into(),
+        };
+    };
     let note = match input {
         Some(i) => {
-            let others: Vec<&str> = b.bound_to(i).iter().filter(|c| **c != info.control).filter_map(|c| tlg_config::bindings::control_info(*c)).map(|c| c.label).collect();
+            let other = b.bound_to(i).into_iter().find(|c| *c != info.control).and_then(tlg_config::bindings::control_info);
             b.unbind_elsewhere(i, info.control);
             b.set_slot(info.control, 0, Some(i));
             crate::info!("pc settings: {} = {}", info.name, tlg_config::bindings::input_name(i));
-            if others.is_empty() { "done".to_string() } else { format!("{} {}", crate::pc_menu::tr("Taken from:"), others.join(", ")) }
+            other.map_or("done".to_string(), |o| tr(&format!("{} is now {}. {} has it no longer.", tr(info.label), tr(&input_label(i)), tr(o.label))))
         }
         None => {
             while !b.inputs(info.control).is_empty() {
@@ -356,126 +250,64 @@ pub fn bind_poll() -> String {
 /// New bindings: in force at once, written to input.txt, the prompts' key
 /// pictures drawn again.
 fn apply_bindings(b: tlg_config::bindings::Bindings) {
-    if !crate::config::safe_mode() {
-        if let Some(p) = crate::config::try_paths() {
-            if let Err(e) = b.save(&p.input_file()) {
-                crate::warn!("pc settings: writing {}: {e}", p.input_file().display());
-            }
-        }
+    if let Some(p) = crate::config::try_paths()
+        && let Err(e) = b.save(&p.input_file())
+    {
+        crate::warn!("pc settings: writing {}: {e}", p.input_file().display());
     }
     crate::input::set_bindings(b);
     crate::pc_prompts::bindings_changed();
 }
 
-/// The Key Bindings page's Reset: every control's keys as at first (the
-/// mouse settings kept).
-fn reset_keys() {
-    let cur = crate::input::bindings();
-    let (mut b, _) = tlg_config::bindings::Bindings::parse(tlg_config::bindings::DEFAULTS, None);
-    (b.mouse_look, b.sensitivity_x, b.sensitivity_y, b.invert_x, b.invert_y, b.release_key, b.menu_mouse) = (cur.mouse_look, cur.sensitivity_x, cur.sensitivity_y, cur.invert_x, cur.invert_y, cur.release_key, cur.menu_mouse);
-    apply_bindings(b);
-}
-
-/// One page for the script: title, row count, then per row kind, key,
-/// label, value, options (choices: value and label pairs; sliders: min,
-/// max, step, unit; tab-separated), help and flags (`s`: takes effect at
-/// the next start, `p`: a change waits for the next start).
-pub fn page_rows(id: &str) -> Vec<String> {
-    if id == "keys" {
-        return keys_rows();
-    }
-    if id == "achievements" {
-        return crate::achievements::page_rows();
-    }
-    let Some(p) = page(id) else { return vec![] };
-    let mut out = vec![crate::pc_menu::tr(p.title).to_string(), p.items.len().to_string()];
-    for it in p.items {
-        let (kind, opts) = match &it.kind {
-            Kind::Choice(list) => {
-                let list: Vec<(String, String)> = dynamic_choices(it.key).unwrap_or_else(|| list.iter().map(|&(v, l)| (v.to_string(), crate::pc_menu::tr(l).to_string())).collect());
-                ("choice", list.iter().flat_map(|(v, l)| [v.as_str(), l.as_str()]).collect::<Vec<_>>().join("\t"))
-            }
-            Kind::Slider(a, b, s, u) => ("slider", format!("{a}\t{b}\t{s}\t{u}")),
-            Kind::Page(to) => ("page", to.to_string()),
-            // (The question asked first, Yes or No, if any.)
-            Kind::Action => ("action", ASKS.iter().find(|&&(k, _)| k == it.key).map_or(String::new(), |&(_, q)| crate::pc_menu::tr(q).to_string())),
-            Kind::Bind => ("bind", String::new()),
-        };
-        let mut flags = String::new();
-        if AT_START.contains(&it.key) {
-            flags.push('s');
-            if with(|s| s.values.get(it.key) != s.started.get(it.key)) {
-                flags.push('p');
-            }
-        }
-        out.extend([kind.to_string(), it.key.to_string(), crate::pc_menu::tr(it.label).to_string(), get(it.key), opts, crate::pc_menu::tr(it.help).to_string(), flags]);
-    }
-    out
-}
-
 /// Sets a setting from the pages: checks the value, keeps it, writes it to
 /// its file and applies it. Returns "ok", "start" (takes effect at the next
-/// start) or an error text.
+/// start), "failed" (it stays as it was) or an error text.
 pub fn set(key: &str, value: &str) -> String {
-    let Some(it) = find(key) else { return format!("unknown setting {key}") };
-    let ok = match &it.kind {
-        Kind::Choice(list) => match dynamic_choices(key) {
-            Some(d) => d.iter().any(|(v, _)| v == value) || (key == "save_folder" && std::path::Path::new(value).is_absolute()),
-            None => list.iter().any(|(v, _)| *v == value),
-        },
-        Kind::Slider(a, b, _, _) => value.parse::<i32>().is_ok_and(|v| (*a..=*b).contains(&v)),
-        _ => false,
+    let Some(d) = def(key) else { return format!("unknown setting {key}") };
+    // (The sliders' whole numbers, which the file has as shares.)
+    let value = match d.kind {
+        Kind::Share(..) if value.parse::<i32>().is_ok() => table::share(value.parse().unwrap_or(100)),
+        _ => value.to_string(),
     };
-    if !ok {
-        return format!("{key}: {value} not accepted");
-    }
-    if get(key) == value {
+    let value = match table::normalize(d, &value) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let old = get(key);
+    if old == value {
         return "ok".into();
     }
-    let old = get(key);
-    with(|s| s.values.insert(it.key, value.to_string()));
-    crate::info!("pc settings: {key} = {value} (was {old})");
-    let r = apply(key, value, &old);
-    if r.as_deref() == Some("revert") {
-        with(|s| s.values.insert(it.key, old));
+    if key == "save_folder"
+        && let Err(e) = crate::hle::libs::savedata::move_saves(&old, &value)
+    {
+        crate::warn!("pc settings: save folder: {e}");
         return "failed".into();
     }
-    persist(key, value);
-    if AT_START.contains(&key) { "start".into() } else { r.unwrap_or_else(|| "ok".into()) }
-}
-
-fn persist(key: &str, value: &str) {
-    match key {
-        "mouse_sensitivity" => {
-            let v = value.parse::<f32>().unwrap_or(100.0) / 100.0;
-            crate::input::persist_binding("mouse_sensitivity_x", &format!("{v}"));
-            crate::input::persist_binding("mouse_sensitivity_y", &format!("{v}"));
-        }
-        _ => crate::config::persist(key, value),
+    if key == "display_mode"
+        && let Err(e) = crate::window::request_mode(Some(crate::config::DisplayMode::of(&value)))
+    {
+        crate::warn!("pc settings: display mode: {e}");
+        return "failed".into();
     }
+    crate::info!("pc settings: {key} = {value} (was {old})");
+    crate::config::persist(key, &value);
+    if key == table::PRESET {
+        table::PRESETS.iter().filter(|p| p.0 == value).flat_map(|p| p.1).for_each(|(k, v)| apply(k, v));
+        // (Among what it sets is what waits for the next start.)
+        return if get("shadows") != started().get("shadows") { "start".into() } else { "ok".into() };
+    }
+    apply(key, &value);
+    if d.start { "start".into() } else { "ok".into() }
 }
 
-/// Applies a changed setting. None: done; Some("revert"): it could not be
-/// applied (the old value stays); Some(text): done, with a note.
-fn apply(key: &str, value: &str, old: &str) -> Option<String> {
-    use crate::config::DisplayMode;
+/// Applies a changed setting, where that isn't done as it is set.
+fn apply(key: &str, value: &str) {
     match key {
-        "display_mode" => {
-            let m = match value {
-                "borderless" => DisplayMode::Borderless,
-                "fullscreen" => DisplayMode::Fullscreen,
-                _ => DisplayMode::Windowed,
-            };
-            if let Err(e) = crate::window::request_mode(Some(m)) {
-                crate::warn!("pc settings: display mode: {e}");
-                return Some("revert".into());
-            }
-        }
         "frame_cap" => {
             // (The tune's values: 1 the game's 30, 60, a limit above 60, 0 none.)
             let n = match value {
-                "60" | "90" | "120" | "144" => value,
                 "off" => "0",
+                v if v.parse::<u16>().is_ok() => v,
                 _ => "1",
             };
             let _ = crate::tune::set("frame_cap", n);
@@ -486,29 +318,24 @@ fn apply(key: &str, value: &str, old: &str) -> Option<String> {
         "filter" => crate::native::screen::set_filter(value),
         "volume" => crate::audio::set_master_volume(value.parse().unwrap_or(100)),
         "speakers" | "audio_device" => crate::audio::reopen(),
-        "mouse_sensitivity" => crate::input::set_mouse_sensitivity(value.parse::<f32>().unwrap_or(100.0) / 100.0),
         "button_prompts" => crate::pc_prompts::changed(),
         "hud_size" => crate::sizes::set_ui_scale(value.parse().unwrap_or(100)),
         "upscaler" => crate::native::upscaling::choose(value),
-        "save_folder" => {
-            if let Err(e) = crate::hle::libs::savedata::move_saves(old, value) {
-                crate::warn!("pc settings: save folder: {e}");
-                return Some("revert".into());
-            }
+        // (The mouse's.)
+        k if def(k).is_some_and(|d| d.input) => {
+            let mut b = crate::input::bindings().clone();
+            b.mouse(&crate::config::values());
+            crate::input::set_bindings(b);
         }
         _ => {}
     }
     if engine_keys().contains(&key) || EXTRAS.iter().any(|&(k, _)| k == key) {
         ENGINE_GEN.fetch_add(1, Ordering::Relaxed);
     }
-    None
 }
 
 /// Runs a page action. Returns what the page shows next: "ok", "reload"
 /// (the page's values changed) or a message.
-/// Actions that ask first (Yes or No on the page's bottom row).
-const ASKS: &[(&str, &str)] = &[("quit_game", "Quit the game?")];
-
 pub fn act(key: &str) -> String {
     match key {
         // (As the window's close: the main loop shuts down, a save being
@@ -518,11 +345,11 @@ pub fn act(key: &str) -> String {
             crate::window::CLOSED.store(true, std::sync::atomic::Ordering::SeqCst);
             "ok".into()
         }
-        "choose_folder" => match crate::window::pick_folder("Choose a folder for saved games") {
-            Some(dir) => {
-                let r = set("save_folder", &dir.display().to_string());
-                if r == "ok" { "reload".into() } else { r }
-            }
+        "choose_folder" => match crate::window::pick_folder(&tr("Choose Folder")) {
+            Some(dir) => match set("save_folder", &dir.display().to_string()).as_str() {
+                "ok" => "reload".into(),
+                _ => tr("That can't be changed right now."),
+            },
             None => "ok".into(),
         },
         "trophy_key" => crate::achievements::paste_key(),
@@ -536,27 +363,18 @@ pub fn act(key: &str) -> String {
     }
 }
 
-/// Restores a page's settings to their defaults.
+/// Puts a page's settings back to what they are at first on this PC.
 pub fn reset_page(id: &str) {
     if id == "keys" {
-        reset_keys();
+        let mut b = crate::input::bindings().clone();
+        b.reset();
+        apply_bindings(b);
+        set("release_mouse", def("release_mouse").expect("in the table").default);
         return;
     }
-    let Some(p) = page(id) else { return };
-    let defaults = crate::config::Settings::default();
-    let mut f = tlg_config::kv::KvFile::parse("");
-    defaults.store(&mut f);
-    for it in p.items {
-        let d = match it.key {
-            "mouse_sensitivity" => "100".to_string(),
-            k => match f.get(k) {
-                Some(v) => v.to_string(),
-                None => continue,
-            },
-        };
-        if matches!(it.kind, Kind::Choice(_) | Kind::Slider(..)) {
-            let _ = set(it.key, &d);
-        }
+    let here = crate::pc_here::here();
+    for d in page_of(id).into_iter().flat_map(settings_on).filter(|d| !KEPT.contains(&d.key) && d.key != table::PRESET) {
+        let _ = set(d.key, here.at_first(d));
     }
 }
 
@@ -629,6 +447,13 @@ pub fn engine_overrides() -> Vec<String> {
 
 /// At start: the settings applied outside the game's objects.
 pub fn init() {
-    let _ = with(|_| ());
+    let _ = started();
+    crate::pc_menu::know_language();
     crate::sizes::set_ui_scale(get("hud_size").parse().unwrap_or(100));
+    crate::pc_here::look();
+}
+
+/// How many backups of a save are kept.
+pub fn backups() -> usize {
+    get("save_backups").parse().unwrap_or(20)
 }

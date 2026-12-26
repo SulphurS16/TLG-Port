@@ -1,0 +1,396 @@
+# The port's own texts in the language of trico_*.psarc this file is for (words.rs): the English text of en.txt, a tab, this language's. Short, without colons and semicolons.
+# Pages
+Game	Peli
+Display	Näyttö
+Graphics	Grafiikka
+Effects	Tehosteet
+Sound	Ääni
+Controls	Ohjaus
+Keys and Buttons	Näppäimet ja painikkeet
+Interface	Käyttöliittymä
+Saves	Tallennukset
+Extras	Lisät
+PC Settings	PC-asetukset
+Frame rate, resolution, screen and window.	Kuvataajuus, resoluutio, näyttö ja ikkuna.
+Anti-aliasing, upscaling, shadows and lighting.	Reunanpehmennys, skaalaus, varjot ja valaistus.
+Blur, glow and other effects.	Sumennus, hehku ja muut tehosteet.
+Volume, speakers and audio device.	Äänenvoimakkuus, kaiuttimet ja äänilaite.
+Mouse, button prompts, keys and buttons.	Hiiri, painikemerkit, näppäimet ja painikkeet.
+Language, menu size and intro logos.	Kieli, valikoiden koko ja alkulogot.
+Where saves are kept.	Missä tallennukset ovat.
+Cut content still in the game's files.	Pelin tiedostoissa yhä olevaa poistettua sisältöä.
+A key or mouse button for every control.	Näppäin tai hiiren painike jokaiselle toiminnolle.
+The trophies you have and those still to come.	Saamasi pokaalit ja ne, jotka puuttuvat.
+# Settings and what they are for
+Frame Rate Limit	Kuvataajuuden rajoitus
+The most frames per second. The game keeps its speed.	Kuvia sekunnissa enintään. Pelin nopeus pysyy samana.
+Enter a number from {} to {}.	Anna luku väliltä {} - {}.
+Stops tearing. Fast has less delay. Off has the least.	Estää repeilyn. Nopea vähentää viivettä. Pois antaa pienimmän.
+Low Latency	Pieni viive
+Starts each frame as late as possible for faster response.	Aloittaa kuvat mahdollisimman myöhään, jotta vaste on nopeampi.
+Frames In Between	Välikuvat
+Draws more frames for smoother motion when the card has time.	Piirtää lisäkuvia sulavampaan liikkeeseen, kun näytönohjain ehtii.
+Resolution	Resoluutio
+The size of the picture.	Kuvan koko.
+Aspect Ratio	Kuvasuhde
+A wider picture shows more to the sides.	Leveämpi kuva näyttää enemmän sivuilta.
+Window Mode	Ikkunatila
+Alt+Enter switches between a window and the whole screen.	Alt+Enter vaihtaa ikkunan ja koko näytön välillä.
+Monitor	Näyttö
+The screen the game is on.	Näyttö, jolla peli on.
+Fullscreen Resolution	Koko näytön resoluutio
+The screen's size in fullscreen.	Näytön resoluutio koko näytön tilassa.
+Refresh Rate	Virkistystaajuus
+The screen's rate in fullscreen.	Näytön virkistystaajuus koko näytön tilassa.
+Window Size	Ikkunan koko
+The size of the window.	Ikkunan koko.
+Image Shape	Kuvan muoto
+How the picture fits a window of another shape.	Miten kuva sovitetaan erimuotoiseen ikkunaan.
+Window Scaling	Ikkunan skaalaus
+How the picture is enlarged to the window.	Miten kuva suurennetaan ikkunaan.
+Needs HDR turned on in the system.	HDR pitää olla päällä järjestelmässä.
+HDR Brightness	HDR-kirkkaus
+How bright white is in HDR.	Kuinka kirkas valkoinen on HDR-tilassa.
+Graphics Card	Näytönohjain
+The card that draws the game.	Kortti, joka piirtää pelin.
+Quality Preset	Laatuasetus
+Sets filtering, shadows and lighting together.	Asettaa suodatuksen, varjot ja valaistuksen kerralla.
+Anti-Aliasing	Reunanpehmennys
+Smooths edges. DLSS, FSR and XeSS can also upscale.	Pehmentää reunat. DLSS, FSR ja XeSS voivat myös skaalata.
+Download DLSS	Lataa DLSS
+Upscaling	Skaalaus
+DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR ja XeSS suurentavat pienempää kuvaa. Nopeampi.
+Render Scale	Renderöintiskaala
+Lower is faster. Higher is smoother.	Pienempi on nopeampi. Suurempi on tasaisempi.
+Sharpening	Terävöinti
+Makes the picture crisper.	Terävöittää kuvaa.
+Shadow Quality	Varjojen laatu
+How sharp shadows are. High needs more video memory.	Kuinka teräviä varjot ovat. Korkea vaatii enemmän näyttömuistia.
+Texture Filtering	Tekstuurisuodatus
+Keeps textures sharp at an angle.	Pitää tekstuurit terävinä viistosti katsottuina.
+Ambient Occlusion	Ympäristön varjostus
+Soft shading in corners.	Pehmeä varjostus kulmissa.
+Ray-Traced AO	Säteenseurattu AO
+Truer shading in corners. Half Resolution is faster.	Aidompi varjostus kulmissa. Puolikas resoluutio on nopeampi.
+Ray-Traced Shadows	Säteenseuratut varjot
+Truer shadows of the sun.	Aidommat auringon varjot.
+This graphics card has no ray tracing.	Tämä näytönohjain ei tue säteenseurantaa.
+Field of View	Näkökenttä
+How much you see at once.	Kuinka paljon näet kerralla.
+Camera Distance	Kameran etäisyys
+How far the camera stays behind the boy.	Kuinka kaukana kamera pysyy pojan takana.
+Motion Blur	Liike-epäterävyys
+Blurs the picture when the camera turns quickly.	Sumentaa kuvan, kun kamera kääntyy nopeasti.
+Depth of Field	Syväterävyys
+Blurs what is out of focus.	Sumentaa sen, mikä ei ole tarkennettuna.
+Bloom	Bloom
+A glow around bright lights.	Hehku kirkkaiden valojen ympärillä.
+Chromatic Aberration	Väriaberraatio
+Colour fringes in light shafts.	Värireunukset valonsäteissä.
+Vignette	Vinjetointi
+Darker corners of the picture.	Kuvan kulmat tummempina.
+Reflections	Heijastukset
+Reflections on water and wet surfaces.	Heijastukset vedessä ja märillä pinnoilla.
+Volumetric Fog	Volumetrinen sumu
+Fog that light shines through.	Sumua, jonka läpi valo paistaa.
+Light Shafts	Valonsäteet
+Rays of light through mist and gaps.	Valonsäteitä usvan ja rakojen läpi.
+Volume	Äänenvoimakkuus
+How loud the whole game is.	Kuinka kovaa koko peli kuuluu.
+Speaker Setup	Kaiuttimien asettelu
+Headphones needs Windows Sonic or Dolby Atmos.	Kuulokkeet vaatii Windows Sonicin tai Dolby Atmosin.
+Audio Device	Äänilaite
+The device that plays the sound.	Ääntä toistava laite.
+Mute in Background	Mykistä taustalla
+Mutes the game while another window is in front.	Mykistää pelin, kun toinen ikkuna on etualalla.
+Pause in Background	Tauko taustalla
+Pauses the game while another window is in front.	Pysäyttää pelin, kun toinen ikkuna on etualalla.
+Mouse Look	Katselu hiirellä
+The mouse turns the camera.	Hiiri kääntää kameraa.
+Mouse Sensitivity	Hiiren herkkyys
+How fast the mouse turns the camera.	Kuinka nopeasti hiiri kääntää kameraa.
+Vertical Sensitivity	Pystyherkkyys
+How fast the mouse turns the camera up and down.	Kuinka nopeasti hiiri kääntää kameraa ylös ja alas.
+Invert Mouse X	Käänteinen hiiri X
+Moving the mouse right looks left.	Hiiri oikealle katsoo vasemmalle.
+Invert Mouse Y	Käänteinen hiiri Y
+Moving the mouse forward looks down.	Hiiri eteenpäin katsoo alas.
+Mouse in Menus	Hiiri valikoissa
+Left selects, right goes back, the wheel moves.	Vasen valitsee, oikea palaa, rulla liikuttaa.
+Mouse Pointer	Hiiren osoitin
+Point and click in the menus.	Osoita ja napsauta valikoissa.
+Button Prompts	Painikkeiden merkit
+The buttons the game shows. Automatic follows the last device used.	Pelin näyttämät painikkeet. Automaattinen seuraa viimeksi käytettyä laitetta.
+Vibration	Värinä
+How strongly the controller vibrates.	Kuinka voimakkaasti ohjain värisee.
+Language	Kieli
+The language of menus, subtitles and voices.	Valikoiden, tekstitysten ja puheen kieli.
+Menu and HUD Size	Valikoiden ja HUDin koko
+The size of menus, prompts and subtitles.	Valikoiden, merkkien ja tekstitysten koko.
+HUD Width	HUD-leveys
+Where the HUD sits on wide screens.	Missä HUD on leveillä näytöillä.
+HUD Edge Distance	HUD-reunaväli
+How far the HUD stays from the screen's edges.	Kuinka kaukana HUD pysyy näytön reunoista.
+Skip Intro Logos	Ohita alkulogot
+Starts at the title screen.	Aloittaa aloitusnäytöstä.
+Performance Overlay	Suorituskykynäyttö
+Shows the frame rate and more in the corner.	Näyttää kuvataajuuden ja muuta kulmassa.
+Save Folder	Tallennuskansio
+Save Backups	Varmuuskopiot
+How many backups to keep of each save.	Montako varmuuskopiota kustakin tallennuksesta säilytetään.
+Trico's Drool	Tricon kuola
+Trico drools over the smell pots. Cut before release.	Trico kuolaa tuoksuruukkujen päälle. Poistettu ennen julkaisua.
+Cut Narration	Poistettu kerronta
+Hints cut before release. They don't count for the hints trophy.	Ennen julkaisua poistettuja vihjeitä. Niitä ei lasketa vihjepokaaliin.
+E3 Slow Motion	E3-hidastus
+The jump at the collapsing bridge slows down as in the E3 demo.	Hyppy sortuvalla sillalla hidastuu kuten E3-demossa.
+Trico Plays	Trico leikkii
+Trico now and then sniffs and paws the boy. Cut before release.	Trico nuuhkii ja tökkii joskus poikaa. Poistettu ennen julkaisua.
+Game Folder	Pelikansio
+The folder of the game, version 01.00.	Pelin kansio, versio 01.00.
+Update Folder	Päivityskansio
+The folder of update 01.03. Empty if the game folder holds it.	Päivityksen 01.03 kansio. Tyhjä, jos se on pelikansiossa.
+Overlays	Peittokuvat
+Other programs draw over the game. Off helps if one crashes it.	Muut ohjelmat piirtävät pelin päälle. Pois auttaa, jos jokin niistä kaataa pelin.
+Check for Updates	Tarkista päivitykset
+Looks for a new version at every start.	Etsii uutta versiota joka käynnistyksessä.
+Free the Mouse	Vapauta hiiri
+The key that lets go of the mouse.	Näppäin, joka vapauttaa hiiren.
+# Values
+On	Päällä
+Off	Pois
+Low	Matala
+High	Korkea
+Max	Suurin
+Small	Pieni
+Full	Täysi
+Fast	Nopea
+Boost	Boost
+Smooth	Pehmeä
+Sharp	Terävä
+Custom	Mukautettu
+Custom...	Mukautettu...
+{} (Custom)	{} (mukautettu)
+Automatic	Automaattinen
+Default	Oletus
+Documents	Tiedostot
+Unlimited	Rajoittamaton
+Display ({})	Näytön ({})
+Windowed	Ikkunassa
+Borderless	Reunaton
+Fullscreen	Koko näyttö
+Black Bars	Mustat palkit
+Stretch	Venytä
+Same as Desktop	Sama kuin työpöytä
+Centred	Keskitetty
+Full Width	Koko leveys
+{} (Ultrawide)	{} (ultraleveä)
+{} (Super Ultrawide)	{} (superultraleveä)
+{} % (Supersampling)	{} % (ylinäytteistys)
+{} % (Native)	{} % (natiivi)
+{} % (Ultra Quality)	{} % (huippulaatu)
+{} % (Quality)	{} % (laatu)
+{} % (Balanced)	{} % (tasapainoinen)
+{} % (Performance)	{} % (suorituskyky)
+{} % (Ultra Performance)	{} % (huippusuorituskyky)
+Game's Filter	Pelin suodatin
+Half Resolution	Puolikas resoluutio
+Full Resolution	Täysi resoluutio
+Keyboard & Mouse	Näppäimistö ja hiiri
+Stereo	Stereo
+Headphones	Kuulokkeet
+# Keys and buttons
+Move Forward	Liiku eteen
+Move Back	Liiku taakse
+Move Left	Liiku vasemmalle
+Move Right	Liiku oikealle
+Walk (Hold)	Kävele (pidä pohjassa)
+Jump (Triangle)	Hyppää (Kolmio)
+Grab (Circle)	Tartu (Ympyrä)
+Crouch (Cross)	Kyykisty (Risti)
+Throw (Square)	Heitä (Neliö)
+D-pad Up	Suuntapainike ylös
+D-pad Down	Suuntapainike alas
+D-pad Left	Suuntapainike vasemmalle
+D-pad Right	Suuntapainike oikealle
+Camera Up	Kamera ylös
+Camera Down	Kamera alas
+Camera Left	Kamera vasemmalle
+Camera Right	Kamera oikealle
+Pause / Back	Tauko / Takaisin
+Options	Options
+Touchpad	Kosketuslevy
+Left Mouse	Hiiren vasen
+Right Mouse	Hiiren oikea
+Middle Mouse	Hiiren keskimmäinen
+Mouse {}	Hiiri {}
+Wheel Up	Rulla ylös
+Wheel Down	Rulla alas
+Up Arrow	Nuoli ylös
+Down Arrow	Nuoli alas
+Left Arrow	Nuoli vasemmalle
+Right Arrow	Nuoli oikealle
+Space	Välilyönti
+Enter	Enter
+Left Shift	Vasen Shift
+Right Shift	Oikea Shift
+Left Ctrl	Vasen Ctrl
+Right Ctrl	Oikea Ctrl
+Left Alt	Vasen Alt
+Right Alt	Oikea Alt
+Page Up	Page Up
+Page Down	Page Down
+Second Key	Toinen näppäin
+Controller	Ohjain
+Clear	Tyhjennä
+Reset	Palauta
+nothing	tyhjä
+Press the new key for {}. Escape keeps {}.	Paina uusi näppäin toiminnolle {}. Escape säilyttää näppäimen {}.
+Press the new button for {}. Escape keeps {}.	Paina uusi painike toiminnolle {}. Escape säilyttää painikkeen {}.
+Press the new key for {}. Backspace clears it, Escape keeps it.	Paina uusi näppäin toiminnolle {}. Askelpalautin tyhjentää, Escape säilyttää.
+Select, then press a key or mouse button.	Valitse ja paina näppäintä tai hiiren painiketta.
+{} is now {}.	{} on nyt {}.
+{} is now {}. {} has it no longer.	{} on nyt {}. Toiminnolla {} ei ole sitä enää.
+{} can't be used. {} stays {}.	{} ei kelpaa käyttöön. {} on yhä {}.
+All keys and buttons are back to default.	Kaikki näppäimet ja painikkeet on palautettu oletuksiin.
+# In the game's menu
+Back	Takaisin
+Yes	Kyllä
+No	Ei
+Trophies	Pokaalit
+Quit Game	Lopeta peli
+Quit the game?	Lopetetaanko peli?
+Progress is kept up to the last checkpoint.	Edistyminen säilyy viimeiseen tarkistuspisteeseen asti.
+Put this page back to default?	Palautetaanko tämä sivu?
+Counts from the next start.	Pätee seuraavasta käynnistyksestä.
+That can't be changed right now.	Sitä ei voi muuttaa juuri nyt.
+Choose Folder	Valitse kansio
+Another folder for saves. An empty one gets a copy of them.	Toinen kansio tallennuksille. Tyhjään kopioidaan nykyiset.
+Open Folder	Avaa kansio
+Shows the save folder.	Näyttää tallennuskansion.
+Trophy Key	Pokaaliavain
+Saved	Tallennettu
+Paste	Liitä
+Copy your PS4 trophy key and select this. With it the game names its trophies.	Kopioi PS4-pokaaliavaimesi ja valitse tämä. Sen avulla peli nimeää pokaalinsa.
+Your PS4 trophy key names the trophies. Copy another one and select this to change it.	PS4-pokaaliavaimesi nimeää pokaalit. Kopioi toinen ja valitse tämä vaihtaaksesi sen.
+The clipboard is empty. Copy the trophy key first.	Leikepöytä on tyhjä. Kopioi ensin pokaaliavain.
+Trophy {}	Pokaali {}
+Trophy Earned	Pokaali ansaittu
+Hidden Trophy	Piilotettu pokaali
+Its name needs your PS4 trophy key.	Nimi vaatii PS4-pokaaliavaimesi.
+Earned	Ansaittu
+Not Earned	Ei ansaittu
+Platinum	Platina
+Gold	Kulta
+Silver	Hopea
+Bronze	Pronssi
+# The launcher
+Play	Pelaa
+Reset Settings	Palauta asetukset
+Open Logs	Avaa lokit
+Join the Discord	Liity Discordiin
+Uninstall	Poista asennus
+Update	Päivitä
+Undo Update	Kumoa päivitys
+Choose...	Valitse...
+Open	Avaa
+The game's files are fine.	Pelin tiedostot ovat kunnossa.
+And {} more.	Ja {} muuta.
+Move Here	Siirrä tänne
+The game lies in the folder of another version, {}. Deleting that deletes the game too.	Peli on toisen version kansiossa {}. Sen poistaminen poistaa myös pelin.
+Move the game into this version's folder?	Siirretäänkö peli tämän version kansioon?
+Move	Siirrä
+The folder can't be moved. {}	Kansiota ei voi siirtää. {}
+Your PS4 trophy key, 32 digits. With it the game names its trophies.	PS4-pokaaliavaimesi, 32 merkkiä. Sen avulla peli nimeää pokaalinsa.
+That is no trophy key. One has 32 digits from 0 to F.	Se ei ole pokaaliavain. Siinä on 32 merkkiä väliltä 0 - F.
+The trophy key doesn't open this game's trophies.	Avain ei avaa tämän pelin pokaaleja.
+The game's files hold no trophies.	Pelin tiedostoissa ei ole pokaaleja.
+The trophy key is saved.	Pokaaliavain on tallennettu.
+The trophy key can't be written. {}	Pokaaliavainta ei voi kirjoittaa. {}
+Safe Mode	Vikasietotila
+Starts once with default graphics and without overlays.	Käynnistää kerran oletusgrafiikalla ja ilman peittokuvia.
+Desktop Shortcut	Työpöydän pikakuvake
+Start Menu Shortcut	Käynnistä-pikakuvake
+Menu Entry	Valikkomerkintä
+Cancel	Peruuta
+OK	OK
+Close	Sulje
+Restore	Palauta
+No Backup	Ei kopiota
+Backup of {}	Varmuuskopio {}
+Replaced {}	Korvattu {}
+Restored the backup of {}.	Varmuuskopio {} palautettiin.
+Import PS4 Save	Tuo PS4-tallennus
+The save is imported.	Tallennus on tuotu.
+There is no PS4 save in that folder.	Siinä kansiossa ei ole PS4-tallennusta.
+The save can't be copied. {}	Tallennusta ei voi kopioida. {}
+That backup is gone.	Se varmuuskopio on kadonnut.
+The backup can't be read. {}	Varmuuskopiota ei voi lukea. {}
+The save is in use. Nothing was changed. {}	Tallennus varattu. Ei muutettu. {}
+The backup can't be put back. Nothing was changed. {}	Varmuuskopiota ei voi palauttaa. Mitään ei muutettu. {}
+The saves can't be copied there. {}	Tallennuksia ei voi kopioida sinne. {}
+Settings and saves are taken over from {}.	Asetukset ja tallennukset on otettu kansiosta {}.
+The version before can't be taken over. {}	Edellistä versiota ei voi ottaa käyttöön. {}
+The settings can't be read. {}	Asetuksia ei voi lukea. {}
+The settings can't be read now.	Asetuksia ei voi nyt lukea.
+The settings can't be written. {}	Asetuksia ei voi kirjoittaa. {}
+Put all settings back to default?	Palautetaanko kaikki asetukset oletuksiin?
+All settings are back to default.	Kaikki asetukset on palautettu oletuksiin.
+Remove the port from this PC? The game's files stay.	Poistetaanko portti tältä PC-koneelta? Pelin tiedostot säilyvät.
+Delete saves too	Poista myös tallennukset
+The port is removed.	Portti on poistettu.
+The port is removed. Delete what is left by hand. {}	Portti on poistettu. Poista loput käsin. {}
+There are no logs yet.	Lokeja ei ole vielä.
+# The game's files
+Choose your game folder, CUSA03627 or CUSA03745.	Valitse pelikansio, CUSA03627 tai CUSA03745.
+There are no game files in {}.	Kansiossa {} ei ole pelin tiedostoja.
+{} is missing.	{} puuttuu.
+{} is missing or damaged.	{} puuttuu tai on vioittunut.
+{} is damaged.	{} on vioittunut.
+{} is incomplete. Copy it again.	{} on vajaa. Kopioi se uudelleen.
+{} is still encrypted. The port needs decrypted files.	{} on yhä salattu. Portti tarvitsee puretut tiedostot.
+{} holds {}. The port needs {} or {}.	{} sisältää version {}. Portti vaatii version {} tai {}.
+{} is version {}. The port needs {}.	{} on versio {}. Portti vaatii version {}.
+There is no language file in {}, such as {}.	Kansiosta {} puuttuu kielitiedosto, kuten {}.
+The game folder holds only the update. Choose version {} there.	Pelikansiossa on vain päivitys. Valitse sinne versio {}.
+The game folder holds the update already. Leave the update folder empty.	Pelikansiossa on jo päivitys. Jätä päivityskansio tyhjäksi.
+The update {} is missing. Choose its folder too.	Päivitys {} puuttuu. Valitse myös sen kansio.
+The update folder holds the game. Choose the update {} there.	Päivityskansiossa on peli. Valitse sinne päivitys {}.
+The update is for {}. The game is {}.	Päivitys on versiolle {}. Peli on {}.
+# How the game ended
+The game is running.	Peli on käynnissä.
+The game can't be started. {}	Peliä ei voi käynnistää. {}
+The game didn't end properly last time. Safe Mode may help.	Peli ei sulkeutunut viimeksi kunnolla. Vikasietotila voi auttaa.
+The game couldn't start. A current graphics driver may help.	Peli ei käynnistynyt. Ajantasainen näytönohjaimen ajuri voi auttaa.
+No graphics card here can draw the game. A current driver may help.	Mikään tämän koneen näytönohjain ei voi piirtää peliä. Ajantasainen ajuri voi auttaa.
+The game was started in a way it doesn't know.	Peli käynnistettiin tavalla, jota se ei tunne.
+The game's files aren't right.	Pelin tiedostot eivät ole kunnossa.
+Another program is in the way of the game. Close overlays and try again.	Toinen ohjelma häiritsee peliä. Sulje peittokuvat ja yritä uudelleen.
+The game doesn't run under Wine or Proton yet.	Peli ei vielä toimi Winessä tai Protonissa.
+The game is already running.	Peli on jo käynnissä.
+The game can't write to its folder. Move it to another one.	Peli ei voi kirjoittaa kansioonsa. Siirrä se toiseen.
+Another program is using your save. Close it and start the game again.	Toinen ohjelma käyttää tallennustasi. Sulje se ja käynnistä peli uudelleen.
+The PC ran out of memory. Close other programs and try again.	PC-koneelta loppui muisti. Sulje muita ohjelmia ja yritä uudelleen.
+This PC's processor is too old for the game.	Tämän PC-koneen suoritin on liian vanha peliin.
+The graphics card stopped answering. A current driver may help.	Näytönohjain lakkasi vastaamasta. Ajantasainen ajuri voi auttaa.
+The game stopped because of a fault.	Peli pysähtyi vian takia.
+The logs show what happened.	Lokeista näkee, mitä tapahtui.
+Another program was drawing over it. Start the game without such overlays from now on?	Toinen ohjelma piirsi sen päälle. Käynnistetäänkö peli tästä lähtien ilman tällaisia peittokuvia?
+Turn Off Overlays	Poista peittokuvat käytöstä
+# Updates and downloads
+Version {} is out.	Versio {} on julkaistu.
+Downloading version {}, {} %	Ladataan versiota {}, {} %
+Installing...	Asennetaan...
+Version {} is installed.	Versio {} on asennettu.
+The update was interrupted. The old version is back.	Päivitys keskeytyi. Vanha versio on palautettu.
+The new version didn't start. The old one is back.	Uusi versio ei käynnistynyt. Vanha on palautettu.
+Close the game first.	Sulje ensin peli.
+The download stopped. {}	Lataus pysähtyi. {}
+The download isn't right. Nothing was changed.	Lataus ei ole kunnollinen. Mitään ei muutettu.
+The folder can't be written to. {}	Kansioon ei voi kirjoittaa. {}
+The disk can't take the update. {}	Levy ei ota päivitystä vastaan. {}
+Download	Lataa
+Download DLSS from NVIDIA? By doing so you accept NVIDIA's license.	Ladataanko DLSS NVIDIAlta? Samalla hyväksyt NVIDIAn lisenssin.
+License	Lisenssi
+Downloading DLSS, {} %	Ladataan DLSS, {} %
+DLSS is ready.	DLSS on valmis.

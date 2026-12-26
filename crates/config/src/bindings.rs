@@ -1,10 +1,11 @@
-//! Keyboard and mouse bindings (`input.txt` in the user folder): every
-//! DualShock 4 button and stick direction can be driven by keys and mouse
-//! inputs (the launcher edits two per control; the file takes any number),
-//! plus the mouse-look settings. Unknown names and bad values are reported
-//! and leave that line's control at its default.
+//! What every key, mouse button and controller button does (`input.txt` in the user folder): every DualShock 4 button and stick
+//! direction can be driven by keys and mouse inputs (the launcher edits two per control, the file takes any number). The mouse's own
+//! settings stand in the same file and in the table (`table`, `values`); here they are only read. Unknown names and bad values are
+//! reported and leave that line's control at its default.
 
+use crate::Values;
 use crate::kv::{KvFile, split_line, strip_comment};
+use crate::table;
 use std::path::Path;
 
 pub const BTN_L3: u32 = 0x2;
@@ -62,64 +63,85 @@ pub struct ControlInfo {
     /// The name in input.txt.
     pub name: &'static str,
     pub control: Control,
-    /// For the launcher.
+    /// As the launcher and the game's page call it.
     pub label: &'static str,
-    pub group: &'static str,
 }
 
-const fn ci(name: &'static str, control: Control, label: &'static str, group: &'static str) -> ControlInfo {
-    ControlInfo { name, control, label, group }
+const fn ci(name: &'static str, control: Control, label: &'static str) -> ControlInfo {
+    ControlInfo { name, control, label }
 }
 
-/// Every bindable control, in the launcher's order. (Action names from the
-/// game's Controls page; the others by their DualShock 4 names.)
+/// Every bindable control, in the order it is shown. (What it does in the game, by the game's Controls page; the others by their
+/// DualShock 4 names.)
 pub const CONTROLS: &[ControlInfo] = &[
-    ci("ls_up", Control::Stick(Stick::LUp), "Move forward", "Movement"),
-    ci("ls_down", Control::Stick(Stick::LDown), "Move back", "Movement"),
-    ci("ls_left", Control::Stick(Stick::LLeft), "Move left", "Movement"),
-    ci("ls_right", Control::Stick(Stick::LRight), "Move right", "Movement"),
-    ci("walk", Control::Walk, "Walk (hold)", "Movement"),
-    ci("triangle", Control::Button(BTN_TRIANGLE), "Jump (Triangle)", "Actions"),
-    ci("circle", Control::Button(BTN_CIRCLE), "Pick up / grab (Circle)", "Actions"),
-    ci("cross", Control::Button(BTN_CROSS), "Crouch / confirm (Cross)", "Actions"),
-    ci("square", Control::Button(BTN_SQUARE), "Tackle / throw (Square)", "Actions"),
-    ci("r1", Control::Button(BTN_R1), "R1", "Actions"),
-    ci("l1", Control::Button(BTN_L1), "L1", "Actions"),
-    ci("r2", Control::Button(BTN_R2), "R2", "Actions"),
-    ci("l2", Control::Button(BTN_L2), "L2", "Actions"),
-    ci("r3", Control::Button(BTN_R3), "R3 (right stick click)", "Actions"),
-    ci("l3", Control::Button(BTN_L3), "L3 (left stick click)", "Actions"),
-    ci("up", Control::Button(BTN_UP), "D-pad up", "D-pad"),
-    ci("down", Control::Button(BTN_DOWN), "D-pad down", "D-pad"),
-    ci("left", Control::Button(BTN_LEFT), "D-pad left", "D-pad"),
-    ci("right", Control::Button(BTN_RIGHT), "D-pad right", "D-pad"),
-    ci("rs_up", Control::Stick(Stick::RUp), "Camera up", "Camera"),
-    ci("rs_down", Control::Stick(Stick::RDown), "Camera down", "Camera"),
-    ci("rs_left", Control::Stick(Stick::RLeft), "Camera left", "Camera"),
-    ci("rs_right", Control::Stick(Stick::RRight), "Camera right", "Camera"),
-    ci("pause_back", Control::PauseBack, "Pause / back", "Menus"),
-    ci("options", Control::Button(BTN_OPTIONS), "Options (pause menu)", "Menus"),
-    ci("touchpad", Control::Button(BTN_TOUCHPAD), "Touchpad", "Menus"),
+    ci("ls_up", Control::Stick(Stick::LUp), "Move Forward"),
+    ci("ls_down", Control::Stick(Stick::LDown), "Move Back"),
+    ci("ls_left", Control::Stick(Stick::LLeft), "Move Left"),
+    ci("ls_right", Control::Stick(Stick::LRight), "Move Right"),
+    ci("walk", Control::Walk, "Walk (Hold)"),
+    ci("triangle", Control::Button(BTN_TRIANGLE), "Jump (Triangle)"),
+    ci("circle", Control::Button(BTN_CIRCLE), "Grab (Circle)"),
+    ci("cross", Control::Button(BTN_CROSS), "Crouch (Cross)"),
+    ci("square", Control::Button(BTN_SQUARE), "Throw (Square)"),
+    ci("r1", Control::Button(BTN_R1), "R1"),
+    ci("l1", Control::Button(BTN_L1), "L1"),
+    ci("r2", Control::Button(BTN_R2), "R2"),
+    ci("l2", Control::Button(BTN_L2), "L2"),
+    ci("r3", Control::Button(BTN_R3), "R3"),
+    ci("l3", Control::Button(BTN_L3), "L3"),
+    ci("up", Control::Button(BTN_UP), "D-pad Up"),
+    ci("down", Control::Button(BTN_DOWN), "D-pad Down"),
+    ci("left", Control::Button(BTN_LEFT), "D-pad Left"),
+    ci("right", Control::Button(BTN_RIGHT), "D-pad Right"),
+    ci("rs_up", Control::Stick(Stick::RUp), "Camera Up"),
+    ci("rs_down", Control::Stick(Stick::RDown), "Camera Down"),
+    ci("rs_left", Control::Stick(Stick::RLeft), "Camera Left"),
+    ci("rs_right", Control::Stick(Stick::RRight), "Camera Right"),
+    ci("pause_back", Control::PauseBack, "Pause / Back"),
+    ci("options", Control::Button(BTN_OPTIONS), "Options"),
+    ci("touchpad", Control::Button(BTN_TOUCHPAD), "Touchpad"),
 ];
 
-/// The commented file written on first use (also the defaults).
-pub const DEFAULTS: &str = "\
-# The Last Guardian (tlg): keyboard and mouse settings. The launcher's
-# Controls page edits this file. Changes apply at the next start. Delete the
-# file for defaults.
+/// The controller's buttons: the game's, and what of a controller gives it at first, by the places of an Xbox controller.
+/// **Prepared**: the file is read and kept, but the game's side doesn't use it yet and nobody is shown it. Whoever teaches the game
+/// sets `PADS_LATER` to false (as for another port, `config/bindings.rs`, whose names these are).
+pub const PADS: &[(&str, &str)] = &[
+    ("cross", "A"),
+    ("circle", "B"),
+    ("square", "X"),
+    ("triangle", "Y"),
+    ("l1", "LB"),
+    ("r1", "RB"),
+    ("l2", "LT"),
+    ("r2", "RT"),
+    ("l3", "LS"),
+    ("r3", "RS"),
+    ("options", "Start"),
+    ("touchpad", "Touchpad, Back"),
+    ("up", "DpadUp"),
+    ("down", "DpadDown"),
+    ("left", "DpadLeft"),
+    ("right", "DpadRight"),
+];
+pub const PADS_LATER: bool = true;
+/// The inputs of a controller, by the names the file uses (LT and RT are its triggers), in SDL's order of buttons as the launcher
+/// catches them.
+pub const PAD_NAMES: [&str; 22] = [
+    "A", "B", "X", "Y", "LB", "RB", "LS", "RS", "Start", "Back", "DpadUp", "DpadDown", "DpadLeft", "DpadRight", "Touchpad", "Share", "Paddle1", "Paddle2", "Paddle3", "Paddle4", "LT", "RT",
+];
+
+/// The keys at first, as the file made at first has them.
+const KEYS: &str = "\
+# The Last Guardian, keys and mouse. The launcher and the game's menu change these too.
+# Changes made here count from the next start. Delete the file for defaults.
 #
-# Bindings: <control> = <input>[, <input>...], or none. Controls are the
-# DualShock 4's: cross circle square triangle up down left right (d-pad) l1
-# r1 l2 r2 l3 r3 options touchpad, stick directions ls_up ls_down ls_left
-# ls_right rs_up rs_down rs_left rs_right, walk (half speed while held) and
-# pause_back (Options while playing, Circle in menus).
-# Inputs: A-Z, 0-9, F1-F24, Space, Enter, Escape, Tab, Backspace, Shift,
-# LShift, RShift, Ctrl, LCtrl, RCtrl, Alt, LAlt, RAlt, Up, Down, Left, Right,
-# Insert, Delete, Home, End, PageUp, PageDown, Numpad0-Numpad9, Minus, Equals,
-# LBracket, RBracket, Semicolon, Quote, Comma, Period, Slash, Backslash,
-# Grave, CapsLock, vkXX (a virtual-key code in hex). Mouse: MouseLeft,
-# MouseRight, MouseMiddle, Mouse4, Mouse5, WheelUp, WheelDown (while the
-# mouse is captured).
+# <control> = <input>, <input>, ... or none. Controls are the DualShock 4's, cross circle square triangle up down left right (d-pad)
+# l1 r1 l2 r2 l3 r3 options touchpad, the sticks' directions ls_up ls_down ls_left ls_right rs_up rs_down rs_left rs_right,
+# walk (half speed while held) and pause_back (Options while playing, Circle in menus).
+# Inputs are A-Z, 0-9, F1-F24, Space, Enter, Escape, Tab, Backspace, Shift, LShift, RShift, Ctrl, LCtrl, RCtrl, Alt, LAlt, RAlt,
+# Up, Down, Left, Right, Insert, Delete, Home, End, PageUp, PageDown, Numpad0-Numpad9, Minus, Equals, LBracket, RBracket, Semicolon,
+# Quote, Comma, Period, Slash, Backslash, Grave, CapsLock, vkXX (a key's number in hex), MouseLeft, MouseRight, MouseMiddle, Mouse4,
+# Mouse5, WheelUp and WheelDown.
 
 ls_up = W
 ls_down = S
@@ -147,22 +169,12 @@ rs_right = L
 pause_back = Escape
 options = Tab
 touchpad = T
-
-# Mouse: a click in the window captures the mouse. release_mouse (or leaving
-# the window) frees it. Mouse look turns the game camera by the raw motion
-# (no acceleration, smoothing or dead zone). Sensitivity 1.0 is 0.04 degrees
-# per count, for x and y separately.
-mouse_look = on
-mouse_sensitivity_x = 1.0
-mouse_sensitivity_y = 1.0
-mouse_invert_x = off
-mouse_invert_y = off
-release_mouse = F1
-# In menus, cutscenes and loading screens the left button selects (Cross),
-# the right button goes back (Circle) and the wheel moves the selection,
-# whatever the bindings above.
-menu_mouse = on
 ";
+
+/// The file as it is made at first: the keys, and the mouse's settings out of the table.
+pub fn first_file() -> String {
+    format!("{KEYS}\n{}", crate::values::commented(true))
+}
 
 /// Named keys: (name, virtual-key code). The first name of a code is the
 /// one written back.
@@ -279,33 +291,36 @@ pub fn input_name(i: Input) -> String {
     }
 }
 
-/// How the launcher shows an input.
+/// How an input reads on the launcher's and the game's page. (`words` has these in every language.)
 pub fn input_label(i: Input) -> String {
-    let n = input_name(i);
-    let fixed = [
-        ("LShift", "Left Shift"),
-        ("RShift", "Right Shift"),
-        ("LCtrl", "Left Ctrl"),
-        ("RCtrl", "Right Ctrl"),
-        ("LAlt", "Left Alt"),
-        ("RAlt", "Right Alt"),
-        ("MouseLeft", "Left mouse button"),
-        ("MouseRight", "Right mouse button"),
-        ("MouseMiddle", "Middle mouse button"),
-        ("Mouse4", "Mouse button 4"),
-        ("Mouse5", "Mouse button 5"),
-        ("WheelUp", "Wheel up"),
-        ("WheelDown", "Wheel down"),
-        ("PageUp", "Page Up"),
-        ("PageDown", "Page Down"),
-        ("CapsLock", "Caps Lock"),
-        ("Up", "Up arrow"),
-        ("Down", "Down arrow"),
-        ("Left", "Left arrow"),
-        ("Right", "Right arrow"),
-        ("Grave", "` (grave)"),
-    ];
-    fixed.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string()).unwrap_or(n)
+    match i {
+        Input::Mouse(0) => "Left Mouse".into(),
+        Input::Mouse(1) => "Right Mouse".into(),
+        Input::Mouse(2) => "Middle Mouse".into(),
+        Input::Mouse(b) => format!("Mouse {}", b + 1),
+        Input::WheelUp => "Wheel Up".into(),
+        Input::WheelDown => "Wheel Down".into(),
+        Input::Key(k) => {
+            let n = key_name(k);
+            let fixed = [
+                ("LShift", "Left Shift"),
+                ("RShift", "Right Shift"),
+                ("LCtrl", "Left Ctrl"),
+                ("RCtrl", "Right Ctrl"),
+                ("LAlt", "Left Alt"),
+                ("RAlt", "Right Alt"),
+                ("PageUp", "Page Up"),
+                ("PageDown", "Page Down"),
+                ("CapsLock", "Caps Lock"),
+                ("Up", "Up Arrow"),
+                ("Down", "Down Arrow"),
+                ("Left", "Left Arrow"),
+                ("Right", "Right Arrow"),
+                ("Grave", "`"),
+            ];
+            fixed.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string()).unwrap_or(n)
+        }
+    }
 }
 
 pub fn control_info(c: Control) -> Option<&'static ControlInfo> {
@@ -316,6 +331,9 @@ pub fn control_info(c: Control) -> Option<&'static ControlInfo> {
 pub struct Bindings {
     /// Every control of CONTROLS, in that order, with its inputs.
     pub map: Vec<(Control, Vec<Input>)>,
+    /// Every button of PADS, in that order, with what of a controller gives it (places in PAD_NAMES).
+    pub pads: Vec<(&'static str, Vec<u8>)>,
+    // The mouse's settings, as the table has them.
     pub mouse_look: bool,
     pub sensitivity_x: f32,
     pub sensitivity_y: f32,
@@ -325,110 +343,74 @@ pub struct Bindings {
     pub menu_mouse: bool,
 }
 
-fn flag(v: &str) -> Option<bool> {
-    match v.to_ascii_lowercase().as_str() {
-        "on" | "true" | "yes" | "1" => Some(true),
-        "off" | "false" | "no" | "0" => Some(false),
-        _ => None,
-    }
-}
-
-fn on_off(b: bool) -> &'static str {
-    if b { "on" } else { "off" }
-}
-
 impl Default for Bindings {
     fn default() -> Self {
-        Bindings::parse(DEFAULTS, None).0
+        let mut b = Bindings { map: CONTROLS.iter().map(|c| (c.control, Vec::new())).collect(), pads: PADS.iter().map(|p| (p.0, pad_inputs(p.1).unwrap_or_default())).collect(), mouse_look: true, sensitivity_x: 1.0, sensitivity_y: 1.0, invert_x: false, invert_y: false, release_key: 0x70, menu_mouse: true };
+        b.lines(KEYS);
+        b.mouse(&Values::default());
+        b
     }
+}
+
+/// A controller's inputs by their names, or the name that isn't one.
+fn pad_inputs(v: &str) -> Result<Vec<u8>, String> {
+    v.split(',').map(str::trim).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("none")).map(|n| PAD_NAMES.iter().position(|p| p.eq_ignore_ascii_case(n)).map(|i| i as u8).ok_or_else(|| n.to_string())).collect()
 }
 
 impl Bindings {
-    /// The bindings of a file's text over `base` (the defaults if None): a
-    /// binding line replaces that control's inputs. Returns a message per
-    /// line that could not be used.
-    pub fn parse(text: &str, base: Option<&Bindings>) -> (Bindings, Vec<String>) {
-        let mut b = match base {
-            Some(b) => b.clone(),
-            None => Bindings {
-                map: CONTROLS.iter().map(|c| (c.control, Vec::new())).collect(),
-                mouse_look: true,
-                sensitivity_x: 1.0,
-                sensitivity_y: 1.0,
-                invert_x: false,
-                invert_y: false,
-                release_key: 0x70,
-                menu_mouse: true,
-            },
-        };
-        let mut errs = Vec::new();
-        for raw in text.lines() {
-            let Some((k, v)) = split_line(raw) else { continue };
-            let v = strip_comment(v);
-            let line = raw.trim();
-            let sens = |v: &str| v.parse::<f32>().ok().filter(|x| x.is_finite() && *x > 0.0 && *x <= 100.0);
-            match k.as_str() {
-                "mouse_look" | "mouse_invert_x" | "mouse_invert_y" | "menu_mouse" => match flag(v) {
-                    Some(f) => match k.as_str() {
-                        "mouse_look" => b.mouse_look = f,
-                        "mouse_invert_x" => b.invert_x = f,
-                        "mouse_invert_y" => b.invert_y = f,
-                        _ => b.menu_mouse = f,
-                    },
-                    None => errs.push(format!("input.txt: '{line}': want on or off")),
-                },
-                // (The single setting of earlier versions sets both axes.)
-                "mouse_sensitivity" | "mouse_sensitivity_x" | "mouse_sensitivity_y" => match sens(v) {
-                    Some(x) => {
-                        if k != "mouse_sensitivity_y" {
-                            b.sensitivity_x = x;
-                        }
-                        if k != "mouse_sensitivity_x" {
-                            b.sensitivity_y = x;
-                        }
-                    }
-                    None => errs.push(format!("input.txt: '{line}': want a number above 0 (up to 100)")),
-                },
-                "release_mouse" => match key_code(v) {
-                    Some(c) => b.release_key = c,
-                    None => errs.push(format!("input.txt: '{line}': unknown key '{v}'")),
-                },
-                _ => {
-                    let Some(info) = CONTROLS.iter().find(|c| c.name == k) else {
-                        errs.push(format!("input.txt: '{line}': unknown control '{k}'"));
-                        continue;
-                    };
-                    let mut inputs = Vec::new();
-                    let mut ok = true;
-                    if !v.eq_ignore_ascii_case("none") {
-                        for name in v.split(',').map(str::trim).filter(|n| !n.is_empty()) {
-                            match parse_input(name) {
-                                Some(i) if !inputs.contains(&i) => inputs.push(i),
-                                Some(_) => {}
-                                None => {
-                                    errs.push(format!("input.txt: '{line}': unknown input '{name}'"));
-                                    ok = false;
-                                }
-                            }
-                        }
-                    }
-                    if ok {
-                        if let Some(e) = b.map.iter_mut().find(|(c, _)| *c == info.control) {
-                            e.1 = inputs;
-                        }
-                    }
-                }
-            }
-        }
+    /// The bindings of a file's text over those at first (a line replaces that control's inputs), and a message per line that could
+    /// not be used.
+    pub fn parse(text: &str) -> (Bindings, Vec<String>) {
+        let mut b = Bindings::default();
+        let errs = b.lines(text);
+        b.mouse(&Values::parse("", text).0);
         (b, errs)
     }
 
+    /// The mouse's settings as these values have them.
+    pub fn mouse(&mut self, v: &Values) {
+        let speed = |k: &str| v.get(k).parse().unwrap_or(1.0);
+        (self.mouse_look, self.menu_mouse) = (v.on("mouse_look"), v.on("menu_mouse"));
+        (self.sensitivity_x, self.sensitivity_y) = (speed("mouse_sensitivity_x"), speed("mouse_sensitivity_y"));
+        (self.invert_x, self.invert_y) = (v.on("mouse_invert_x"), v.on("mouse_invert_y"));
+        self.release_key = key_code(&v.get("release_mouse")).unwrap_or(0x70);
+    }
+
+    fn lines(&mut self, text: &str) -> Vec<String> {
+        let mut errs = Vec::new();
+        for raw in text.lines() {
+            let Some((k, v)) = split_line(raw) else { continue };
+            let (v, line) = (strip_comment(v), raw.trim());
+            if let Some(d) = table::def(if k == "mouse_sensitivity" { "mouse_sensitivity_x" } else { &k }).filter(|d| d.input) {
+                if let Err(e) = table::normalize(d, v) {
+                    errs.push(format!("input.txt: {e}"));
+                }
+                continue;
+            }
+            if let Some(p) = k.strip_prefix("pad_").and_then(|n| self.pads.iter_mut().find(|p| p.0 == n)) {
+                match pad_inputs(v) {
+                    Ok(l) => p.1 = l,
+                    Err(n) => errs.push(format!("input.txt: '{line}': unknown input '{n}'")),
+                }
+                continue;
+            }
+            let Some(info) = CONTROLS.iter().find(|c| c.name == k) else {
+                errs.push(format!("input.txt: '{line}': unknown control '{k}'"));
+                continue;
+            };
+            match inputs_of(v) {
+                Ok(l) => self.map.iter_mut().filter(|(c, _)| *c == info.control).for_each(|e| e.1 = l.clone()),
+                Err(n) => errs.push(format!("input.txt: '{line}': unknown input '{n}'")),
+            }
+        }
+        errs
+    }
+
     pub fn load(path: &Path) -> (Bindings, Vec<String>) {
-        let defaults = Bindings::default();
         match files::read(path) {
-            Ok(Some(t)) => Bindings::parse(&t, Some(&defaults)),
-            Ok(None) => (defaults, Vec::new()),
-            Err(e) => (defaults, vec![format!("{}: {e}", path.display())]),
+            Ok(Some(t)) => Bindings::parse(&t),
+            Ok(None) => (Bindings::default(), Vec::new()),
+            Err(e) => (Bindings::default(), vec![format!("{}: {e}", path.display())]),
         }
     }
 
@@ -488,33 +470,56 @@ impl Bindings {
         out
     }
 
-    /// Writes every binding and mouse setting into `f` (other lines kept).
+    /// Writes the bindings that are others than the file's into `f`; every other line stays as it is.
     pub fn store(&self, f: &mut KvFile) {
-        for info in CONTROLS {
-            let v = self.inputs(info.control);
-            let text = if v.is_empty() { "none".to_string() } else { v.iter().map(|&i| input_name(i)).collect::<Vec<_>>().join(", ") };
-            f.set(info.name, &text);
+        let was = Bindings::parse(&f.text()).0;
+        let line = |v: Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
+        for info in CONTROLS.iter().filter(|i| was.inputs(i.control) != self.inputs(i.control)) {
+            f.put(info.name, &line(self.inputs(info.control).iter().map(|&i| input_name(i)).collect()), true);
         }
-        f.set("mouse_look", on_off(self.mouse_look));
-        f.remove("mouse_sensitivity");
-        f.set("mouse_sensitivity_x", &format!("{}", self.sensitivity_x));
-        f.set("mouse_sensitivity_y", &format!("{}", self.sensitivity_y));
-        f.set("mouse_invert_x", on_off(self.invert_x));
-        f.set("mouse_invert_y", on_off(self.invert_y));
-        f.set("release_mouse", &key_name(self.release_key));
-        f.set("menu_mouse", on_off(self.menu_mouse));
+        for (p, l) in self.pads.iter().filter(|p| !was.pads.contains(p)) {
+            f.put(&format!("pad_{p}"), &line(l.iter().map(|&i| PAD_NAMES[i as usize].to_string()).collect()), true);
+        }
     }
 
-    /// Saves into `path`, keeping the file's comments (the commented
-    /// defaults for a new file).
+    /// Saves them into `path`, keeping the file's other lines (a new file gets its remarks). The mouse's settings are `Values`' to write.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let mut f = KvFile::load(path)?;
         if f.entries().next().is_none() {
-            f = KvFile::parse(DEFAULTS);
+            f = KvFile::parse(&first_file());
         }
         self.store(&mut f);
         f.save(path)
     }
+
+    /// Every key and button as at first; the mouse's settings stay.
+    pub fn reset(&mut self) {
+        let b = Bindings::default();
+        (self.map, self.pads) = (b.map, b.pads);
+    }
+
+    /// What of a controller gives a button of the game's (`cross`).
+    pub fn pad(&self, button: &str) -> &[u8] {
+        self.pads.iter().find(|p| p.0 == button).map_or(&[], |p| p.1.as_slice())
+    }
+    /// A button of the game's gets one of a controller's inputs, which leaves the buttons it was on.
+    pub fn set_pad(&mut self, button: &str, input: Option<u8>) {
+        for p in &mut self.pads {
+            if p.0 == button { p.1 = input.into_iter().collect() } else { p.1.retain(|i| Some(*i) != input) }
+        }
+    }
+}
+
+/// The inputs of a line, or the name that isn't one.
+fn inputs_of(v: &str) -> Result<Vec<Input>, String> {
+    let mut l = Vec::new();
+    for n in v.split(',').map(str::trim).filter(|n| !n.is_empty() && !v.eq_ignore_ascii_case("none")) {
+        let i = parse_input(n).ok_or_else(|| n.to_string())?;
+        if !l.contains(&i) {
+            l.push(i);
+        }
+    }
+    Ok(l)
 }
 
 #[cfg(test)]
@@ -522,11 +527,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_parse_cleanly() {
-        let (b, errs) = Bindings::parse(DEFAULTS, None);
+    fn the_first_keys_are_whole() {
+        let (b, errs) = Bindings::parse(&first_file());
         assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(b.map.len(), CONTROLS.len());
-        assert!(b.map.iter().all(|(_, v)| !v.is_empty() && v.len() <= 2), "every control has one or two default inputs");
+        assert_eq!((b.map.len(), &b), (CONTROLS.len(), &Bindings::default()));
+        assert!(b.map.iter().all(|(_, v)| !v.is_empty() && v.len() <= 2), "every control has one or two inputs at first");
+        assert!(b.pads.iter().all(|p| !p.1.is_empty() && CONTROLS.iter().any(|c| c.name == p.0)));
         assert_eq!(b.inputs(Control::Button(BTN_TRIANGLE)), &[Input::Key(0x20)]);
         assert_eq!(b.inputs(Control::Button(BTN_CIRCLE)), &[Input::Key(b'E'), Input::Mouse(0)]);
         assert!(b.mouse_look && b.menu_mouse);
@@ -535,47 +541,44 @@ mod tests {
     }
 
     #[test]
-    fn user_lines_override_defaults() {
+    fn a_players_lines_count_over_the_first_ones() {
         let d = Bindings::default();
-        let (b, errs) = Bindings::parse("triangle = Space, MouseRight\ncircle = none\nmouse_sensitivity = 2.5 # faster\nmouse_sensitivity_y = 0.5\nmouse_invert_y = on\njump = Space\ncross = Hyper\n", Some(&d));
-        assert_eq!(errs.len(), 2, "{errs:?}");
+        let (b, errs) = Bindings::parse("triangle = Space, MouseRight\ncircle = none\nmouse_sensitivity = 2.5 # faster\nmouse_sensitivity_y = 0.5\nmouse_invert_y = on\njump = Space\ncross = Hyper\npad_cross = B\npad_l1 = Z\nmouse_look = maybe\n");
+        assert_eq!(errs.len(), 4, "{errs:?}");
         assert_eq!(b.inputs(Control::Button(BTN_TRIANGLE)), &[Input::Key(0x20), Input::Mouse(1)]);
         assert!(b.inputs(Control::Button(BTN_CIRCLE)).is_empty());
-        // (A bad line keeps the control's previous inputs.)
+        // (A bad line keeps the control's inputs.)
         assert_eq!(b.inputs(Control::Button(BTN_CROSS)), d.inputs(Control::Button(BTN_CROSS)));
+        assert_eq!((b.pad("cross"), b.pad("l1")), (&[1u8][..], d.pad("l1")));
         assert_eq!((b.sensitivity_x, b.sensitivity_y), (2.5, 0.5));
-        assert!(b.invert_y && !b.invert_x);
-        let c = b.conflicts();
-        assert_eq!(c, vec![(Input::Mouse(1), vec![Control::Button(BTN_TRIANGLE), Control::Button(BTN_SQUARE)])]);
+        assert!(b.invert_y && !b.invert_x && b.mouse_look);
+        assert_eq!(b.conflicts(), vec![(Input::Mouse(1), vec![Control::Button(BTN_TRIANGLE), Control::Button(BTN_SQUARE)])]);
     }
 
     #[test]
-    fn slots_and_store_round_trip() {
-        let mut b = Bindings::default();
+    fn slots_change_and_only_their_lines() {
+        let own = "# mine\r\nmouse_sensitivity = 3\r\ncircle=E,MouseLeft # both\r\ntriangle = Space # jump\r\n";
+        let mut b = Bindings::parse(own).0;
         let jump = Control::Button(BTN_TRIANGLE);
         b.set_slot(jump, 1, Some(Input::WheelUp));
         assert_eq!(b.inputs(jump), &[Input::Key(0x20), Input::WheelUp]);
-        b.set_slot(jump, 0, Some(Input::Key(0x5B)));
-        assert_eq!(b.inputs(jump), &[Input::Key(0x5B), Input::WheelUp]);
-        b.set_slot(Control::Button(BTN_SQUARE), 0, Some(Input::Key(0x5B)));
-        assert_eq!(b.bound_to(Input::Key(0x5B)).len(), 2);
-        b.unbind_elsewhere(Input::Key(0x5B), jump);
-        assert_eq!(b.bound_to(Input::Key(0x5B)), vec![jump]);
+        b.set_slot(Control::Button(BTN_SQUARE), 0, Some(Input::WheelUp));
+        assert_eq!(b.bound_to(Input::WheelUp).len(), 2);
+        b.unbind_elsewhere(Input::WheelUp, jump);
+        assert_eq!(b.bound_to(Input::WheelUp), vec![jump]);
         b.set_slot(jump, 0, None);
-        assert_eq!(b.inputs(jump), &[Input::WheelUp]);
-        b.sensitivity_x = 1.75;
-        b.release_key = 0x7A;
-        let mut f = KvFile::parse("# mine\nmouse_sensitivity = 3\ncircle = E\n");
+        b.set_pad("cross", Some(1));
+        assert_eq!((b.pad("cross"), b.pad("circle")), (&[1u8][..], &[][..]));
+        let mut f = KvFile::parse(own);
         b.store(&mut f);
-        assert!(f.text().starts_with("# mine\r\n"));
-        assert_eq!(f.get("mouse_sensitivity"), None);
-        let (back, errs) = Bindings::parse(&f.text(), None);
-        assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(back, b);
+        assert_eq!(f.text(), format!("{}square = MouseRight\r\npad_cross = B\r\npad_circle = none\r\n", own.replace("= Space #", "= WheelUp #")));
+        assert_eq!(Bindings::parse(&f.text()).0, b);
+        b.reset();
+        assert_eq!((&b.map, b.sensitivity_x), (&Bindings::default().map, 3.0));
     }
 
     #[test]
-    fn key_names_round_trip() {
+    fn keys_have_names_both_ways() {
         assert_eq!(key_code("a"), Some(b'A'));
         assert_eq!(key_code("F12"), Some(0x7B));
         assert_eq!(key_code("numpad5"), Some(0x65));
@@ -589,6 +592,6 @@ mod tests {
         for i in [Input::Mouse(0), Input::Mouse(4), Input::WheelUp, Input::WheelDown, Input::Key(0x20)] {
             assert_eq!(parse_input(&input_name(i)), Some(i));
         }
-        assert_eq!(input_label(Input::Key(0xA0)), "Left Shift");
+        assert_eq!((input_label(Input::Key(0xA0)), input_label(Input::Mouse(3))), ("Left Shift".into(), "Mouse 4".into()));
     }
 }

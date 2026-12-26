@@ -1,0 +1,397 @@
+# The port's own texts, as the word lists of the other languages have them on their left side (words.rs; a test holds them against this list, and tools/texts.py looks for texts that aren't in it).
+# Short, and without colons and semicolons, in every language. {} stands for what changes: a number, a name, a time, a folder.
+# Pages
+Game
+Display
+Graphics
+Effects
+Sound
+Controls
+Keys and Buttons
+Interface
+Saves
+Extras
+PC Settings
+Frame rate, resolution, screen and window.
+Anti-aliasing, upscaling, shadows and lighting.
+Blur, glow and other effects.
+Volume, speakers and audio device.
+Mouse, button prompts, keys and buttons.
+Language, menu size and intro logos.
+Where saves are kept.
+Cut content still in the game's files.
+A key or mouse button for every control.
+The trophies you have and those still to come.
+# Settings and what they are for
+Frame Rate Limit
+The most frames per second. The game keeps its speed.
+Enter a number from {} to {}.
+Stops tearing. Fast has less delay. Off has the least.
+Low Latency
+Starts each frame as late as possible for faster response.
+Frames In Between
+Draws more frames for smoother motion when the card has time.
+Resolution
+The size of the picture.
+Aspect Ratio
+A wider picture shows more to the sides.
+Window Mode
+Alt+Enter switches between a window and the whole screen.
+Monitor
+The screen the game is on.
+Fullscreen Resolution
+The screen's size in fullscreen.
+Refresh Rate
+The screen's rate in fullscreen.
+Window Size
+The size of the window.
+Image Shape
+How the picture fits a window of another shape.
+Window Scaling
+How the picture is enlarged to the window.
+Needs HDR turned on in the system.
+HDR Brightness
+How bright white is in HDR.
+Graphics Card
+The card that draws the game.
+Quality Preset
+Sets filtering, shadows and lighting together.
+Anti-Aliasing
+Smooths edges. DLSS, FSR and XeSS can also upscale.
+Download DLSS
+Upscaling
+DLSS, FSR and XeSS enlarge a smaller picture. Faster.
+Render Scale
+Lower is faster. Higher is smoother.
+Sharpening
+Makes the picture crisper.
+Shadow Quality
+How sharp shadows are. High needs more video memory.
+Texture Filtering
+Keeps textures sharp at an angle.
+Ambient Occlusion
+Soft shading in corners.
+Ray-Traced AO
+Truer shading in corners. Half Resolution is faster.
+Ray-Traced Shadows
+Truer shadows of the sun.
+This graphics card has no ray tracing.
+Field of View
+How much you see at once.
+Camera Distance
+How far the camera stays behind the boy.
+Motion Blur
+Blurs the picture when the camera turns quickly.
+Depth of Field
+Blurs what is out of focus.
+Bloom
+A glow around bright lights.
+Chromatic Aberration
+Colour fringes in light shafts.
+Vignette
+Darker corners of the picture.
+Reflections
+Reflections on water and wet surfaces.
+Volumetric Fog
+Fog that light shines through.
+Light Shafts
+Rays of light through mist and gaps.
+Volume
+How loud the whole game is.
+Speaker Setup
+Headphones needs Windows Sonic or Dolby Atmos.
+Audio Device
+The device that plays the sound.
+Mute in Background
+Mutes the game while another window is in front.
+Pause in Background
+Pauses the game while another window is in front.
+Mouse Look
+The mouse turns the camera.
+Mouse Sensitivity
+How fast the mouse turns the camera.
+Vertical Sensitivity
+How fast the mouse turns the camera up and down.
+Invert Mouse X
+Moving the mouse right looks left.
+Invert Mouse Y
+Moving the mouse forward looks down.
+Mouse in Menus
+Left selects, right goes back, the wheel moves.
+Mouse Pointer
+Point and click in the menus.
+Button Prompts
+The buttons the game shows. Automatic follows the last device used.
+Vibration
+How strongly the controller vibrates.
+Language
+The language of menus, subtitles and voices.
+Menu and HUD Size
+The size of menus, prompts and subtitles.
+HUD Width
+Where the HUD sits on wide screens.
+HUD Edge Distance
+How far the HUD stays from the screen's edges.
+Skip Intro Logos
+Starts at the title screen.
+Performance Overlay
+Shows the frame rate and more in the corner.
+Save Folder
+Save Backups
+How many backups to keep of each save.
+Trico's Drool
+Trico drools over the smell pots. Cut before release.
+Cut Narration
+Hints cut before release. They don't count for the hints trophy.
+E3 Slow Motion
+The jump at the collapsing bridge slows down as in the E3 demo.
+Trico Plays
+Trico now and then sniffs and paws the boy. Cut before release.
+Game Folder
+The folder of the game, version 01.00.
+Update Folder
+The folder of update 01.03. Empty if the game folder holds it.
+Overlays
+Other programs draw over the game. Off helps if one crashes it.
+Check for Updates
+Looks for a new version at every start.
+Free the Mouse
+The key that lets go of the mouse.
+# Values
+On
+Off
+Low
+High
+Max
+Small
+Full
+Fast
+Boost
+Smooth
+Sharp
+Custom
+Custom...
+{} (Custom)
+Automatic
+Default
+Documents
+Unlimited
+Display ({})
+Windowed
+Borderless
+Fullscreen
+Black Bars
+Stretch
+Same as Desktop
+Centred
+Full Width
+{} (Ultrawide)
+{} (Super Ultrawide)
+{} % (Supersampling)
+{} % (Native)
+{} % (Ultra Quality)
+{} % (Quality)
+{} % (Balanced)
+{} % (Performance)
+{} % (Ultra Performance)
+Game's Filter
+Half Resolution
+Full Resolution
+Keyboard & Mouse
+Stereo
+Headphones
+# Keys and buttons
+Move Forward
+Move Back
+Move Left
+Move Right
+Walk (Hold)
+Jump (Triangle)
+Grab (Circle)
+Crouch (Cross)
+Throw (Square)
+D-pad Up
+D-pad Down
+D-pad Left
+D-pad Right
+Camera Up
+Camera Down
+Camera Left
+Camera Right
+Pause / Back
+Options
+Touchpad
+Left Mouse
+Right Mouse
+Middle Mouse
+Mouse {}
+Wheel Up
+Wheel Down
+Up Arrow
+Down Arrow
+Left Arrow
+Right Arrow
+Space
+Enter
+Left Shift
+Right Shift
+Left Ctrl
+Right Ctrl
+Left Alt
+Right Alt
+Page Up
+Page Down
+Second Key
+Controller
+Clear
+Reset
+nothing
+Press the new key for {}. Escape keeps {}.
+Press the new button for {}. Escape keeps {}.
+Press the new key for {}. Backspace clears it, Escape keeps it.
+Select, then press a key or mouse button.
+{} is now {}.
+{} is now {}. {} has it no longer.
+{} can't be used. {} stays {}.
+All keys and buttons are back to default.
+# In the game's menu
+Back
+Yes
+No
+Trophies
+Quit Game
+Quit the game?
+Progress is kept up to the last checkpoint.
+Put this page back to default?
+Counts from the next start.
+That can't be changed right now.
+Choose Folder
+Another folder for saves. An empty one gets a copy of them.
+Open Folder
+Shows the save folder.
+Trophy Key
+Saved
+Paste
+Copy your PS4 trophy key and select this. With it the game names its trophies.
+Your PS4 trophy key names the trophies. Copy another one and select this to change it.
+The clipboard is empty. Copy the trophy key first.
+Trophy {}
+Trophy Earned
+Hidden Trophy
+Its name needs your PS4 trophy key.
+Earned
+Not Earned
+Platinum
+Gold
+Silver
+Bronze
+# The launcher
+Play
+Reset Settings
+Open Logs
+Join the Discord
+Uninstall
+Update
+Undo Update
+Choose...
+Open
+The game's files are fine.
+And {} more.
+Move Here
+The game lies in the folder of another version, {}. Deleting that deletes the game too.
+Move the game into this version's folder?
+Move
+The folder can't be moved. {}
+Your PS4 trophy key, 32 digits. With it the game names its trophies.
+That is no trophy key. One has 32 digits from 0 to F.
+The trophy key doesn't open this game's trophies.
+The game's files hold no trophies.
+The trophy key is saved.
+The trophy key can't be written. {}
+Safe Mode
+Starts once with default graphics and without overlays.
+Desktop Shortcut
+Start Menu Shortcut
+Menu Entry
+Cancel
+OK
+Close
+Restore
+No Backup
+Backup of {}
+Replaced {}
+Restored the backup of {}.
+Import PS4 Save
+The save is imported.
+There is no PS4 save in that folder.
+The save can't be copied. {}
+That backup is gone.
+The backup can't be read. {}
+The save is in use. Nothing was changed. {}
+The backup can't be put back. Nothing was changed. {}
+The saves can't be copied there. {}
+Settings and saves are taken over from {}.
+The version before can't be taken over. {}
+The settings can't be read. {}
+The settings can't be read now.
+The settings can't be written. {}
+Put all settings back to default?
+All settings are back to default.
+Remove the port from this PC? The game's files stay.
+Delete saves too
+The port is removed.
+The port is removed. Delete what is left by hand. {}
+There are no logs yet.
+# The game's files
+Choose your game folder, CUSA03627 or CUSA03745.
+There are no game files in {}.
+{} is missing.
+{} is missing or damaged.
+{} is damaged.
+{} is incomplete. Copy it again.
+{} is still encrypted. The port needs decrypted files.
+{} holds {}. The port needs {} or {}.
+{} is version {}. The port needs {}.
+There is no language file in {}, such as {}.
+The game folder holds only the update. Choose version {} there.
+The game folder holds the update already. Leave the update folder empty.
+The update {} is missing. Choose its folder too.
+The update folder holds the game. Choose the update {} there.
+The update is for {}. The game is {}.
+# How the game ended
+The game is running.
+The game can't be started. {}
+The game didn't end properly last time. Safe Mode may help.
+The game couldn't start. A current graphics driver may help.
+No graphics card here can draw the game. A current driver may help.
+The game was started in a way it doesn't know.
+The game's files aren't right.
+Another program is in the way of the game. Close overlays and try again.
+The game doesn't run under Wine or Proton yet.
+The game is already running.
+The game can't write to its folder. Move it to another one.
+Another program is using your save. Close it and start the game again.
+The PC ran out of memory. Close other programs and try again.
+This PC's processor is too old for the game.
+The graphics card stopped answering. A current driver may help.
+The game stopped because of a fault.
+The logs show what happened.
+Another program was drawing over it. Start the game without such overlays from now on?
+Turn Off Overlays
+# Updates and downloads
+Version {} is out.
+Downloading version {}, {} %
+Installing...
+Version {} is installed.
+The update was interrupted. The old version is back.
+The new version didn't start. The old one is back.
+Close the game first.
+The download stopped. {}
+The download isn't right. Nothing was changed.
+The folder can't be written to. {}
+The disk can't take the update. {}
+Download
+Download DLSS from NVIDIA? By doing so you accept NVIDIA's license.
+License
+Downloading DLSS, {} %
+DLSS is ready.

@@ -1,10 +1,8 @@
-//! Display, frame-rate, audio and game-file settings (`settings.txt` in the
-//! user folder). Settings change presentation only - never the game's
-//! speed, physics or behaviour. Unknown names and bad values are reported
-//! and leave that setting at its default.
+//! The settings as the runtime works with them: a view of `Values`, with types where it needs some; what follows from them, such as the size of the picture; and the game's languages. (What settings there
+//! are, their names and what they may be: `table`.) They change presentation only, never the game's speed, physics or behaviour.
 
-use crate::kv::{KvFile, strip_comment};
-use std::path::{Path, PathBuf};
+use crate::Values;
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayMode {
@@ -54,9 +52,9 @@ pub enum FrameCap {
     /// to 1/60 s near that rate instead of 1/30 s, so game speed stays real
     /// time (not yet played through at 60 fps).
     Fps60,
-    /// Up to n fps, above 60 (`HIGH_FRAME_CAPS`): flips no closer than 1/n s,
-    /// the game's step in whole 1/360 s ticks as without a limit (real time
-    /// at any rate).
+    /// Up to n fps: flips no closer than 1/n s, the game's step in whole
+    /// 1/360 s ticks as without a limit (real time at any rate). Offered above
+    /// 60 so far (`HIGH_FRAME_CAPS`, `table::LATER`).
     Fps(u16),
     /// No limit (at most 360 fps; the game's step keeps real time at any
     /// rate).
@@ -118,6 +116,37 @@ impl Language {
         Language::ChineseTraditional,
         Language::ChineseSimplified,
     ];
+
+    /// By the setting's value.
+    pub fn of(key: &str) -> Language {
+        Self::ALL.into_iter().find(|l| l.key() == key).unwrap_or(Language::English)
+    }
+
+    /// The language of a PC (`pt`, `BR`). None: one the game has no words in.
+    pub fn of_pc(language: &str, country: &str) -> Option<Language> {
+        Some(match language.to_ascii_lowercase().as_str() {
+            "en" => Language::English,
+            "es" => Language::Spanish,
+            "fr" => Language::French,
+            "pt" => Language::Portuguese,
+            "de" => Language::German,
+            "it" => Language::Italian,
+            "nl" => Language::Dutch,
+            "ru" => Language::Russian,
+            "pl" => Language::Polish,
+            "fi" => Language::Finnish,
+            "sv" => Language::Swedish,
+            "da" => Language::Danish,
+            "no" | "nb" | "nn" => Language::Norwegian,
+            "tr" => Language::Turkish,
+            "ar" => Language::Arabic,
+            "ja" => Language::Japanese,
+            "ko" => Language::Korean,
+            "zh" if matches!(country.to_ascii_uppercase().as_str(), "TW" | "HK" | "MO" | "HANT") => Language::ChineseTraditional,
+            "zh" => Language::ChineseSimplified,
+            _ => return None,
+        })
+    }
 
     /// The settings.txt value.
     pub fn key(self) -> &'static str {
@@ -223,9 +252,6 @@ pub fn variant_label(code: &str) -> &'static str {
     }
 }
 
-/// Frame caps the launcher offers, in its order.
-pub const OFFERED_FRAME_CAPS: &[FrameCap] = &[FrameCap::Game, FrameCap::Fps60, FrameCap::Fps(90), FrameCap::Fps(120), FrameCap::Fps(144), FrameCap::Off];
-
 /// Render resolutions accepted (the tested range): sizes up to these sides
 /// and at most 3840x2160's pixels (so 32:9 reaches 5120x1440).
 pub const RENDER_MIN: (u32, u32) = (640, 360);
@@ -240,17 +266,20 @@ pub fn render_size_ok((w, h): (u32, u32)) -> bool {
 const SHAPE_MIN: f64 = 4.0 / 3.0;
 const SHAPE_MAX: f64 = 32.0 / 9.0;
 
-/// The picture's shape for PC Settings `aspect_ratio` (width, height):
+/// The picture's shape for the setting `aspect_ratio` (width, height):
 /// None for `auto`, the display area's own. (21:9 is the 2560x1080 kind,
 /// 64:27.)
-pub fn aspect_of(s: &Settings) -> Option<(u32, u32)> {
-    match s.pc.get("aspect_ratio").map(String::as_str) {
-        Some("16:9") => Some((16, 9)),
-        Some("16:10") => Some((16, 10)),
-        Some("21:9") => Some((64, 27)),
-        Some("32:9") => Some((32, 9)),
+pub fn shape_of(setting: &str) -> Option<(u32, u32)> {
+    match setting {
+        "16:9" => Some((16, 9)),
+        "16:10" => Some((16, 10)),
+        "21:9" => Some((64, 27)),
+        "32:9" => Some((32, 9)),
         _ => None,
     }
+}
+pub fn aspect_of(s: &Settings) -> Option<(u32, u32)> {
+    shape_of(s.pc.get("aspect_ratio").map_or("", String::as_str))
 }
 
 /// A shape's ratio within the shapes shown; an area's own shape within 1%
@@ -320,66 +349,6 @@ pub fn window_size(s: &Settings, work: (u32, u32)) -> (u32, u32) {
     (w, w * 9 / 16)
 }
 
-/// The settings of the game's PC Settings pages (Options > PC Settings, or
-/// F10, while playing; the launcher shows some): name, default and the
-/// values accepted - `a|b|c`, `N-M` for a whole number in that range, or `*`
-/// for any text. They change presentation only, never the game's speed,
-/// physics or behaviour.
-pub const PC: &[(&str, &str, &str)] = &[
-    // Graphics
-    ("upscaler", "off", "off|dlss|xess|fsr"),
-    ("upscaling", "off", "off|quality|balanced|performance|ultra_performance"),
-    ("sharpening", "100", "0-200"),
-    ("shadows", "ps4", "low|ps4|high"),
-    ("texture_filtering", "4x", "2x|4x|8x|16x"),
-    ("ambient_occlusion", "half", "off|half|full"),
-    ("reflections", "on", "on|off"),
-    ("volumetric_fog", "on", "on|off"),
-    ("light_shafts", "on", "on|off"),
-    // Effects
-    ("motion_blur", "on", "on|off"),
-    ("depth_of_field", "on", "on|off"),
-    ("bloom", "on", "on|off"),
-    ("chromatic_aberration", "on", "on|off"),
-    ("vignette", "on", "on|off"),
-    // Display
-    ("aspect_ratio", "auto", "auto|16:9|16:10|21:9|32:9"),
-    // Interface
-    ("button_prompts", "auto", "auto|playstation|xbox|keyboard|off"),
-    ("hud_size", "100", "50-150"),
-    ("menu_pointer", "on", "on|off"),
-    ("skip_intro", "off", "on|off"),
-    // Sound
-    ("speakers", "auto", "auto|stereo|5.1|7.1|headphones"),
-    ("audio_device", "default", "*"),
-    // Saves
-    ("save_folder", "default", "*"),
-    // Extras: content cut from the game that its files still hold
-    ("trico_drool", "off", "on|off"),
-    ("cut_hints", "off", "on|off"),
-    ("e3_slow_motion", "off", "on|off"),
-    ("trico_play", "off", "on|off"),
-    // First start: the game picks settings that suit the PC, then `done`.
-    ("auto_settings", "pending", "pending|done"),
-];
-
-/// The PC setting's entry in `PC`.
-pub fn pc_entry(key: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
-    PC.iter().find(|e| e.0 == key)
-}
-
-/// Whether `value` is one `spec` (a `PC` entry's third field) accepts.
-pub fn pc_value_ok(spec: &str, value: &str) -> bool {
-    if spec == "*" {
-        return !value.is_empty() && !value.contains(['\r', '\n']);
-    }
-    if let Some((a, b)) = spec.split_once('-').filter(|(a, _)| a.bytes().all(|c| c.is_ascii_digit()) && !a.is_empty()) {
-        let (Ok(a), Ok(b), Ok(v)) = (a.parse::<i64>(), b.parse::<i64>(), value.parse::<i64>()) else { return false };
-        return (a..=b).contains(&v);
-    }
-    spec.split('|').any(|v| v == value)
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub display_mode: DisplayMode,
@@ -407,360 +376,70 @@ pub struct Settings {
     pub language: Language,
     pub game_dir: Option<PathBuf>,
     pub update_dir: Option<PathBuf>,
-    /// The launcher closes when the game starts.
-    pub close_launcher: bool,
     /// Other programs' implicit Vulkan layers (overlays, capture hooks) load
     /// into the game (off: VK_LOADER_LAYERS_DISABLE=~implicit~).
     pub overlays: bool,
-    /// The PC Settings pages' values (`PC`), every one present.
+    /// Every setting of the table by its name, as text.
     pub pc: std::collections::BTreeMap<&'static str, String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings {
-            display_mode: DisplayMode::Windowed,
-            monitor: "primary".into(),
-            window_width: 0,
-            window_height: 0,
-            resolution: None,
-            refresh_rate: 0,
-            render_resolution: None,
-            vsync: VSync::On,
-            scaling: Scaling::Fit,
-            filter: Filter::Smooth,
-            hdr: Hdr::Auto,
-            frame_cap: FrameCap::Game,
-            gpu: "auto".into(),
-            volume: 100,
-            language: Language::English,
-            game_dir: None,
-            update_dir: None,
-            close_launcher: false,
-            overlays: true,
-            pc: PC.iter().map(|&(k, d, _)| (k, d.to_string())).collect(),
-        }
+        Settings::from_values(&Values::default())
     }
-}
-
-
-/// The commented file written on first use.
-pub const TEMPLATE: &str = "\
-# The Last Guardian (tlg): display and game settings. The launcher edits
-# this file. Changes apply at the next start. Delete the file for defaults.
-
-# windowed, borderless (whole monitor, no mode change) or fullscreen
-# (exclusive, uses resolution and refresh_rate). Alt+Enter or F11 switches.
-display_mode = windowed
-# primary, or a monitor's device name such as \\\\.\\DISPLAY2.
-monitor = primary
-# Window size in pixels. 0 = automatic (16:9, about 3/4 of the screen).
-window_width = 0
-window_height = 0
-# Exclusive fullscreen: WIDTHxHEIGHT and Hz, or desktop (the current mode).
-resolution = desktop
-refresh_rate = desktop
-# The game's render size: display (the screen's or window's) or
-# WIDTHxHEIGHT, e.g. 1280x720 (faster) or 3840x2160 (sharper).
-render_resolution = display
-# on (no tearing), fast (no tearing, less lag) or off (least lag, may tear).
-vsync = on
-# fit keeps the picture's shape (black bars), stretch fills the window.
-scaling = fit
-# smooth (bilinear) or sharp (nearest pixel) scaling.
-filter = smooth
-# auto = the game's own HDR when Windows HDR is on, off = always SDR.
-hdr = auto
-# game = the game's own 30 fps, 60, 90, 120 or 144 = up to that many fps
-# (needs a fast PC, game speed stays the same), off = no limit (up to 360
-# fps, played far less that way).
-frame_cap = game
-# auto (a discrete GPU first) or part of the graphics card's name.
-gpu = auto
-# Master volume, 0-100.
-volume = 100
-# The game's language (one the game files hold): english, spanish, french,
-# portuguese, german, italian, dutch, russian, polish, finnish, swedish,
-# danish, norwegian, turkish, arabic, japanese, korean, chinese-traditional
-# or chinese-simplified.
-language = english
-# The game folders (the launcher sets these).
-game_dir =
-update_dir =
-# The launcher closes when the game starts (on/off).
-close_launcher = off
-# Other programs' overlays and capture hooks (Vulkan layers): on, or off if
-# one of them crashes the game.
-overlays = on
-
-# The game's PC Settings (Options > PC Settings, or F10) change these.
-# Anti-aliasing: off (the game's SMAA), dlss, xess or fsr.
-upscaler = off
-# Upscaling (at the next start): off, quality (67%), balanced (58%),
-# performance (50%) or ultra_performance (33%).
-upscaling = off
-# Sharpening, 0-200 (100 is the game's own).
-sharpening = 100
-# Shadows (at the next start): low, ps4 or high.
-shadows = ps4
-# Texture filtering: 2x, 4x (PS4), 8x or 16x.
-texture_filtering = 4x
-# Ambient occlusion: off, half (PS4) or full.
-ambient_occlusion = half
-# Reflections, volumetric fog and light shafts (on/off).
-reflections = on
-volumetric_fog = on
-light_shafts = on
-# Camera effects (on/off).
-motion_blur = on
-depth_of_field = on
-bloom = on
-chromatic_aberration = on
-vignette = on
-# Aspect ratio: auto (the display's), 16:9, 16:10, 21:9 or 32:9.
-aspect_ratio = auto
-# Button prompts: auto (the device in use), playstation, xbox, keyboard or
-# off (hidden).
-button_prompts = auto
-# Menu and HUD size, 50-150 (%).
-hud_size = 100
-# A mouse pointer in the menus (on/off).
-menu_pointer = on
-# Skip the intro logos (on/off).
-skip_intro = off
-# Speakers: auto (as in Windows), stereo, 5.1, 7.1 or headphones (Windows
-# Sonic or Dolby Atmos for Headphones).
-speakers = auto
-# Sound device: default or a device's name.
-audio_device = default
-# Saved games folder: default or a folder.
-save_folder = default
-# Extras, cut from the game but still in its files (on/off): Trico's drool,
-# cut narrator lines, the E3 demo's slow motion at the bridge jump, and
-# Trico playing with the boy.
-trico_drool = off
-cut_hints = off
-e3_slow_motion = off
-trico_play = off
-# pending: the game picks settings for this PC at the next start (then done).
-auto_settings = pending
-";
-
-fn flag(v: &str) -> Option<bool> {
-    match v.to_ascii_lowercase().as_str() {
-        "on" | "true" | "yes" | "1" => Some(true),
-        "off" | "false" | "no" | "0" => Some(false),
-        _ => None,
-    }
-}
-
-fn on_off(b: bool) -> &'static str {
-    if b { "on" } else { "off" }
 }
 
 impl Settings {
-    /// Settings from a file's text over the defaults, with a message per
-    /// line that could not be used.
-    pub fn parse(text: &str) -> (Settings, Vec<String>) {
-        Self::from_kv(&KvFile::parse(text))
-    }
-
-    pub fn from_kv(f: &KvFile) -> (Settings, Vec<String>) {
-        let mut s = Settings::default();
-        let mut errs = Vec::new();
-        for (_, k, raw) in f.entries() {
-            // (Paths are taken as written: they may contain '#'.)
-            let v = if k.ends_with("_dir") || k == "monitor" || pc_entry(&k).is_some_and(|e| e.2 == "*") { raw } else { strip_comment(raw) };
-            let lv = v.to_ascii_lowercase();
-            let bad = |what: &str| format!("settings.txt: '{k} = {v}': want {what}");
-            let num = |v: &str| v.parse::<u32>().ok();
-            match k.as_str() {
-                "display_mode" => match lv.as_str() {
-                    "windowed" | "window" => s.display_mode = DisplayMode::Windowed,
-                    "borderless" => s.display_mode = DisplayMode::Borderless,
-                    "fullscreen" | "exclusive" => s.display_mode = DisplayMode::Fullscreen,
-                    _ => errs.push(bad("windowed, borderless or fullscreen")),
-                },
-                "monitor" => s.monitor = if v.is_empty() { "primary".into() } else { v.to_string() },
-                "window_width" => match num(v) {
-                    Some(n) => s.window_width = n,
-                    None => errs.push(bad("a number of pixels")),
-                },
-                "window_height" => match num(v) {
-                    Some(n) => s.window_height = n,
-                    None => errs.push(bad("a number of pixels")),
-                },
-                "resolution" => {
-                    if lv == "desktop" || lv.is_empty() {
-                        s.resolution = None;
-                    } else {
-                        match lv.split_once('x').and_then(|(w, h)| Some((num(w.trim())?, num(h.trim())?))).filter(|&(w, h)| w >= 320 && h >= 200) {
-                            Some(r) => s.resolution = Some(r),
-                            None => errs.push(bad("WIDTHxHEIGHT or desktop")),
-                        }
-                    }
-                }
-                "refresh_rate" => {
-                    if lv == "desktop" || lv.is_empty() {
-                        s.refresh_rate = 0;
-                    } else {
-                        match num(lv.trim_end_matches("hz").trim()) {
-                            Some(n) => s.refresh_rate = n,
-                            None => errs.push(bad("a rate in Hz or desktop")),
-                        }
-                    }
-                }
-                "render_resolution" => {
-                    if lv == "display" || lv == "auto" || lv.is_empty() {
-                        s.render_resolution = None;
-                    } else {
-                        match lv.split_once('x').and_then(|(w, h)| Some((num(w.trim())?, num(h.trim())?))).filter(|&r| render_size_ok(r)) {
-                            Some(r) => s.render_resolution = Some(r),
-                            None => errs.push(bad(&format!(
-                                "WIDTHxHEIGHT ({}x{} to {}x{}, at most 3840x2160's pixels) or display",
-                                RENDER_MIN.0, RENDER_MIN.1, RENDER_MAX.0, RENDER_MAX.1
-                            ))),
-                        }
-                    }
-                }
-                "vsync" => match lv.as_str() {
-                    "on" | "fifo" => s.vsync = VSync::On,
-                    "off" | "immediate" => s.vsync = VSync::Off,
-                    "fast" | "mailbox" => s.vsync = VSync::Fast,
-                    _ => errs.push(bad("on, off or fast")),
-                },
-                "scaling" => match lv.as_str() {
-                    "fit" => s.scaling = Scaling::Fit,
-                    "stretch" => s.scaling = Scaling::Stretch,
-                    _ => errs.push(bad("fit or stretch")),
-                },
-                "filter" => match lv.as_str() {
-                    "smooth" | "linear" => s.filter = Filter::Smooth,
-                    "sharp" | "nearest" => s.filter = Filter::Sharp,
-                    _ => errs.push(bad("smooth or sharp")),
-                },
-                "hdr" => match lv.as_str() {
-                    "auto" | "on" | "game" => s.hdr = Hdr::Auto,
-                    "off" => s.hdr = Hdr::Off,
-                    _ => errs.push(bad("auto, game or off")),
-                },
-                "frame_cap" => match lv.as_str() {
-                    "game" | "30" => s.frame_cap = FrameCap::Game,
-                    "60" => s.frame_cap = FrameCap::Fps60,
-                    "off" | "uncapped" | "0" => s.frame_cap = FrameCap::Off,
-                    v => match v.parse::<u16>().ok().filter(|n| HIGH_FRAME_CAPS.contains(n)) {
-                        Some(n) => s.frame_cap = FrameCap::Fps(n),
-                        None => errs.push(bad("game, 60, 90, 120, 144 or off")),
-                    },
-                },
-                // (Of older versions: nothing depends on them any more.)
-                "new_shaders" | "hdr_white" => {}
-                "gpu" => s.gpu = if v.is_empty() { "auto".into() } else { v.to_string() },
-                "volume" => match num(v).filter(|&n| n <= 100) {
-                    Some(n) => s.volume = n,
-                    None => errs.push(bad("0-100")),
-                },
-                // (The first four also by their first two letters, as before.)
-                "language" => match Language::ALL.iter().enumerate().find(|&(i, l)| l.key() == lv || (i < 4 && l.key()[..2] == lv)) {
-                    Some((_, &l)) => s.language = l,
-                    None => errs.push(bad("english, spanish, french, portuguese, german, italian, japanese, ... (see the launcher)")),
-                },
-                "game_dir" => s.game_dir = (!v.is_empty()).then(|| PathBuf::from(v)),
-                "update_dir" => s.update_dir = (!v.is_empty()).then(|| PathBuf::from(v)),
-                "close_launcher" => match flag(v) {
-                    Some(b) => s.close_launcher = b,
-                    None => errs.push(bad("on or off")),
-                },
-                "overlays" => match flag(v) {
-                    Some(b) => s.overlays = b,
-                    None => errs.push(bad("on or off")),
-                },
-                _ => match pc_entry(&k) {
-                    // (Text values as written; the others in lower case.
-                    // 0.8.0's Ultra shadows are High: its map did not fit
-                    // the game's graphics memory - GitHub issue #12.)
-                    Some(&(name, _, spec)) => {
-                        let v = if spec == "*" { v.to_string() } else { lv.clone() };
-                        let v = if name == "shadows" && v == "ultra" { "high".to_string() } else { v };
-                        if pc_value_ok(spec, &v) {
-                            s.pc.insert(name, v);
-                        } else {
-                            errs.push(bad(&spec.replace('|', ", ")));
-                        }
-                    }
-                    None => errs.push(format!("settings.txt: unknown setting '{k}'")),
-                },
-            }
-        }
-        (s, errs)
-    }
-
-    /// Loads `path` (the defaults if it does not exist yet).
-    pub fn load(path: &Path) -> (Settings, Vec<String>) {
-        match KvFile::load(path) {
-            Ok(f) => Self::from_kv(&f),
-            Err(e) => (Settings::default(), vec![format!("{}: {e}", path.display())]),
+    pub fn from_values(v: &Values) -> Settings {
+        let (window_width, window_height) = crate::table::size(&v.get("window_size")).unwrap_or((0, 0));
+        let folder = |k: &str| Some(v.get(k)).filter(|f| !f.is_empty()).map(PathBuf::from);
+        Settings {
+            display_mode: DisplayMode::of(&v.get("display_mode")),
+            monitor: v.get("monitor"),
+            window_width,
+            window_height,
+            resolution: crate::table::size(&v.get("resolution")),
+            refresh_rate: v.get("refresh_rate").parse().unwrap_or(0),
+            render_resolution: crate::table::size(&v.get("render_resolution")),
+            vsync: match v.get("vsync").as_str() {
+                "off" => VSync::Off,
+                "fast" => VSync::Fast,
+                _ => VSync::On,
+            },
+            scaling: if v.get("scaling") == "stretch" { Scaling::Stretch } else { Scaling::Fit },
+            filter: if v.get("filter") == "sharp" { Filter::Sharp } else { Filter::Smooth },
+            hdr: if v.get("hdr") == "off" { Hdr::Off } else { Hdr::Auto },
+            frame_cap: FrameCap::of(&v.get("frame_cap")),
+            gpu: v.get("gpu"),
+            volume: v.get("volume").parse().unwrap_or(100),
+            language: Language::of(&v.get("language")),
+            game_dir: folder("game_dir"),
+            update_dir: folder("update_dir"),
+            overlays: v.on("overlays"),
+            pc: crate::table::DEFS.iter().map(|d| (d.key, v.get(d.key))).collect(),
         }
     }
+}
 
-    /// Writes every setting into `f` (other lines kept).
-    pub fn store(&self, f: &mut KvFile) {
-        let mode = match self.display_mode {
-            DisplayMode::Windowed => "windowed",
-            DisplayMode::Borderless => "borderless",
-            DisplayMode::Fullscreen => "fullscreen",
-        };
-        f.set("display_mode", mode);
-        f.set("monitor", &self.monitor);
-        f.set("window_width", &self.window_width.to_string());
-        f.set("window_height", &self.window_height.to_string());
-        f.set("resolution", &self.resolution.map_or("desktop".to_string(), |(w, h)| format!("{w}x{h}")));
-        f.set("refresh_rate", &if self.refresh_rate == 0 { "desktop".to_string() } else { self.refresh_rate.to_string() });
-        f.set("render_resolution", &self.render_resolution.map_or("display".to_string(), |(w, h)| format!("{w}x{h}")));
-        f.set("vsync", match self.vsync {
-            VSync::On => "on",
-            VSync::Off => "off",
-            VSync::Fast => "fast",
-        });
-        f.set("scaling", match self.scaling {
-            Scaling::Fit => "fit",
-            Scaling::Stretch => "stretch",
-        });
-        f.set("filter", match self.filter {
-            Filter::Smooth => "smooth",
-            Filter::Sharp => "sharp",
-        });
-        f.set("hdr", match self.hdr {
-            Hdr::Auto => "auto",
-            Hdr::Off => "off",
-        });
-        f.set("frame_cap", &match self.frame_cap {
-            FrameCap::Game => "game".to_string(),
-            FrameCap::Fps60 => "60".to_string(),
-            FrameCap::Fps(n) => n.to_string(),
-            FrameCap::Off => "off".to_string(),
-        });
-        f.set("gpu", &self.gpu);
-        f.set("volume", &self.volume.to_string());
-        f.set("language", self.language.key());
-        f.set("game_dir", &self.game_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
-        f.set("update_dir", &self.update_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
-        f.set("close_launcher", on_off(self.close_launcher));
-        f.set("overlays", on_off(self.overlays));
-        for (k, v) in &self.pc {
-            f.set(k, v);
+impl DisplayMode {
+    /// By the setting's value.
+    pub fn of(v: &str) -> DisplayMode {
+        match v {
+            "borderless" => DisplayMode::Borderless,
+            "fullscreen" => DisplayMode::Fullscreen,
+            _ => DisplayMode::Windowed,
         }
     }
+}
 
-    /// Saves into `path`, keeping the file's comments (the commented
-    /// template for a new file).
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let mut f = KvFile::load(path)?;
-        if f.entries().next().is_none() {
-            f = KvFile::parse(TEMPLATE);
+impl FrameCap {
+    /// By the setting's value. (`display` waits for the runtime to know the display's rate, `table::LATER`: the game's own until then.)
+    pub fn of(v: &str) -> FrameCap {
+        match v {
+            "60" => FrameCap::Fps60,
+            "off" => FrameCap::Off,
+            v => v.parse().map_or(FrameCap::Game, FrameCap::Fps),
         }
-        self.store(&mut f);
-        f.save(path)
     }
 }
 
@@ -768,19 +447,14 @@ impl Settings {
 mod tests {
     use super::*;
 
-    #[test]
-    fn template_is_the_defaults() {
-        let (s, errs) = Settings::parse(TEMPLATE);
-        assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(s, Settings::default());
-        assert_eq!(s.monitor, "primary");
+    fn parse(text: &str) -> (Settings, Vec<String>) {
+        let (v, errs) = Values::parse(text, "");
+        (Settings::from_values(&v), errs)
     }
 
     #[test]
     fn values_and_errors() {
-        let (s, errs) = Settings::parse(
-            "display_mode = Borderless\nresolution = 2560x1440\nrefresh_rate = 144hz\nvsync = fast # tear-free\nvolume = 70\ngame_dir = D:\\Games #1\\TLG\nframe_cap = 45\nbogus = 1\nwindow_width = wide\n",
-        );
+        let (s, errs) = parse("display_mode = Borderless\nresolution = 2560x1440\nrefresh_rate = 144hz\nvsync = fast # tear-free\nvolume = 70\ngame_dir = D:\\Games #1\\TLG\nframe_cap = 10\nbogus = 1\nwindow_width = wide\n");
         assert_eq!(s.display_mode, DisplayMode::Borderless);
         assert_eq!(s.resolution, Some((2560, 1440)));
         assert_eq!(s.refresh_rate, 144);
@@ -789,41 +463,32 @@ mod tests {
         assert_eq!(s.game_dir, Some(PathBuf::from("D:\\Games #1\\TLG")));
         assert_eq!(s.frame_cap, FrameCap::Game);
         assert_eq!(errs.len(), 3, "{errs:?}");
-        let (s, errs) = Settings::parse("frame_cap = 60 # experimental\n");
-        assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(s.frame_cap, FrameCap::Fps60);
-        // The limits above 60 offered; others are refused (the default stays).
-        let (s, errs) = Settings::parse("frame_cap = 120\n");
-        assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(s.frame_cap, FrameCap::Fps(120));
-        let (s, errs) = Settings::parse("frame_cap = 165\n");
-        assert_eq!((s.frame_cap, errs.len()), (FrameCap::Game, 1));
+        for (v, want) in [("60 # experimental", FrameCap::Fps60), ("120", FrameCap::Fps(120)), ("off", FrameCap::Off), ("0", FrameCap::Off), ("30", FrameCap::Game), ("165", FrameCap::Fps(165))] {
+            let (s, errs) = parse(&format!("frame_cap = {v}\n"));
+            assert!(errs.is_empty() && s.frame_cap == want, "{v}: {errs:?}");
+        }
     }
 
     #[test]
     fn hdr_settings() {
-        assert_eq!(Settings::parse("hdr = off\n").0.hdr, Hdr::Off);
+        assert_eq!(parse("hdr = off\n").0.hdr, Hdr::Off);
         // (Values and lines of older versions.)
-        for (text, want) in [("hdr = on\nhdr_white = 0\n", Hdr::Auto), ("hdr = game\nnew_shaders = skip\n", Hdr::Auto)] {
-            let (s, errs) = Settings::parse(text);
-            assert!(errs.is_empty(), "{errs:?}");
-            assert_eq!(s.hdr, want);
+        for text in ["hdr = on\nhdr_white = 0\n", "hdr = game\nnew_shaders = skip\n"] {
+            let (s, errs) = parse(text);
+            assert!(errs.is_empty() && s.hdr == Hdr::Auto, "{errs:?}");
         }
-        assert_eq!(Settings::parse("hdr = maybe\n").1.len(), 1);
-        let mut f = KvFile::parse(TEMPLATE);
-        Settings { hdr: Hdr::Off, ..Settings::default() }.store(&mut f);
-        assert_eq!(Settings::parse(&f.to_string()).0.hdr, Hdr::Off);
+        assert_eq!(parse("hdr = maybe\n").1.len(), 1);
     }
 
     #[test]
     fn languages_and_their_variants() {
         // (The first four also by two letters: "po" is Portuguese, not Polish.)
         for (v, l) in [("sp", Language::Spanish), ("po", Language::Portuguese), ("german", Language::German), ("japanese", Language::Japanese), ("chinese-simplified", Language::ChineseSimplified)] {
-            let (s, errs) = Settings::parse(&format!("language = {v}\n"));
+            let (s, errs) = parse(&format!("language = {v}\n"));
             assert!(errs.is_empty(), "{v}: {errs:?}");
             assert_eq!(s.language, l, "{v}");
         }
-        assert_eq!(Settings::parse("language = klingon\n").1.len(), 1);
+        assert_eq!(parse("language = klingon\n").1.len(), 1);
         // US archives: the US variants; an English-only EU set: English (UK).
         let us = |c: &str| ["enu", "esl", "frc", "ptb"].contains(&c);
         assert_eq!(Language::English.variant(us), Some((1, "enu")));
@@ -843,15 +508,15 @@ mod tests {
 
     #[test]
     fn render_resolution() {
-        let (s, errs) = Settings::parse("render_resolution = 2560x1440\n");
+        let (s, errs) = parse("render_resolution = 2560x1440\n");
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(s.render_resolution, Some((2560, 1440)));
-        let (s, errs) = Settings::parse("render_resolution = 8000x5000\n");
+        let (s, errs) = parse("render_resolution = 8000x5000\n");
         assert_eq!((s.render_resolution, errs.len()), (None, 1));
-        let (s, errs) = Settings::parse("render_resolution = 5120x1440\n");
+        let (s, errs) = parse("render_resolution = 5120x1440\n");
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(s.render_resolution, Some((5120, 1440)));
-        let (s, errs) = Settings::parse("render_resolution = 7680x2160\n");
+        let (s, errs) = parse("render_resolution = 7680x2160\n");
         assert_eq!((s.render_resolution, errs.len()), (None, 1));
         // The display's own shape (`aspect_ratio = auto`).
         assert_eq!(render_size_for(1920, 1080, None), (1920, 1080));
@@ -893,46 +558,13 @@ mod tests {
     }
 
     #[test]
-    fn pc_settings() {
-        let (s, errs) = Settings::parse("sharpening = 150
-shadows = High # sharper
-audio_device = Speakers (Realtek #2)
-hud_size = 300
-speakers = 9.1
-");
-        assert_eq!(s.pc["sharpening"], "150");
-        assert_eq!(s.pc["shadows"], "high");
-        assert_eq!(Settings::parse("shadows = Ultra").0.pc["shadows"], "high");
+    fn every_setting_is_there_as_text() {
+        let (s, errs) = parse("sharpening = 150\nshadows = High # sharper\naudio_device = Speakers (Realtek #2)\nhud_size = 300\nspeakers = 9.1\n");
+        assert_eq!((s.pc["sharpening"].as_str(), s.pc["shadows"].as_str()), ("150", "high"));
+        assert_eq!(parse("shadows = Ultra").0.pc["shadows"], "high");
         assert_eq!(s.pc["audio_device"], "Speakers (Realtek #2)");
         assert_eq!((s.pc["hud_size"].as_str(), s.pc["speakers"].as_str()), ("100", "auto"));
         assert_eq!(errs.len(), 2, "{errs:?}");
-        assert!(PC.iter().all(|&(_, d, spec)| pc_value_ok(spec, d)));
-        let mut f = KvFile::parse(TEMPLATE);
-        s.store(&mut f);
-        assert_eq!(Settings::from_kv(&f).0, s);
-    }
-
-    #[test]
-    fn store_round_trips() {
-        let s = Settings {
-            display_mode: DisplayMode::Fullscreen,
-            monitor: r"\\.\DISPLAY2".into(),
-            resolution: Some((1920, 1080)),
-            render_resolution: Some((1280, 720)),
-            refresh_rate: 60,
-            vsync: VSync::Off,
-            filter: Filter::Sharp,
-            frame_cap: FrameCap::Fps60,
-            game_dir: Some(PathBuf::from(r"E:\TLG\CUSA03627")),
-            close_launcher: true,
-            overlays: false,
-            ..Settings::default()
-        };
-        let mut f = KvFile::parse(TEMPLATE);
-        s.store(&mut f);
-        let (back, errs) = Settings::from_kv(&f);
-        assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(back, s);
-        assert!(f.text().starts_with("# The Last Guardian (tlg)"));
+        assert_eq!(s.pc.len(), crate::table::DEFS.len());
     }
 }

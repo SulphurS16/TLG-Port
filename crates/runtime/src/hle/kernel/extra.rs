@@ -131,11 +131,11 @@ sysv! {
     fn pthread_cancel(t: u64) -> i32 {
         // Asynchronous cancellation of another guest thread is not emulated: report it loudly.
         crate::error!("pthread_cancel({t:#x}) called: thread cancellation is not implemented");
-        crate::fatal_exit(3, "pthread_cancel is not implemented");
+        crate::fatal_exit(tlg_config::exit::FAULT, "pthread_cancel is not implemented");
     }
     fn sigreturn(ctx: u64) -> i32 {
         crate::error!("sigreturn({ctx:#x}) called: guest signal delivery is not implemented");
-        crate::fatal_exit(3, "sigreturn without signal delivery");
+        crate::fatal_exit(tlg_config::exit::FAULT, "sigreturn without signal delivery");
     }
 }
 

@@ -1,21 +1,34 @@
 //! Where a build keeps its files.
 //!
-//! - Development checkout (the executable under a directory holding `local\`
-//!   or the workspace `Cargo.toml`; in a release build `local\`, `Cargo.toml`
-//!   and `crates\` together): everything in `<root>\local` (git-ignored),
-//!   runs in `local\runs`.
+//! - Development checkout (the executable under a directory holding the
+//!   workspace's `Cargo.toml` and `crates\`; in a release build `local\`
+//!   too): everything in `<root>\local` (git-ignored), runs in `local\runs`.
 //! - Portable (`portable.txt` beside the executable, or `TLG_HOME=<dir>`):
 //!   everything in `<exe dir>\user` (or `<dir>`).
 //! - Installed release (no checkout around it, or `tlg-release.txt` beside
 //!   the executable, as packages up to 0.5.0 had): settings, bindings and
 //!   saves in `%APPDATA%\TLG`,
 //!   caches and logs in `%LOCALAPPDATA%\TLG`; game folders not set in the
-//!   settings are looked for in `%LOCALAPPDATA%\TLG\game`.
+//!   settings are looked for in `%LOCALAPPDATA%\TLG\game`. (Linux:
+//!   `~/.local/share/TLG` and `~/.cache/TLG`, or where the system's own
+//!   variables put them; macOS: `~/Library/Application Support/TLG` and
+//!   `~/Library/Caches/TLG`.)
 
 use std::path::{Path, PathBuf};
 
 pub const RELEASE_MARKER: &str = "tlg-release.txt";
 pub const PORTABLE_MARKER: &str = "portable.txt";
+/// A portable install's folder for everything it keeps.
+pub const PORTABLE_DIR: &str = "user";
+/// The programs' names.
+pub const GAME: &str = "tlg";
+pub const LAUNCHER: &str = "tlg-launcher";
+
+/// A program of the port's in a folder, by its name on this system.
+pub fn program(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
 /// The base application's and the update's folder names under `game_root`.
 pub const BASE_DIR: &str = "CUSA03627";
 pub const UPDATE_DIR: &str = "CUSA03627-patch";
@@ -40,18 +53,16 @@ pub struct Paths {
     pub game_root: PathBuf,
 }
 
-/// A release build (`TLG_RELEASE_BUILD` set while tools/package.ps1 builds
-/// it): a checkout around the executable counts only as a whole - `local\`,
-/// the workspace `Cargo.toml` and `crates\` - so a player's folder under one
-/// that happens to hold a `local` folder or a `Cargo.toml` stays an installed
-/// release without a marker file in the package.
+/// A release build (`TLG_RELEASE_BUILD` set while tools/release/package.py builds
+/// it): a checkout around the executable counts only with its `local\`, so
+/// that a player who builds things of their own is still a player. (Never by a
+/// folder `local` alone: the owner's `AppData` has one.)
 const RELEASE_BUILD: bool = option_env!("TLG_RELEASE_BUILD").is_some();
 
 fn dev_root(dir: &Path, strict: bool) -> Option<PathBuf> {
     let mut p = Some(dir);
     while let Some(d) = p {
-        let (local, cargo) = (d.join("local").is_dir(), d.join("Cargo.toml").is_file());
-        if if strict { local && cargo && d.join("crates").is_dir() } else { local || cargo } {
+        if d.join("Cargo.toml").is_file() && d.join("crates").is_dir() && (!strict || d.join("local").is_dir()) {
             return Some(d.to_path_buf());
         }
         p = d.parent();
@@ -67,7 +78,7 @@ impl Paths {
             return portable(PathBuf::from(home));
         }
         if exe_dir.join(PORTABLE_MARKER).is_file() {
-            return portable(exe_dir.join("user"));
+            return portable(exe_dir.join(PORTABLE_DIR));
         }
         if !exe_dir.join(RELEASE_MARKER).is_file() {
             if let Some(root) = dev_root(&exe_dir, RELEASE_BUILD) {
@@ -81,9 +92,17 @@ impl Paths {
     /// The installed release's paths (`%APPDATA%\TLG`, `%LOCALAPPDATA%\TLG`)
     /// for a program in `exe_dir`, whatever its layout.
     pub fn installed(exe_dir: &Path) -> Paths {
-        let env_dir = |name: &str| std::env::var_os(name).map(PathBuf::from).unwrap_or_else(|| exe_dir.to_path_buf());
-        let user = env_dir("APPDATA").join("TLG");
-        let cache = env_dir("LOCALAPPDATA").join("TLG");
+        let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let home = |rest: &str| set("HOME").map(|h| h.join(rest));
+        let (user, cache) = if cfg!(windows) {
+            (set("APPDATA"), set("LOCALAPPDATA"))
+        } else if cfg!(target_os = "macos") {
+            (home("Library/Application Support"), home("Library/Caches"))
+        } else {
+            (set("XDG_DATA_HOME").or_else(|| home(".local/share")), set("XDG_CACHE_HOME").or_else(|| home(".cache")))
+        };
+        let place = |d: Option<PathBuf>| d.unwrap_or_else(|| exe_dir.to_path_buf()).join("TLG");
+        let (user, cache) = (place(user), place(cache));
         Paths { layout: Layout::User, exe_dir: exe_dir.to_path_buf(), user, game_root: cache.join("game"), cache }
     }
 
@@ -140,10 +159,25 @@ impl Paths {
         self.game_root.join(UPDATE_DIR)
     }
 
-    /// Marks a running game (crash detection: a marker left behind means the
-    /// previous run did not exit cleanly).
-    pub fn running_marker(&self) -> PathBuf {
-        self.cache.join("running.txt")
+    /// Copies of the settings from before a reset (`values::keep`).
+    pub fn settings_backups(&self) -> PathBuf {
+        self.user.join("settings-backups")
+    }
+
+    /// How the last run ended, and which process runs now: `running <process>`, `ended` or `fault`, then what the player is to know.
+    /// (Runs nobody is to see, tests, keep a file of their own.)
+    pub fn last_run(&self) -> PathBuf {
+        self.cache.join(if std::env::var_os("TLG_BEHIND").is_some() { "last-run-behind.txt" } else { "last-run.txt" })
+    }
+
+    /// What the game found this PC to offer (`table::Here`).
+    pub fn this_pc(&self) -> PathBuf {
+        self.cache.join("this-pc.txt")
+    }
+
+    /// The shortcuts the launcher made.
+    pub fn shortcuts(&self) -> PathBuf {
+        self.user.join("shortcuts.txt")
     }
 }
 
@@ -156,6 +190,8 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("tlg-config-paths-{}", std::process::id()));
         let dev = tmp.join("checkout");
         std::fs::create_dir_all(dev.join("local")).unwrap();
+        std::fs::create_dir_all(dev.join("crates")).unwrap();
+        std::fs::write(dev.join("Cargo.toml"), "").unwrap();
         std::fs::create_dir_all(dev.join("target").join("release")).unwrap();
         let exe = dev.join("target").join("release").join("tlg.exe");
         // (TLG_HOME would override every layout.)
@@ -189,11 +225,12 @@ mod tests {
         std::fs::create_dir_all(&game).unwrap();
         // (A stray local folder above a player's folder.)
         std::fs::create_dir_all(tmp.join("local")).unwrap();
-        assert_eq!(dev_root(&game, false), Some(tmp.clone()));
-        assert_eq!(dev_root(&game, true), None);
+        assert!([true, false].iter().all(|s| dev_root(&game, *s).is_none()));
         std::fs::write(tmp.join("Cargo.toml"), "").unwrap();
         std::fs::create_dir_all(tmp.join("crates")).unwrap();
-        assert_eq!(dev_root(&game, true), Some(tmp.clone()));
+        assert!([true, false].iter().all(|s| dev_root(&game, *s) == Some(tmp.clone())));
+        std::fs::remove_dir_all(tmp.join("local")).unwrap();
+        assert_eq!((dev_root(&game, true), dev_root(&game, false)), (None, Some(tmp.clone())));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

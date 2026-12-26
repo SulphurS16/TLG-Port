@@ -5,8 +5,9 @@
 //! release, CUSA03745 for the EU one; + `memory.dat.bak`, the
 //! previous write, and `sce_sys\param.bin`). Before it replaces the file the
 //! runtime copies the previous one into `save-backups\<UTC stamp>\` (at
-//! most one copy per few minutes, the newest `KEEP` kept); the launcher
-//! lists those copies and restores one (backing up the current save first).
+//! most one copy per few minutes, as many kept as the setting `save_backups`
+//! says); the launcher lists those copies, puts one back and takes in a
+//! decrypted save from elsewhere, each time keeping the save as it was.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -14,8 +15,8 @@ use std::time::SystemTime;
 pub const TITLE: &str = "CUSA03627";
 /// The titles whose saves are looked for (US, EU).
 pub const TITLES: [&str; 2] = ["CUSA03627", "CUSA03745"];
-/// Backups kept.
-pub const KEEP: usize = 20;
+/// The size of the game's save-data memory, and how it begins: its own size, but for the eight bytes that say it.
+const MEMORY: u64 = 1 << 20;
 /// The files of a save (relative to its sdmemory folder).
 const FILES: &[&str] = &["memory.dat", "memory.dat.bak", "sce_sys/param.bin", "sce_sys/icon0.png"];
 
@@ -117,8 +118,8 @@ fn copy_files(from: &Path, to: &Path) -> std::io::Result<u32> {
 }
 
 /// Copies the save in `mem` (an sdmemory folder) to `backups\<stamp>`; keeps
-/// the newest KEEP backups.
-pub fn backup(mem: &Path, backups_dir: &Path, stamp: &str) -> std::io::Result<PathBuf> {
+/// the newest `keep` backups.
+pub fn backup(mem: &Path, backups_dir: &Path, stamp: &str, keep: usize) -> std::io::Result<PathBuf> {
     let mut dst = backups_dir.join(stamp);
     let mut k = 1;
     while dst.exists() {
@@ -130,7 +131,7 @@ pub fn backup(mem: &Path, backups_dir: &Path, stamp: &str) -> std::io::Result<Pa
         let _ = std::fs::remove_dir_all(&dst);
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no save files to back up"));
     }
-    prune(backups_dir, KEEP);
+    prune(backups_dir, keep);
     Ok(dst)
 }
 
@@ -150,41 +151,123 @@ pub fn prune(backups_dir: &Path, keep: usize) {
     }
 }
 
-/// Restores a backup over the current save (the current save is backed up
-/// first, as `<stamp>-before-restore`).
-pub fn restore(saves: &Path, backups_dir: &Path, backup_dir: &Path, stamp: &str) -> std::io::Result<()> {
-    let mem = main_memory_dir(saves);
-    if mem.join("memory.dat").is_file() {
-        backup(&mem, backups_dir, &format!("{stamp}-before-restore"))?;
+/// Puts a folder with a save in place of the save there is, which goes to the backups first. (Not while the game runs: it holds the save and
+/// would write over it.) The new one is copied beside the old one before anything is moved: all or nothing.
+fn put(from: &Path, mem: &Path, backups_dir: &Path) -> Result<(), String> {
+    let (taking, aside) = (mem.with_extension("taking"), mem.with_extension("aside"));
+    let _ = std::fs::remove_dir_all(&taking);
+    let _ = std::fs::remove_dir_all(&aside);
+    let n = copy_files(from, &taking).map_err(|e| format!("The backup can't be read. {e}"))?;
+    if n == 0 {
+        return Err("That backup is gone.".into());
     }
-    let src = backup_dir.join("sdmemory");
-    if !src.join("memory.dat").is_file() {
-        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "the backup has no memory.dat"));
+    let had = mem.is_dir();
+    if had {
+        // (The save as it is, before it goes: nothing is pruned for it, the next one of the game's does that.)
+        if mem.join("memory.dat").is_file() {
+            backup(mem, backups_dir, &format!("{}{REPLACED}", crate::time::stamp()), usize::MAX).map_err(|e| format!("The save is in use. Nothing was changed. {e}"))?;
+        }
+        if let Err(e) = std::fs::rename(mem, &aside) {
+            let _ = std::fs::remove_dir_all(&taking);
+            return Err(format!("The save is in use. Nothing was changed. {e}"));
+        }
     }
-    // (The previous write's copy would otherwise outlive the restore.)
-    let _ = std::fs::remove_file(mem.join("memory.dat.bak"));
-    copy_files(&src, &mem)?;
+    if let Err(e) = std::fs::rename(&taking, mem) {
+        if had {
+            let _ = std::fs::rename(&aside, mem);
+        }
+        return Err(format!("The backup can't be put back. Nothing was changed. {e}"));
+    }
+    let _ = std::fs::remove_dir_all(&aside);
     Ok(())
 }
 
-/// UTC time as `YYYYMMDD-HHMMSS`.
-pub fn utc_stamp(t: SystemTime) -> String {
-    let secs = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let days = secs.div_euclid(86400);
-    let rem = secs.rem_euclid(86400);
-    // Civil-from-days (Howard Hinnant).
-    let z = days + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", y, m, d, rem / 3600, (rem / 60) % 60, rem % 60)
+/// How the folder of a save that another one took the place of ends.
+const REPLACED: &str = "-before-restore";
+
+/// Puts a backup back over the current save.
+pub fn restore(saves: &Path, backups_dir: &Path, backup_dir: &Path) -> Result<(), String> {
+    if !backup_dir.join("sdmemory").join("memory.dat").is_file() {
+        return Err("That backup is gone.".into());
+    }
+    put(&backup_dir.join("sdmemory"), &main_memory_dir(saves), backups_dir)
 }
+
+/// A backup's time (`YYYYMMDD-HHMMSS`, UTC) and whether it is a save that another one took the place of.
+pub fn when(backup_dir: &Path) -> (String, bool) {
+    let name = backup_dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    (name.get(..15).unwrap_or(&name).to_string(), name.contains(REPLACED))
+}
+
+/// Whether a file is this game's save: as large as its save-data memory, beginning with that size, with a checkpoint in it.
+fn is_save(f: &Path) -> bool {
+    let size = std::fs::metadata(f).map_or(0, |m| m.len());
+    size == MEMORY && std::fs::read(f).is_ok_and(|b| b[..4] == (MEMORY as u32 - 8).to_le_bytes() && checkpoint(&b).0.is_some())
+}
+
+/// The folder with this game's save in a folder a player picked, which may lie deeper in it. (A decrypted PS4 save is that file, `memory.dat`, whatever the folders around it are called.)
+fn find_save(dir: &Path, deep: u32) -> Option<PathBuf> {
+    if is_save(&dir.join("memory.dat")) {
+        return Some(dir.to_path_buf());
+    }
+    let mut l: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    l.sort();
+    if deep == 0 { None } else { l.iter().find_map(|d| find_save(d, deep - 1)) }
+}
+
+/// Takes in a decrypted save from elsewhere: it becomes the save, the one there was goes to the backups. `title`: whose game the player has.
+pub fn import(picked: &Path, saves: &Path, backups_dir: &Path, title: &str) -> Result<(), String> {
+    let from = find_save(picked, 5).ok_or("There is no PS4 save in that folder.")?;
+    let there = main_memory_dir(saves);
+    let mem = if there.is_dir() { there } else { saves.join("1").join(title).join("sdmemory") };
+    // (Only the save itself: what else lies beside it there is another program's. What the port keeps beside its own stays.)
+    let only = saves.join("import.taking");
+    let _ = std::fs::remove_dir_all(&only);
+    let copied = std::fs::create_dir_all(&only).and_then(|()| copy_files(&mem, &only)).and_then(|_| std::fs::copy(from.join("memory.dat"), only.join("memory.dat")));
+    let _ = std::fs::remove_file(only.join("memory.dat.bak"));
+    let r = copied.map_err(|e| format!("The save can't be copied. {e}"));
+    let r = r.and_then(|_| {
+        std::fs::create_dir_all(mem.parent().unwrap()).map_err(|e| format!("The save can't be copied. {e}"))?;
+        put(&only, &mem, backups_dir)
+    });
+    let _ = std::fs::remove_dir_all(&only);
+    r
+}
+
+/// The saves get another folder: one that has none yet gets copies of those there are (the old folder keeps its own); one that has some keeps them.
+pub fn take_along(from: &Path, to: &Path) -> std::io::Result<()> {
+    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            let to = to.join(e.file_name());
+            if e.file_type()?.is_dir() { copy(&e.path(), &to)? } else { std::fs::copy(e.path(), to).map(drop)? }
+        }
+        Ok(())
+    }
+    std::fs::create_dir_all(to)?;
+    // (Not into itself: that would never end.)
+    if from == to || !from.is_dir() || to.starts_with(from) || std::fs::read_dir(to)?.next().is_some() {
+        return Ok(());
+    }
+    copy(from, to)
+}
+
+/// A stage of the game's as a place's name: `s02_TricosCave` is Tricos Cave.
+pub fn place(stage: &str) -> String {
+    let name = stage.split_once('_').map_or(stage, |(a, b)| if a.starts_with('s') && a[1..].bytes().all(|c| c.is_ascii_digit()) { b } else { stage });
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        let before = name.chars().nth(i.wrapping_sub(1));
+        if i > 0 && (c.is_uppercase() && before.is_some_and(|b| b.is_lowercase()) || c.is_ascii_digit() && before.is_some_and(|b| b.is_alphabetic())) {
+            out.push(' ');
+        }
+        out.push(if c == '_' { ' ' } else { c });
+    }
+    out
+}
+
+pub use crate::time::stamp_of as utc_stamp;
 
 #[cfg(test)]
 mod tests {
@@ -207,30 +290,69 @@ mod tests {
         assert_eq!(checkpoint(&[0u8; 32]), (None, None));
     }
 
+    /// A save as the game's: its size, how it begins, and where it stands.
+    fn save(stage: &str) -> Vec<u8> {
+        let mut d = (MEMORY as u32 - 8).to_le_bytes().to_vec();
+        for s in ["Stage", stage, "Scene", "s02_02"] {
+            d.extend(lp(s));
+        }
+        d.resize(MEMORY as usize, 0);
+        d
+    }
+    fn place_of(d: &Path) -> String {
+        checkpoint(&std::fs::read(d.join("memory.dat")).unwrap()).0.unwrap()
+    }
+
     #[test]
-    fn backup_restore_prune() {
+    fn saves_are_kept_put_back_and_taken_in() {
         let tmp = std::env::temp_dir().join(format!("tlg-config-saves-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        let saves = tmp.join("saves");
-        let bk = tmp.join("save-backups");
+        let (saves, bk) = (tmp.join("saves"), tmp.join("save-backups"));
         let mem = saves.join("1").join(TITLE).join("sdmemory");
         std::fs::create_dir_all(mem.join("sce_sys")).unwrap();
-        std::fs::write(mem.join("memory.dat"), b"one").unwrap();
+        std::fs::write(mem.join("memory.dat"), save("s01_One")).unwrap();
         std::fs::write(mem.join("sce_sys").join("param.bin"), b"p").unwrap();
         assert_eq!(main_memory_dir(&saves), mem);
-        let b1 = backup(&mem, &bk, "20261015-120000").unwrap();
-        std::fs::write(mem.join("memory.dat"), b"two").unwrap();
-        let b2 = backup(&mem, &bk, "20261015-120000").unwrap();
+        let b1 = backup(&mem, &bk, "20261015-120000", 20).unwrap();
+        std::fs::write(mem.join("memory.dat"), save("s02_Two")).unwrap();
+        std::fs::write(mem.join("memory.dat.bak"), save("s01_One")).unwrap();
+        let b2 = backup(&mem, &bk, "20261015-120000", 20).unwrap();
         assert!(b2.ends_with("20261015-120000-2"));
         assert_eq!(backups(&bk).len(), 2);
-        restore(&saves, &bk, &b1, "20261015-130000").unwrap();
-        assert_eq!(std::fs::read(mem.join("memory.dat")).unwrap(), b"one");
+        restore(&saves, &bk, &b1).unwrap();
+        // (The write before belongs to the save that went.)
+        assert!(place_of(&mem) == "s01_One" && !mem.join("memory.dat.bak").exists() && mem.join("sce_sys/param.bin").exists());
         let list = backups(&bk);
-        assert_eq!(list.len(), 3);
-        assert_eq!(std::fs::read(list[0].dir.join("sdmemory").join("memory.dat")).unwrap(), b"two");
+        assert_eq!((list.len(), when(&list[0].dir).1, when(&list[1].dir)), (3, true, ("20261015-120000".to_string(), false)));
+        assert_eq!(list[0].stage.as_deref(), Some("s02_Two"));
+        assert_eq!(std::fs::read_dir(mem.parent().unwrap()).unwrap().count(), 1);
+        assert!(restore(&saves, &bk, &tmp.join("gone")).is_err());
+        // From elsewhere: found deeper in what was picked, and only what is this game's save.
+        let from = tmp.join("ps4").join("CUSA03627").join("save");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("memory.dat"), b"another game's").unwrap();
+        assert_eq!(import(&tmp.join("ps4"), &saves, &bk, TITLE).unwrap_err(), "There is no PS4 save in that folder.");
+        std::fs::write(from.join("memory.dat"), save("s09_TheTower")).unwrap();
+        import(&tmp.join("ps4"), &saves, &bk, TITLE).unwrap();
+        assert_eq!((place_of(&mem).as_str(), backups(&bk).len()), ("s09_TheTower", 4));
+        // The same where there is no save yet, in the folder of the player's own release.
+        let new = tmp.join("new");
+        import(&tmp.join("ps4"), &new, &bk, TITLES[1]).unwrap();
+        assert_eq!(place_of(&new.join("1").join(TITLES[1]).join("sdmemory")), "s09_TheTower");
+        assert_eq!(std::fs::read_dir(&new).unwrap().count(), 1);
+        // Another folder for them all: an empty one gets them, one with saves keeps its own.
+        let other = tmp.join("other");
+        take_along(&saves, &other).unwrap();
+        assert_eq!(place_of(&main_memory_dir(&other)), "s09_TheTower");
+        take_along(&saves, &new).unwrap();
+        assert!(memory_dirs(&new).len() == 1 && take_along(&saves, &saves.join("inside")).is_ok() && !saves.join("inside").join("1").exists());
         prune(&bk, 1);
         assert_eq!(backups(&bk).len(), 1);
         let _ = std::fs::remove_dir_all(&tmp);
-        assert_eq!(utc_stamp(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_760_529_600)), "20251015-120000");
+    }
+
+    #[test]
+    fn stages_read_as_places() {
+        assert_eq!((place("s02_TricosCave").as_str(), place("s12_Tower2").as_str(), place("Other_Place").as_str(), place("").as_str()), ("Tricos Cave", "Tower 2", "Other Place", ""));
     }
 }

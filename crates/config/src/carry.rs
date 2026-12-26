@@ -15,24 +15,27 @@
 //! with that folder: the launcher says so and can move them into its own
 //! (`move_into`, a rename on the same drive).
 
-use crate::paths::{BASE_DIR, Layout, PORTABLE_MARKER, Paths, UPDATE_DIR};
-use crate::settings::Settings;
+use crate::Values;
+use crate::paths::{BASE_DIR, GAME, LAUNCHER, Layout, PORTABLE_DIR, PORTABLE_MARKER, Paths, UPDATE_DIR, program};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// The programs whose folder is a version of the port.
-const PROGRAMS: [&str; 2] = ["tlg-launcher.exe", "tlg.exe"];
+const PROGRAMS: [&str; 2] = [LAUNCHER, GAME];
 
 /// What a profile holds: (file or folder, what it is, in the user folder
 /// rather than the cache folder).
-const ITEMS: [(&str, &str, bool); 6] = [
+/// (What versions up to 0.8.3 compiled for their renderer is of no use to this one.)
+const ITEMS: [(&str, &str, bool); 8] = [
     ("settings.txt", "settings", true),
     ("input.txt", "key bindings", true),
+    ("settings-backups", "settings", true),
+    ("trophy-key.txt", "trophy key", true),
+    ("shortcuts.txt", "shortcuts", true),
     ("saves", "saves", true),
     ("save-backups", "save backups", true),
-    ("pipeline-cache.bin", "shader cache", false),
-    ("pipeline-manifest.bin", "shader cache", false),
+    ("native-pipelines.bin", "shader cache", false),
 ];
 
 /// An earlier version's profile.
@@ -54,7 +57,7 @@ pub fn is_empty(paths: &Paths) -> bool {
 
 /// Whether `dir` holds a version of the port.
 pub fn is_port_folder(dir: &Path) -> bool {
-    PROGRAMS.iter().any(|p| dir.join(p).is_file())
+    PROGRAMS.iter().any(|p| program(dir, p).is_file())
 }
 
 /// The path with links resolved, without the `\\?\` prefix of a drive path
@@ -88,7 +91,7 @@ fn find_earlier_in(paths: &Paths, installed: &Paths) -> Option<Earlier> {
     let here = canon(&paths.exe_dir);
     if let Some(parent) = paths.exe_dir.parent() {
         for e in std::fs::read_dir(parent).into_iter().flatten().flatten() {
-            let (dir, user) = (e.path(), e.path().join("user"));
+            let (dir, user) = (e.path(), e.path().join(PORTABLE_DIR));
             if dir.join(PORTABLE_MARKER).is_file() && user.join("settings.txt").is_file() && is_port_folder(&dir) && canon(&dir) != here {
                 found.push(Earlier { game_root: user.join("game"), cache: user.clone(), user, dir, portable: true });
             }
@@ -121,7 +124,7 @@ pub fn carry_over(paths: &Paths, from: &Earlier) -> io::Result<(Paths, Vec<&'sta
     let mut paths = paths.clone();
     if from.portable && paths.layout == Layout::User {
         std::fs::write(paths.exe_dir.join(PORTABLE_MARKER), "")?;
-        paths = Paths::for_exe(&paths.exe_dir.join("tlg-launcher.exe"));
+        paths = Paths::for_exe(&program(&paths.exe_dir, LAUNCHER));
     }
     let mut copied = Vec::new();
     for (name, what, user) in ITEMS {
@@ -136,12 +139,12 @@ pub fn carry_over(paths: &Paths, from: &Earlier) -> io::Result<(Paths, Vec<&'sta
         }
     }
     // (Game folders at the earlier profile's default location stay there.)
-    let (mut s, _) = Settings::load(&paths.settings_file());
+    let (mut v, _) = Values::read(&paths)?;
     let (base, update) = (from.game_root.join(BASE_DIR), from.game_root.join(UPDATE_DIR));
-    if s.game_dir.is_none() && base.join("eboot.bin").is_file() && !paths.default_base().join("eboot.bin").is_file() {
-        s.game_dir = Some(base);
-        s.update_dir = update.join("eboot.bin").is_file().then_some(update);
-        s.save(&paths.settings_file())?;
+    if v.get("game_dir").is_empty() && base.join("eboot.bin").is_file() && !paths.default_base().join("eboot.bin").is_file() {
+        let update = if update.join("eboot.bin").is_file() { update.display().to_string() } else { String::new() };
+        v.put("game_dir", &base.display().to_string()).and_then(|()| v.put("update_dir", &update)).map_err(io::Error::other)?;
+        v.write(&paths)?;
         copied.push("game folders");
     }
     Ok((paths, copied))
@@ -201,7 +204,7 @@ mod tests {
         put(&old.join("user").join("settings.txt"), "frame_cap = 60\n");
         put(&old.join("user").join("input.txt"), "walk = Alt\n");
         put(&old.join("user").join("saves").join("1").join("CUSA03627").join("sdmemory").join("memory.dat"), "save");
-        put(&old.join("user").join("pipeline-cache.bin"), "cache");
+        put(&old.join("user").join("native-pipelines.bin"), "cache");
         put(&old.join("user").join("game").join(BASE_DIR).join("eboot.bin"), "");
         put(&old.join("user").join("game").join(UPDATE_DIR).join("eboot.bin"), "");
         // (Another port's folder without a profile, and a stray folder.)
@@ -219,7 +222,7 @@ mod tests {
             assert!(new.join(PORTABLE_MARKER).is_file());
         }
         assert_eq!(what, ["settings", "key bindings", "saves", "shader cache", "game folders"]);
-        let (s, _) = Settings::load(&p.settings_file());
+        let s = crate::settings::Settings::from_values(&Values::read(&p).unwrap().0);
         assert_eq!(s.frame_cap, crate::settings::FrameCap::Fps60);
         // (The game files stay in the old folder: named, not copied.)
         assert_eq!(s.game_dir, Some(old.join("user").join("game").join(BASE_DIR)));

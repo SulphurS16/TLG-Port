@@ -1,0 +1,2 @@
+# The public half of the key the releases are signed with, in base64, on a line of its own. None yet: tools/release/key.sh makes both halves before the first release that updates itself. Until then the
+# launcher offers no update at all, and one signed with any other key is never taken.

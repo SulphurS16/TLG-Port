@@ -1,0 +1,396 @@
+# The port's own texts in the language of trico_*.psarc this file is for (words.rs): the English text of en.txt, a tab, this language's. Short, without colons and semicolons.
+# Pages
+Game	Игра
+Display	Экран
+Graphics	Графика
+Effects	Эффекты
+Sound	Звук
+Controls	Управление
+Keys and Buttons	Клавиши и кнопки
+Interface	Интерфейс
+Saves	Сохранения
+Extras	Дополнительно
+PC Settings	Настройки ПК
+Frame rate, resolution, screen and window.	Частота кадров, разрешение, экран и окно.
+Anti-aliasing, upscaling, shadows and lighting.	Сглаживание, масштабирование, тени и свет.
+Blur, glow and other effects.	Размытие, свечение и эффекты.
+Volume, speakers and audio device.	Громкость, колонки и аудиоустройство.
+Mouse, button prompts, keys and buttons.	Мышь, подсказки кнопок, клавиши и кнопки.
+Language, menu size and intro logos.	Язык, размер меню и логотипы при запуске.
+Where saves are kept.	Где лежат сохранения.
+Cut content still in the game's files.	Вырезанное, что ещё есть в файлах игры.
+A key or mouse button for every control.	Клавиша или кнопка мыши для каждого действия.
+The trophies you have and those still to come.	Полученные трофеи и те, что ещё впереди.
+# Settings and what they are for
+Frame Rate Limit	Предел частоты кадров
+The most frames per second. The game keeps its speed.	Предел кадров в секунду. Скорость игры не меняется.
+Enter a number from {} to {}.	Введите число от {} до {}.
+Stops tearing. Fast has less delay. Off has the least.	Убирает разрывы кадра. Быстро снижает задержку. Выкл. даёт наименьшую.
+Low Latency	Низкая задержка
+Starts each frame as late as possible for faster response.	Каждый кадр начинается как можно позже ради быстрого отклика.
+Frames In Between	Промежуточные кадры
+Draws more frames for smoother motion when the card has time.	Рисует больше кадров для плавности, когда видеокарта успевает.
+Resolution	Разрешение
+The size of the picture.	Размер картинки.
+Aspect Ratio	Соотношение сторон
+A wider picture shows more to the sides.	Широкая картинка показывает больше по бокам.
+Window Mode	Режим окна
+Alt+Enter switches between a window and the whole screen.	Alt+Enter переключает окно и полный экран.
+Monitor	Монитор
+The screen the game is on.	Экран, на котором игра.
+Fullscreen Resolution	Полноэкранное разрешение
+The screen's size in fullscreen.	Разрешение экрана в полноэкранном режиме.
+Refresh Rate	Частота обновления
+The screen's rate in fullscreen.	Частота обновления экрана в полноэкранном режиме.
+Window Size	Размер окна
+The size of the window.	Размер окна игры.
+Image Shape	Форма изображения
+How the picture fits a window of another shape.	Картинка в окне другой формы.
+Window Scaling	Масштаб в окне
+How the picture is enlarged to the window.	Увеличение картинки до размера окна.
+Needs HDR turned on in the system.	Нужно включить HDR в системе.
+HDR Brightness	Яркость HDR
+How bright white is in HDR.	Насколько ярок белый цвет в HDR.
+Graphics Card	Видеокарта
+The card that draws the game.	Карта, которая рисует игру.
+Quality Preset	Общее качество
+Sets filtering, shadows and lighting together.	Задаёт сразу фильтрацию, тени и свет.
+Anti-Aliasing	Сглаживание
+Smooths edges. DLSS, FSR and XeSS can also upscale.	Сглаживает края. DLSS, FSR и XeSS умеют и масштабировать.
+Download DLSS	Скачать DLSS
+Upscaling	Масштабирование
+DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR и XeSS увеличивают меньшую картинку. Быстрее.
+Render Scale	Масштаб рендеринга
+Lower is faster. Higher is smoother.	Ниже значение, выше скорость. Выше значение, глаже картинка.
+Sharpening	Резкость
+Makes the picture crisper.	Делает картинку чётче.
+Shadow Quality	Качество теней
+How sharp shadows are. High needs more video memory.	Насколько тени чёткие. Высокому качеству нужно больше видеопамяти.
+Texture Filtering	Фильтрация текстур
+Keeps textures sharp at an angle.	Чёткие текстуры под углом.
+Ambient Occlusion	Затенение в углах
+Soft shading in corners.	Мягкие тени в углах.
+Ray-Traced AO	AO с трассировкой лучей
+Truer shading in corners. Half Resolution is faster.	Точнее тени в углах. Половинное разрешение быстрее.
+Ray-Traced Shadows	Трассируемые тени
+Truer shadows of the sun.	Точные тени от солнца.
+This graphics card has no ray tracing.	Эта видеокарта не поддерживает трассировку лучей.
+Field of View	Поле зрения
+How much you see at once.	Сколько видно за раз.
+Camera Distance	Дальность камеры
+How far the camera stays behind the boy.	Насколько далеко камера держится позади мальчика.
+Motion Blur	Размытие в движении
+Blurs the picture when the camera turns quickly.	Размывает картинку при быстром повороте камеры.
+Depth of Field	Глубина резкости
+Blurs what is out of focus.	Размывает всё не в фокусе.
+Bloom	Свечение
+A glow around bright lights.	Свечение вокруг яркого света.
+Chromatic Aberration	Хроматическая аберрация
+Colour fringes in light shafts.	Цветная кайма в лучах света.
+Vignette	Виньетирование
+Darker corners of the picture.	Затемняет углы картинки.
+Reflections	Отражения
+Reflections on water and wet surfaces.	Отражения на воде и мокрых поверхностях.
+Volumetric Fog	Объёмный туман
+Fog that light shines through.	Туман, сквозь который светит свет.
+Light Shafts	Лучи света
+Rays of light through mist and gaps.	Лучи света сквозь туман и щели.
+Volume	Громкость
+How loud the whole game is.	Громкость всей игры.
+Speaker Setup	Конфигурация динамиков
+Headphones needs Windows Sonic or Dolby Atmos.	Наушникам нужен Windows Sonic или Dolby Atmos.
+Audio Device	Аудиоустройство
+The device that plays the sound.	Устройство, которое воспроизводит звук.
+Mute in Background	Без звука в фоне
+Mutes the game while another window is in front.	Без звука, пока активно другое окно.
+Pause in Background	Пауза в фоне
+Pauses the game while another window is in front.	Пауза, пока активно другое окно.
+Mouse Look	Обзор мышью
+The mouse turns the camera.	Мышь поворачивает камеру.
+Mouse Sensitivity	Чувствительность мыши
+How fast the mouse turns the camera.	Как быстро мышь поворачивает камеру.
+Vertical Sensitivity	Чувств. по вертикали
+How fast the mouse turns the camera up and down.	Как быстро мышь поворачивает камеру вверх и вниз.
+Invert Mouse X	Инверсия мыши по X
+Moving the mouse right looks left.	Движение мыши вправо поворачивает взгляд влево.
+Invert Mouse Y	Инверсия мыши по Y
+Moving the mouse forward looks down.	Движение мыши вперёд опускает взгляд вниз.
+Mouse in Menus	Мышь в меню
+Left selects, right goes back, the wheel moves.	Левая выбирает, правая возвращает, колесо двигает.
+Mouse Pointer	Указатель мыши
+Point and click in the menus.	Наводите и щёлкайте в меню.
+Button Prompts	Подсказки кнопок
+The buttons the game shows. Automatic follows the last device used.	Кнопки на экране игры. Авто выбирает их по последнему устройству.
+Vibration	Вибрация
+How strongly the controller vibrates.	Сила вибрации геймпада.
+Language	Язык
+The language of menus, subtitles and voices.	Язык меню, субтитров и озвучки.
+Menu and HUD Size	Размер меню и HUD
+The size of menus, prompts and subtitles.	Размер меню, подсказок и субтитров.
+HUD Width	Ширина интерфейса
+Where the HUD sits on wide screens.	Где располагается HUD на широких экранах.
+HUD Edge Distance	Отступ интерфейса
+How far the HUD stays from the screen's edges.	Как далеко HUD отстоит от краёв экрана.
+Skip Intro Logos	Пропуск заставок
+Starts at the title screen.	Игра начинается с начального экрана.
+Performance Overlay	Оверлей статистики
+Shows the frame rate and more in the corner.	Показывает в углу частоту кадров и другое.
+Save Folder	Папка сохранений
+Save Backups	Копии сохранений
+How many backups to keep of each save.	Сколько копий каждого сохранения хранить.
+Trico's Drool	Слюни Трико
+Trico drools over the smell pots. Cut before release.	Трико пускает слюни над пахучими горшками. Вырезано до выхода игры.
+Cut Narration	Вырезанный рассказ
+Hints cut before release. They don't count for the hints trophy.	Подсказки, вырезанные до выхода игры. Для трофея за подсказки не считаются.
+E3 Slow Motion	Замедление из E3
+The jump at the collapsing bridge slows down as in the E3 demo.	Прыжок на рушащемся мосту замедляется, как в демо E3.
+Trico Plays	Трико играет
+Trico now and then sniffs and paws the boy. Cut before release.	Иногда Трико обнюхивает мальчика и трогает его лапой. Вырезано до выхода игры.
+Game Folder	Папка игры
+The folder of the game, version 01.00.	Папка игры, версия 01.00.
+Update Folder	Папка обновления
+The folder of update 01.03. Empty if the game folder holds it.	Папка обновления 01.03. Пусто, если оно в папке игры.
+Overlays	Оверлеи
+Other programs draw over the game. Off helps if one crashes it.	Другие программы рисуют поверх игры. Выкл. помогает, если из-за них она падает.
+Check for Updates	Проверять обновления
+Looks for a new version at every start.	Ищет новую версию при каждом запуске.
+Free the Mouse	Отпустить мышь
+The key that lets go of the mouse.	Клавиша, которая отпускает мышь.
+# Values
+On	Вкл.
+Off	Выкл.
+Low	Низкое
+High	Высокое
+Max	Макс.
+Small	Краткий
+Full	Полный
+Fast	Быстро
+Boost	Усиленно
+Smooth	Плавно
+Sharp	Чётко
+Custom	Своё
+Custom...	Своё...
+{} (Custom)	{} (своё)
+Automatic	Авто
+Default	По умолчанию
+Documents	Документы
+Unlimited	Без ограничения
+Display ({})	Экран ({})
+Windowed	В окне
+Borderless	Без рамки
+Fullscreen	Полный экран
+Black Bars	Чёрные полосы
+Stretch	Растянуть
+Same as Desktop	Как рабочий стол
+Centred	По центру
+Full Width	Во всю ширину
+{} (Ultrawide)	{} (сверхширокий)
+{} (Super Ultrawide)	{} (суперширокий)
+{} % (Supersampling)	{} % (суперсэмплинг)
+{} % (Native)	{} % (родное)
+{} % (Ultra Quality)	{} % (ультракачество)
+{} % (Quality)	{} % (качество)
+{} % (Balanced)	{} % (баланс)
+{} % (Performance)	{} % (быстродействие)
+{} % (Ultra Performance)	{} % (ультрабыстрое)
+Game's Filter	Фильтр игры
+Half Resolution	Половинное разрешение
+Full Resolution	Полное разрешение
+Keyboard & Mouse	Клавиатура и мышь
+Stereo	Стерео
+Headphones	Наушники
+# Keys and buttons
+Move Forward	Вперёд
+Move Back	Назад
+Move Left	Влево
+Move Right	Вправо
+Walk (Hold)	Шаг (удерживать)
+Jump (Triangle)	Прыжок (Треугольник)
+Grab (Circle)	Захват (Круг)
+Crouch (Cross)	Присесть (Крест)
+Throw (Square)	Бросок (Квадрат)
+D-pad Up	Крестовина вверх
+D-pad Down	Крестовина вниз
+D-pad Left	Крестовина влево
+D-pad Right	Крестовина вправо
+Camera Up	Камера вверх
+Camera Down	Камера вниз
+Camera Left	Камера влево
+Camera Right	Камера вправо
+Pause / Back	Пауза / Назад
+Options	Настройки
+Touchpad	Сенсорная панель
+Left Mouse	Левая кнопка мыши
+Right Mouse	Правая кнопка мыши
+Middle Mouse	Средняя кнопка мыши
+Mouse {}	Кнопка мыши {}
+Wheel Up	Колесо вверх
+Wheel Down	Колесо вниз
+Up Arrow	Стрелка вверх
+Down Arrow	Стрелка вниз
+Left Arrow	Стрелка влево
+Right Arrow	Стрелка вправо
+Space	Пробел
+Enter	Enter
+Left Shift	Левый Shift
+Right Shift	Правый Shift
+Left Ctrl	Левый Ctrl
+Right Ctrl	Правый Ctrl
+Left Alt	Левый Alt
+Right Alt	Правый Alt
+Page Up	Page Up
+Page Down	Page Down
+Second Key	Вторая клавиша
+Controller	Контроллер
+Clear	Очистить
+Reset	Сбросить
+nothing	пусто
+Press the new key for {}. Escape keeps {}.	Нажмите новую клавишу для {}. Escape оставит {}.
+Press the new button for {}. Escape keeps {}.	Нажмите новую кнопку для {}. Escape оставит {}.
+Press the new key for {}. Backspace clears it, Escape keeps it.	Нажмите новую клавишу для {}. Backspace очистит, Escape оставит.
+Select, then press a key or mouse button.	Выберите и нажмите клавишу или кнопку мыши.
+{} is now {}.	{} теперь {}.
+{} is now {}. {} has it no longer.	{} теперь {}. У {} её больше нет.
+{} can't be used. {} stays {}.	{} использовать нельзя. {} остаётся {}.
+All keys and buttons are back to default.	Все клавиши и кнопки сброшены по умолчанию.
+# In the game's menu
+Back	Назад
+Yes	Да
+No	Нет
+Trophies	Трофеи
+Quit Game	Выйти из игры
+Quit the game?	Выйти из игры?
+Progress is kept up to the last checkpoint.	Прогресс сохранён до последней контрольной точки.
+Put this page back to default?	Сбросить эту страницу?
+Counts from the next start.	Действует со следующего запуска.
+That can't be changed right now.	Сейчас это нельзя изменить.
+Choose Folder	Выбрать папку
+Another folder for saves. An empty one gets a copy of them.	Другая папка для сохранений. В пустую они копируются.
+Open Folder	Открыть папку
+Shows the save folder.	Показывает папку сохранений.
+Trophy Key	Ключ трофеев
+Saved	Сохранён
+Paste	Вставить
+Copy your PS4 trophy key and select this. With it the game names its trophies.	Скопируйте свой ключ трофеев PS4 и выберите это. С ним у трофеев появятся названия.
+Your PS4 trophy key names the trophies. Copy another one and select this to change it.	Ваш ключ трофеев PS4 даёт трофеям названия. Чтобы сменить его, скопируйте другой и выберите это.
+The clipboard is empty. Copy the trophy key first.	Буфер обмена пуст. Сначала скопируйте ключ трофеев.
+Trophy {}	Трофей {}
+Trophy Earned	Получен трофей
+Hidden Trophy	Скрытый трофей
+Its name needs your PS4 trophy key.	Для названия нужен ваш ключ трофеев PS4.
+Earned	Получен
+Not Earned	Не получен
+Platinum	Платина
+Gold	Золото
+Silver	Серебро
+Bronze	Бронза
+# The launcher
+Play	Играть
+Reset Settings	Сброс настроек
+Open Logs	Открыть логи
+Join the Discord	Наш Discord
+Uninstall	Удалить
+Update	Обновить
+Undo Update	Откатить обновление
+Choose...	Выбрать...
+Open	Открыть
+The game's files are fine.	Файлы игры в порядке.
+And {} more.	И ещё {}.
+Move Here	Переместить сюда
+The game lies in the folder of another version, {}. Deleting that deletes the game too.	Игра лежит в папке другой версии, {}. Если удалить её, удалится и игра.
+Move the game into this version's folder?	Переместить игру в папку этой версии?
+Move	Переместить
+The folder can't be moved. {}	Папку не удаётся переместить. {}
+Your PS4 trophy key, 32 digits. With it the game names its trophies.	Ваш ключ трофеев PS4, 32 знака. С ним у трофеев появятся названия.
+That is no trophy key. One has 32 digits from 0 to F.	Это не ключ трофеев. В нём 32 знака от 0 до F.
+The trophy key doesn't open this game's trophies.	Ключ не открывает трофеи этой игры.
+The game's files hold no trophies.	В файлах игры нет трофеев.
+The trophy key is saved.	Ключ трофеев сохранён.
+The trophy key can't be written. {}	Ключ трофеев не записывается. {}
+Safe Mode	Безопасный режим
+Starts once with default graphics and without overlays.	Один запуск с графикой по умолчанию и без оверлеев.
+Desktop Shortcut	Ярлык на столе
+Start Menu Shortcut	Ярлык в меню «Пуск»
+Menu Entry	Пункт меню
+Cancel	Отмена
+OK	ОК
+Close	Закрыть
+Restore	Вернуть
+No Backup	Нет копии
+Backup of {}	Копия от {}
+Replaced {}	Заменено {}
+Restored the backup of {}.	Копия от {} восстановлена.
+Import PS4 Save	Импорт с PS4
+The save is imported.	Сохранение импортировано.
+There is no PS4 save in that folder.	В этой папке нет сохранения PS4.
+The save can't be copied. {}	Сохранение не копируется. {}
+That backup is gone.	Этой копии больше нет.
+The backup can't be read. {}	Копия не читается. {}
+The save is in use. Nothing was changed. {}	Сохранение занято. Всё цело. {}
+The backup can't be put back. Nothing was changed. {}	Копию не вернуть. Ничего не изменено. {}
+The saves can't be copied there. {}	Сохранения туда не копируются. {}
+Settings and saves are taken over from {}.	Настройки и сохранения взяты из {}.
+The version before can't be taken over. {}	Прошлую версию не удаётся перенять. {}
+The settings can't be read. {}	Настройки не читаются. {}
+The settings can't be read now.	Настройки сейчас не читаются.
+The settings can't be written. {}	Настройки не записываются. {}
+Put all settings back to default?	Вернуть все настройки по умолчанию?
+All settings are back to default.	Все настройки сброшены по умолчанию.
+Remove the port from this PC? The game's files stay.	Удалить порт с этого ПК? Файлы игры останутся.
+Delete saves too	И сохранения удалить
+The port is removed.	Порт удалён.
+The port is removed. Delete what is left by hand. {}	Порт удалён. Удалите остатки вручную. {}
+There are no logs yet.	Логов пока нет.
+# The game's files
+Choose your game folder, CUSA03627 or CUSA03745.	Выберите папку игры, CUSA03627 или CUSA03745.
+There are no game files in {}.	В {} нет файлов игры.
+{} is missing.	Нет файла {}.
+{} is missing or damaged.	{} отсутствует или повреждён.
+{} is damaged.	{} повреждён.
+{} is incomplete. Copy it again.	{} неполный. Скопируйте его ещё раз.
+{} is still encrypted. The port needs decrypted files.	{} всё ещё зашифрован. Порту нужны расшифрованные файлы.
+{} holds {}. The port needs {} or {}.	В {} лежит {}. Порту нужна {} или {}.
+{} is version {}. The port needs {}.	{} имеет версию {}. Порту нужна {}.
+There is no language file in {}, such as {}.	В {} нет языкового файла, например {}.
+The game folder holds only the update. Choose version {} there.	В папке игры только обновление. Выберите там версию {}.
+The game folder holds the update already. Leave the update folder empty.	В папке игры уже есть обновление. Оставьте папку обновления пустой.
+The update {} is missing. Choose its folder too.	Нет обновления {}. Выберите и его папку.
+The update folder holds the game. Choose the update {} there.	В папке обновления лежит игра. Выберите там обновление {}.
+The update is for {}. The game is {}.	Обновление для {}. Игра {}.
+# How the game ended
+The game is running.	Игра запущена.
+The game can't be started. {}	Игру не запустить. {}
+The game didn't end properly last time. Safe Mode may help.	В прошлый раз игра закрылась неправильно. Может помочь безопасный режим.
+The game couldn't start. A current graphics driver may help.	Игра не запустилась. Может помочь свежий графический драйвер.
+No graphics card here can draw the game. A current driver may help.	Ни одна видеокарта здесь не может рисовать игру. Может помочь свежий драйвер.
+The game was started in a way it doesn't know.	Игру запустили неизвестным ей способом.
+The game's files aren't right.	С файлами игры что-то не так.
+Another program is in the way of the game. Close overlays and try again.	Игре мешает другая программа. Закройте оверлеи и повторите.
+The game doesn't run under Wine or Proton yet.	Игра пока не работает в Wine и Proton.
+The game is already running.	Игра уже запущена.
+The game can't write to its folder. Move it to another one.	Игра не может писать в свою папку. Переместите её в другую.
+Another program is using your save. Close it and start the game again.	Ваше сохранение занято другой программой. Закройте её и запустите игру снова.
+The PC ran out of memory. Close other programs and try again.	На ПК кончилась память. Закройте другие программы и повторите.
+This PC's processor is too old for the game.	Процессор этого ПК слишком старый для игры.
+The graphics card stopped answering. A current driver may help.	Видеокарта перестала отвечать. Может помочь свежий драйвер.
+The game stopped because of a fault.	Игра остановилась из-за сбоя.
+The logs show what happened.	Что случилось, видно в логах.
+Another program was drawing over it. Start the game without such overlays from now on?	Поверх рисовала другая программа. Запускать игру теперь без таких оверлеев?
+Turn Off Overlays	Выключить оверлеи
+# Updates and downloads
+Version {} is out.	Вышла версия {}.
+Downloading version {}, {} %	Загрузка версии {}, {} %
+Installing...	Установка...
+Version {} is installed.	Версия {} установлена.
+The update was interrupted. The old version is back.	Обновление прервано. Возвращена старая версия.
+The new version didn't start. The old one is back.	Новая версия не запустилась. Возвращена старая.
+Close the game first.	Сначала закройте игру.
+The download stopped. {}	Загрузка прервалась. {}
+The download isn't right. Nothing was changed.	Загрузка повреждена. Ничего не изменено.
+The folder can't be written to. {}	В папку нельзя записать. {}
+The disk can't take the update. {}	Диск не принимает обновление. {}
+Download	Скачать
+Download DLSS from NVIDIA? By doing so you accept NVIDIA's license.	Скачать DLSS у NVIDIA? Тем самым вы принимаете лицензию NVIDIA.
+License	Лицензия
+Downloading DLSS, {} %	Загрузка DLSS, {} %
+DLSS is ready.	DLSS готов.

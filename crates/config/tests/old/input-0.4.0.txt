@@ -1,0 +1,61 @@
+# The Last Guardian (tlg): keyboard and mouse settings. The launcher's
+# Controls page edits this file; changes apply the next time the game starts.
+# Delete the file to get the defaults back.
+#
+# Bindings: <control> = <input>[, <input>...], or none. Controls are the
+# DualShock 4's: cross circle square triangle up down left right (d-pad) l1
+# r1 l2 r2 l3 r3 options touchpad, stick directions ls_up ls_down ls_left
+# ls_right rs_up rs_down rs_left rs_right, walk (left stick at half
+# deflection while held) and pause_back (Options while playing, Circle - back -
+# in menus).
+# Inputs: A-Z, 0-9, F1-F24, Space, Enter, Escape, Tab, Backspace, Shift,
+# LShift, RShift, Ctrl, LCtrl, RCtrl, Alt, LAlt, RAlt, Up, Down, Left, Right,
+# Insert, Delete, Home, End, PageUp, PageDown, Numpad0-Numpad9, Minus, Equals,
+# LBracket, RBracket, Semicolon, Quote, Comma, Period, Slash, Backslash,
+# Grave, CapsLock, vkXX (any virtual-key code in hex); mouse: MouseLeft,
+# MouseRight, MouseMiddle, Mouse4, Mouse5, WheelUp, WheelDown (mouse inputs
+# count while the mouse is captured).
+
+ls_up = W
+ls_down = S
+ls_left = A
+ls_right = D
+walk = LShift
+triangle = Space
+circle = E, MouseLeft
+cross = C, Enter
+square = F, MouseRight
+r1 = Q, Mouse5
+l1 = R, Mouse4
+r2 = X
+l2 = Z
+r3 = V, MouseMiddle
+l3 = B
+up = Up
+down = Down
+left = Left
+right = Right
+rs_up = I
+rs_down = K
+rs_left = J
+rs_right = L
+pause_back = Escape
+options = Tab
+touchpad = T
+
+# Mouse: a click into the window captures the mouse; release_mouse (or
+# switching away from the window) frees it. Mouse look turns the game camera
+# directly by the raw motion (no acceleration, smoothing or dead zone;
+# sensitivity 1.0 is 0.04 degrees per count, separately for x and y); it is
+# never turned into right-stick input.
+mouse_look = on
+mouse_sensitivity_x = 1.0
+mouse_sensitivity_y = 1.0
+mouse_invert_x = off
+mouse_invert_y = off
+release_mouse = F1
+# In menus (the title screen and main menu, the pause menu, loading
+# screens, most cutscenes) the left button selects (Cross), the right button
+# goes back (Circle) and the wheel moves the selection (d-pad up/down),
+# whatever the bindings above.
+menu_mouse = on

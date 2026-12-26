@@ -1,0 +1,396 @@
+# The port's own texts in the language of trico_*.psarc this file is for (words.rs): the English text of en.txt, a tab, this language's. Short, without colons and semicolons.
+# Pages
+Game	Spill
+Display	Visning
+Graphics	Grafikk
+Effects	Effekter
+Sound	Lyd
+Controls	Kontroller
+Keys and Buttons	Taster og knapper
+Interface	Grensesnitt
+Saves	Lagringer
+Extras	Ekstra
+PC Settings	PC-innstillinger
+Frame rate, resolution, screen and window.	Bildefrekvens, oppløsning, skjerm og vindu.
+Anti-aliasing, upscaling, shadows and lighting.	Kantutjevning, oppskalering, skygger og lys.
+Blur, glow and other effects.	Uskarphet, glød og andre effekter.
+Volume, speakers and audio device.	Volum, høyttalere og lydenhet.
+Mouse, button prompts, keys and buttons.	Mus, knappesymboler, taster og knapper.
+Language, menu size and intro logos.	Språk, menystørrelse og intrologoer.
+Where saves are kept.	Hvor lagringene ligger.
+Cut content still in the game's files.	Fjernet innhold som fortsatt er i spillets filer.
+A key or mouse button for every control.	En tast eller museknapp for hver handling.
+The trophies you have and those still to come.	Trofeene du har og de som gjenstår.
+# Settings and what they are for
+Frame Rate Limit	Grense for bildefrekvens
+The most frames per second. The game keeps its speed.	Flest bilder per sekund. Spillets fart er den samme.
+Enter a number from {} to {}.	Skriv et tall fra {} til {}.
+Stops tearing. Fast has less delay. Off has the least.	Stopper riving. Rask gir mindre forsinkelse. Av gir minst.
+Low Latency	Lav forsinkelse
+Starts each frame as late as possible for faster response.	Starter hvert bilde så sent som mulig for raskere respons.
+Frames In Between	Mellombilder
+Draws more frames for smoother motion when the card has time.	Tegner flere bilder for jevnere bevegelse når kortet har tid.
+Resolution	Oppløsning
+The size of the picture.	Bildets størrelse.
+Aspect Ratio	Bildeformat
+A wider picture shows more to the sides.	Et bredere bilde viser mer på sidene.
+Window Mode	Vindusmodus
+Alt+Enter switches between a window and the whole screen.	Alt+Enter bytter mellom vindu og hele skjermen.
+Monitor	Skjerm
+The screen the game is on.	Skjermen spillet vises på.
+Fullscreen Resolution	Oppløsning i fullskjerm
+The screen's size in fullscreen.	Skjermens oppløsning i fullskjerm.
+Refresh Rate	Oppdateringsfrekvens
+The screen's rate in fullscreen.	Skjermens frekvens i fullskjerm.
+Window Size	Vindusstørrelse
+The size of the window.	Størrelsen på vinduet.
+Image Shape	Bildeform
+How the picture fits a window of another shape.	Hvordan bildet passer i et vindu med annen form.
+Window Scaling	Vindusskalering
+How the picture is enlarged to the window.	Hvordan bildet forstørres til vinduet.
+Needs HDR turned on in the system.	Krever at HDR er slått på i systemet.
+HDR Brightness	HDR-lysstyrke
+How bright white is in HDR.	Hvor lys hvitfargen er i HDR.
+Graphics Card	Skjermkort
+The card that draws the game.	Kortet som tegner spillet.
+Quality Preset	Kvalitetsoppsett
+Sets filtering, shadows and lighting together.	Stiller filtrering, skygger og lys samlet.
+Anti-Aliasing	Kantutjevning
+Smooths edges. DLSS, FSR and XeSS can also upscale.	Jevner ut kanter. DLSS, FSR og XeSS kan også oppskalere.
+Download DLSS	Last ned DLSS
+Upscaling	Oppskalering
+DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR og XeSS forstørrer et mindre bilde. Raskere.
+Render Scale	Renderingsskala
+Lower is faster. Higher is smoother.	Lavere er raskere. Høyere er jevnere.
+Sharpening	Oppskarping
+Makes the picture crisper.	Gjør bildet skarpere.
+Shadow Quality	Skyggekvalitet
+How sharp shadows are. High needs more video memory.	Hvor skarpe skyggene er. Høy krever mer skjermminne.
+Texture Filtering	Teksturfiltrering
+Keeps textures sharp at an angle.	Holder teksturer skarpe på skrå.
+Ambient Occlusion	Omgivelsesskygge
+Soft shading in corners.	Myk skygge i hjørner.
+Ray-Traced AO	AO med strålesporing
+Truer shading in corners. Half Resolution is faster.	Riktigere skygge i hjørner. Halv oppløsning er raskere.
+Ray-Traced Shadows	Skygger med strålesporing
+Truer shadows of the sun.	Riktigere skygger fra solen.
+This graphics card has no ray tracing.	Dette skjermkortet har ikke strålesporing.
+Field of View	Synsfelt
+How much you see at once.	Hvor mye du ser samtidig.
+Camera Distance	Kameraavstand
+How far the camera stays behind the boy.	Hvor langt kameraet holder seg bak gutten.
+Motion Blur	Bevegelsesuskarphet
+Blurs the picture when the camera turns quickly.	Gjør bildet uskarpt når kameraet dreier raskt.
+Depth of Field	Dybdeskarphet
+Blurs what is out of focus.	Gjør det uskarpt som er ute av fokus.
+Bloom	Bloom
+A glow around bright lights.	En glød rundt sterke lys.
+Chromatic Aberration	Kromatisk aberrasjon
+Colour fringes in light shafts.	Fargekanter i lysstråler.
+Vignette	Vignettering
+Darker corners of the picture.	Mørkere hjørner i bildet.
+Reflections	Speilinger
+Reflections on water and wet surfaces.	Speilinger i vann og på våte flater.
+Volumetric Fog	Volumetrisk tåke
+Fog that light shines through.	Tåke som lyset skinner gjennom.
+Light Shafts	Lysstråler
+Rays of light through mist and gaps.	Lysstråler gjennom tåke og sprekker.
+Volume	Volum
+How loud the whole game is.	Hvor høyt hele spillet er.
+Speaker Setup	Høyttaleroppsett
+Headphones needs Windows Sonic or Dolby Atmos.	Hodetelefoner krever Windows Sonic eller Dolby Atmos.
+Audio Device	Lydenhet
+The device that plays the sound.	Enheten som spiller lyden.
+Mute in Background	Demp i bakgrunnen
+Mutes the game while another window is in front.	Demper spillet når et annet vindu er forrest.
+Pause in Background	Pause i bakgrunnen
+Pauses the game while another window is in front.	Pauser spillet når et annet vindu er forrest.
+Mouse Look	Se med musen
+The mouse turns the camera.	Musen dreier kameraet.
+Mouse Sensitivity	Musefølsomhet
+How fast the mouse turns the camera.	Hvor raskt musen dreier kameraet.
+Vertical Sensitivity	Vertikal følsomhet
+How fast the mouse turns the camera up and down.	Hvor raskt musen dreier kameraet opp og ned.
+Invert Mouse X	Inverter mus X
+Moving the mouse right looks left.	Mus mot høyre ser til venstre.
+Invert Mouse Y	Inverter mus Y
+Moving the mouse forward looks down.	Mus fremover ser ned.
+Mouse in Menus	Mus i menyer
+Left selects, right goes back, the wheel moves.	Venstre velger, høyre går tilbake, hjulet flytter.
+Mouse Pointer	Musepeker
+Point and click in the menus.	Pek og klikk i menyene.
+Button Prompts	Knappesymboler
+The buttons the game shows. Automatic follows the last device used.	Knappene spillet viser. Automatisk følger sist brukte enhet.
+Vibration	Vibrasjon
+How strongly the controller vibrates.	Hvor kraftig kontrolleren vibrerer.
+Language	Språk
+The language of menus, subtitles and voices.	Språket i menyer, undertekster og stemmer.
+Menu and HUD Size	Meny- og HUD-størrelse
+The size of menus, prompts and subtitles.	Størrelsen på menyer, symboler og undertekster.
+HUD Width	HUD-bredde
+Where the HUD sits on wide screens.	Hvor HUD ligger på brede skjermer.
+HUD Edge Distance	HUD-avstand fra kanten
+How far the HUD stays from the screen's edges.	Hvor langt HUD holdes fra skjermkantene.
+Skip Intro Logos	Hopp over intrologoer
+Starts at the title screen.	Starter på tittelskjermen.
+Performance Overlay	Ytelsesvisning
+Shows the frame rate and more in the corner.	Viser bildefrekvens og mer i hjørnet.
+Save Folder	Lagringsmappe
+Save Backups	Sikkerhetskopier
+How many backups to keep of each save.	Hvor mange kopier som beholdes av hver lagring.
+Trico's Drool	Tricos sikkel
+Trico drools over the smell pots. Cut before release.	Trico sikler over duftkrukkene. Fjernet før utgivelsen.
+Cut Narration	Fjernet fortelling
+Hints cut before release. They don't count for the hints trophy.	Tips som ble fjernet før utgivelsen. De teller ikke for tipstrofeet.
+E3 Slow Motion	E3-sakte film
+The jump at the collapsing bridge slows down as in the E3 demo.	Hoppet ved broen som raser, går saktere som i E3-demoen.
+Trico Plays	Trico leker
+Trico now and then sniffs and paws the boy. Cut before release.	Trico snuser av og til på gutten og dulter til ham. Fjernet før utgivelsen.
+Game Folder	Spillmappe
+The folder of the game, version 01.00.	Spillets mappe, versjon 01.00.
+Update Folder	Oppdateringsmappe
+The folder of update 01.03. Empty if the game folder holds it.	Mappen med oppdatering 01.03. Tom hvis den ligger i spillmappen.
+Overlays	Overlegg
+Other programs draw over the game. Off helps if one crashes it.	Andre programmer tegner over spillet. Av hjelper hvis et får det til å krasje.
+Check for Updates	Se etter oppdateringer
+Looks for a new version at every start.	Ser etter ny versjon ved hver oppstart.
+Free the Mouse	Frigjør musen
+The key that lets go of the mouse.	Tasten som slipper musen.
+# Values
+On	På
+Off	Av
+Low	Lav
+High	Høy
+Max	Maks
+Small	Liten
+Full	Full
+Fast	Rask
+Boost	Boost
+Smooth	Myk
+Sharp	Skarp
+Custom	Egendefinert
+Custom...	Egendefinert...
+{} (Custom)	{} (egendefinert)
+Automatic	Automatisk
+Default	Standard
+Documents	Dokumenter
+Unlimited	Ubegrenset
+Display ({})	Skjermens ({})
+Windowed	I vindu
+Borderless	Uten ramme
+Fullscreen	Fullskjerm
+Black Bars	Svarte felt
+Stretch	Strekk
+Same as Desktop	Som skrivebordet
+Centred	Midtstilt
+Full Width	Full bredde
+{} (Ultrawide)	{} (ultrabred)
+{} (Super Ultrawide)	{} (superultrabred)
+{} % (Supersampling)	{} % (supersampling)
+{} % (Native)	{} % (opprinnelig)
+{} % (Ultra Quality)	{} % (ultrakvalitet)
+{} % (Quality)	{} % (kvalitet)
+{} % (Balanced)	{} % (balansert)
+{} % (Performance)	{} % (ytelse)
+{} % (Ultra Performance)	{} % (ultraytelse)
+Game's Filter	Spillets filter
+Half Resolution	Halv oppløsning
+Full Resolution	Full oppløsning
+Keyboard & Mouse	Tastatur og mus
+Stereo	Stereo
+Headphones	Hodetelefoner
+# Keys and buttons
+Move Forward	Gå fremover
+Move Back	Gå bakover
+Move Left	Gå til venstre
+Move Right	Gå til høyre
+Walk (Hold)	Gå (hold inne)
+Jump (Triangle)	Hopp (Triangel)
+Grab (Circle)	Grip (Sirkel)
+Crouch (Cross)	Dukk (Kryss)
+Throw (Square)	Kast (Firkant)
+D-pad Up	Retningsknapp opp
+D-pad Down	Retningsknapp ned
+D-pad Left	Retningsknapp venstre
+D-pad Right	Retningsknapp høyre
+Camera Up	Kamera opp
+Camera Down	Kamera ned
+Camera Left	Kamera til venstre
+Camera Right	Kamera til høyre
+Pause / Back	Pause / Tilbake
+Options	Options
+Touchpad	Berøringsplate
+Left Mouse	Venstre museknapp
+Right Mouse	Høyre museknapp
+Middle Mouse	Midtre museknapp
+Mouse {}	Museknapp {}
+Wheel Up	Hjul opp
+Wheel Down	Hjul ned
+Up Arrow	Pil opp
+Down Arrow	Pil ned
+Left Arrow	Pil venstre
+Right Arrow	Pil høyre
+Space	Mellomrom
+Enter	Enter
+Left Shift	Venstre Shift
+Right Shift	Høyre Shift
+Left Ctrl	Venstre Ctrl
+Right Ctrl	Høyre Ctrl
+Left Alt	Venstre Alt
+Right Alt	Høyre Alt
+Page Up	Page Up
+Page Down	Page Down
+Second Key	Andre tast
+Controller	Kontroller
+Clear	Tøm
+Reset	Tilbakestill
+nothing	ingenting
+Press the new key for {}. Escape keeps {}.	Trykk den nye tasten for {}. Escape beholder {}.
+Press the new button for {}. Escape keeps {}.	Trykk den nye knappen for {}. Escape beholder {}.
+Press the new key for {}. Backspace clears it, Escape keeps it.	Trykk den nye tasten for {}. Backspace tømmer, Escape beholder.
+Select, then press a key or mouse button.	Velg, og trykk en tast eller museknapp.
+{} is now {}.	{} er nå {}.
+{} is now {}. {} has it no longer.	{} er nå {}. {} har den ikke lenger.
+{} can't be used. {} stays {}.	{} kan ikke brukes. {} er fortsatt {}.
+All keys and buttons are back to default.	Alle taster og knapper er satt tilbake til standard.
+# In the game's menu
+Back	Tilbake
+Yes	Ja
+No	Nei
+Trophies	Trofeer
+Quit Game	Avslutt spillet
+Quit the game?	Avslutte spillet?
+Progress is kept up to the last checkpoint.	Fremgangen beholdes til siste kontrollpunkt.
+Put this page back to default?	Tilbakestille denne siden?
+Counts from the next start.	Gjelder fra neste start.
+That can't be changed right now.	Det kan ikke endres akkurat nå.
+Choose Folder	Velg mappe
+Another folder for saves. An empty one gets a copy of them.	En annen mappe for lagringer. En tom får en kopi av dem.
+Open Folder	Åpne mappe
+Shows the save folder.	Viser lagringsmappen.
+Trophy Key	Trofénøkkel
+Saved	Lagret
+Paste	Lim inn
+Copy your PS4 trophy key and select this. With it the game names its trophies.	Kopier PS4-trofénøkkelen din og velg dette. Med den gir spillet trofeene navn.
+Your PS4 trophy key names the trophies. Copy another one and select this to change it.	PS4-trofénøkkelen din gir trofeene navn. Kopier en annen og velg dette for å bytte den.
+The clipboard is empty. Copy the trophy key first.	Utklippstavlen er tom. Kopier trofénøkkelen først.
+Trophy {}	Trofé {}
+Trophy Earned	Trofé oppnådd
+Hidden Trophy	Skjult trofé
+Its name needs your PS4 trophy key.	Navnet krever PS4-trofénøkkelen din.
+Earned	Oppnådd
+Not Earned	Ikke oppnådd
+Platinum	Platina
+Gold	Gull
+Silver	Sølv
+Bronze	Bronse
+# The launcher
+Play	Spill
+Reset Settings	Tilbakestill valg
+Open Logs	Åpne logger
+Join the Discord	Bli med på Discord
+Uninstall	Avinstaller
+Update	Oppdater
+Undo Update	Angre oppdatering
+Choose...	Velg...
+Open	Åpne
+The game's files are fine.	Spillets filer er i orden.
+And {} more.	Og {} til.
+Move Here	Flytt hit
+The game lies in the folder of another version, {}. Deleting that deletes the game too.	Spillet ligger i mappen til en annen versjon, {}. Slettes den, slettes også spillet.
+Move the game into this version's folder?	Flytte spillet til mappen for denne versjonen?
+Move	Flytt
+The folder can't be moved. {}	Mappen kan ikke flyttes. {}
+Your PS4 trophy key, 32 digits. With it the game names its trophies.	PS4-trofénøkkelen din, 32 tegn. Med den gir spillet trofeene navn.
+That is no trophy key. One has 32 digits from 0 to F.	Det er ingen trofénøkkel. En har 32 tegn fra 0 til F.
+The trophy key doesn't open this game's trophies.	Nøkkelen åpner ikke trofeene i dette spillet.
+The game's files hold no trophies.	Spillets filer har ingen trofeer.
+The trophy key is saved.	Trofénøkkelen er lagret.
+The trophy key can't be written. {}	Kan ikke lagre trofénøkkelen. {}
+Safe Mode	Sikker modus
+Starts once with default graphics and without overlays.	Starter én gang med standard grafikk og uten overlegg.
+Desktop Shortcut	Skrivebordssnarvei
+Start Menu Shortcut	Start-menysnarvei
+Menu Entry	Menyoppføring
+Cancel	Avbryt
+OK	OK
+Close	Lukk
+Restore	Gjenopprett
+No Backup	Ingen kopi
+Backup of {}	Sikkerhetskopi fra {}
+Replaced {}	Erstattet {}
+Restored the backup of {}.	Kopien fra {} er gjenopprettet.
+Import PS4 Save	Importer PS4-lagring
+The save is imported.	Lagringen er importert.
+There is no PS4 save in that folder.	Ingen PS4-lagring i den mappen.
+The save can't be copied. {}	Lagringen kan ikke kopieres. {}
+That backup is gone.	Den kopien er borte.
+The backup can't be read. {}	Kopien kan ikke leses. {}
+The save is in use. Nothing was changed. {}	Lagringen i bruk. Alt uendret. {}
+The backup can't be put back. Nothing was changed. {}	Kopien kan ikke hentes tilbake. Ingenting ble endret. {}
+The saves can't be copied there. {}	Lagringene kan ikke kopieres dit. {}
+Settings and saves are taken over from {}.	Innstillinger og lagringer er hentet fra {}.
+The version before can't be taken over. {}	Den forrige versjonen kan ikke overtas. {}
+The settings can't be read. {}	Innstillingene kan ikke leses. {}
+The settings can't be read now.	Innstillingene kan ikke leses nå.
+The settings can't be written. {}	Kan ikke skrive innstillingene. {}
+Put all settings back to default?	Sette alle innstillinger tilbake til standard?
+All settings are back to default.	Alle innstillinger er satt tilbake til standard.
+Remove the port from this PC? The game's files stay.	Fjerne porten fra denne PC-en? Spillets filer blir værende.
+Delete saves too	Slett også lagringer
+The port is removed.	Porten er fjernet.
+The port is removed. Delete what is left by hand. {}	Porten er fjernet. Slett resten for hånd. {}
+There are no logs yet.	Det finnes ingen logger ennå.
+# The game's files
+Choose your game folder, CUSA03627 or CUSA03745.	Velg spillmappen, CUSA03627 eller CUSA03745.
+There are no game files in {}.	Det er ingen spillfiler i {}.
+{} is missing.	{} mangler.
+{} is missing or damaged.	{} mangler eller er skadet.
+{} is damaged.	{} er skadet.
+{} is incomplete. Copy it again.	{} er ufullstendig. Kopier den på nytt.
+{} is still encrypted. The port needs decrypted files.	{} er fortsatt kryptert. Porten trenger dekrypterte filer.
+{} holds {}. The port needs {} or {}.	{} inneholder {}. Porten krever {} eller {}.
+{} is version {}. The port needs {}.	{} er versjon {}. Porten krever {}.
+There is no language file in {}, such as {}.	I {} mangler en språkfil som {}.
+The game folder holds only the update. Choose version {} there.	Spillmappen har bare oppdateringen. Velg versjon {} der.
+The game folder holds the update already. Leave the update folder empty.	Spillmappen har allerede oppdateringen. La oppdateringsmappen være tom.
+The update {} is missing. Choose its folder too.	Oppdateringen {} mangler. Velg mappen dens også.
+The update folder holds the game. Choose the update {} there.	Oppdateringsmappen har spillet. Velg oppdateringen {} der.
+The update is for {}. The game is {}.	Oppdateringen er for {}. Spillet er {}.
+# How the game ended
+The game is running.	Spillet kjører.
+The game can't be started. {}	Spillet kan ikke startes. {}
+The game didn't end properly last time. Safe Mode may help.	Spillet ble ikke avsluttet riktig sist. Sikker modus kan hjelpe.
+The game couldn't start. A current graphics driver may help.	Spillet kunne ikke starte. En oppdatert grafikkdriver kan hjelpe.
+No graphics card here can draw the game. A current driver may help.	Ingen skjermkort her kan tegne spillet. En oppdatert driver kan hjelpe.
+The game was started in a way it doesn't know.	Spillet ble startet på en måte det ikke kjenner.
+The game's files aren't right.	Spillets filer er ikke i orden.
+Another program is in the way of the game. Close overlays and try again.	Et annet program er i veien for spillet. Lukk overlegg og prøv igjen.
+The game doesn't run under Wine or Proton yet.	Spillet fungerer ikke i Wine eller Proton ennå.
+The game is already running.	Spillet kjører allerede.
+The game can't write to its folder. Move it to another one.	Spillet kan ikke skrive i mappen sin. Flytt det til en annen.
+Another program is using your save. Close it and start the game again.	Et annet program bruker lagringen din. Lukk det og start spillet på nytt.
+The PC ran out of memory. Close other programs and try again.	PC-en gikk tom for minne. Lukk andre programmer og prøv igjen.
+This PC's processor is too old for the game.	Prosessoren i denne PC-en er for gammel for spillet.
+The graphics card stopped answering. A current driver may help.	Skjermkortet sluttet å svare. En oppdatert driver kan hjelpe.
+The game stopped because of a fault.	Spillet stoppet på grunn av en feil.
+The logs show what happened.	Loggene viser hva som skjedde.
+Another program was drawing over it. Start the game without such overlays from now on?	Et annet program tegnet over det. Starte spillet uten slike overlegg fra nå av?
+Turn Off Overlays	Slå av overlegg
+# Updates and downloads
+Version {} is out.	Versjon {} er ute.
+Downloading version {}, {} %	Laster ned versjon {}, {} %
+Installing...	Installerer...
+Version {} is installed.	Versjon {} er installert.
+The update was interrupted. The old version is back.	Oppdateringen ble avbrutt. Den gamle versjonen er tilbake.
+The new version didn't start. The old one is back.	Den nye versjonen startet ikke. Den gamle er tilbake.
+Close the game first.	Lukk spillet først.
+The download stopped. {}	Nedlastingen stoppet. {}
+The download isn't right. Nothing was changed.	Nedlastingen er feil. Ingenting ble endret.
+The folder can't be written to. {}	Det kan ikke skrives i mappen. {}
+The disk can't take the update. {}	Disken tar ikke oppdateringen. {}
+Download	Last ned
+Download DLSS from NVIDIA? By doing so you accept NVIDIA's license.	Laste ned DLSS fra NVIDIA? Dermed godtar du lisensen til NVIDIA.
+License	Lisens
+Downloading DLSS, {} %	Laster ned DLSS, {} %
+DLSS is ready.	DLSS er klar.

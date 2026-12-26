@@ -1,0 +1,58 @@
+# The Last Guardian (tlg): keyboard and mouse settings. The launcher's
+# Controls page edits this file. Changes apply at the next start. Delete the
+# file for defaults.
+#
+# Bindings: <control> = <input>[, <input>...], or none. Controls are the
+# DualShock 4's: cross circle square triangle up down left right (d-pad) l1
+# r1 l2 r2 l3 r3 options touchpad, stick directions ls_up ls_down ls_left
+# ls_right rs_up rs_down rs_left rs_right, walk (half speed while held) and
+# pause_back (Options while playing, Circle in menus).
+# Inputs: A-Z, 0-9, F1-F24, Space, Enter, Escape, Tab, Backspace, Shift,
+# LShift, RShift, Ctrl, LCtrl, RCtrl, Alt, LAlt, RAlt, Up, Down, Left, Right,
+# Insert, Delete, Home, End, PageUp, PageDown, Numpad0-Numpad9, Minus, Equals,
+# LBracket, RBracket, Semicolon, Quote, Comma, Period, Slash, Backslash,
+# Grave, CapsLock, vkXX (a virtual-key code in hex). Mouse: MouseLeft,
+# MouseRight, MouseMiddle, Mouse4, Mouse5, WheelUp, WheelDown (while the
+# mouse is captured).
+
+ls_up = W
+ls_down = S
+ls_left = A
+ls_right = D
+walk = LShift
+triangle = Space
+circle = E, MouseLeft
+cross = C, Enter
+square = F, MouseRight
+r1 = Q, Mouse5
+l1 = R, Mouse4
+r2 = X
+l2 = Z
+r3 = V, MouseMiddle
+l3 = B
+up = Up
+down = Down
+left = Left
+right = Right
+rs_up = I
+rs_down = K
+rs_left = J
+rs_right = L
+pause_back = Escape
+options = Tab
+touchpad = T
+
+# Mouse: a click in the window captures the mouse. release_mouse (or leaving
+# the window) frees it. Mouse look turns the game camera by the raw motion
+# (no acceleration, smoothing or dead zone). Sensitivity 1.0 is 0.04 degrees
+# per count, for x and y separately.
+mouse_look = on
+mouse_sensitivity_x = 1.0
+mouse_sensitivity_y = 1.0
+mouse_invert_x = off
+mouse_invert_y = off
+release_mouse = F1
+# In menus, cutscenes and loading screens the left button selects (Cross),
+# the right button goes back (Circle) and the wheel moves the selection,
+# whatever the bindings above.
+menu_mouse = on

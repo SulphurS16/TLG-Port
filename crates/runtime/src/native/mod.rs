@@ -40,6 +40,7 @@ pub mod watching;
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::*};
+use tlg_config::exit;
 
 static DEVICE: OnceLock<&'static frame::Device> = OnceLock::new();
 /// Whether calls are taken: the device is open.
@@ -146,8 +147,8 @@ fn broken(number: u64, e: &str) {
 pub fn gone(e: &str) -> ! {
     ON.store(false, Release);
     log(2, &format!("stopped: {e}"));
-    crate::config::user_error("The Last Guardian (tlg)", &format!("The graphics stopped working: {e}\n\nUpdating the graphics driver may help."));
-    crate::fatal_exit(1, "the graphics device failed");
+    crate::config::user_error(&format!("the graphics stopped: {e}"), exit::said(exit::CARD).unwrap_or(""));
+    crate::fatal_exit(exit::CARD, "the graphics device failed");
 }
 
 /// Waits until the device has finished a submission. (One it never finishes: nothing that comes after may use what it was to write.)
@@ -219,8 +220,8 @@ pub fn install(p: &mut crate::patch::Patcher) {
         Err(e) => {
             ON.store(false, Release);
             log(2, &format!("nothing of the game's graphics layer taken over: {e}"));
-            crate::config::user_error("Game files unusable", "This is another version of the game than the port knows. It needs update 1.03.");
-            crate::fatal_exit(1, "another version of the game");
+            crate::config::user_error("another version of the game", exit::said(exit::FILES).unwrap_or(""));
+            crate::fatal_exit(exit::FILES, "another version of the game");
         }
     }
 }

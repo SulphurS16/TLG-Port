@@ -158,7 +158,7 @@ fn esfm_decrypter(entries: &[(String, Vec<u8>)], tk: &[u8; 16]) -> Option<([u8; 
 /// and the names shown at once. Returns "reload" or what went wrong.
 pub fn paste_key() -> String {
     let Some(text) = clipboard_text() else {
-        return crate::pc_menu::tr("The clipboard is empty. Copy the trophy key first.").to_string();
+        return crate::pc_menu::tr("The clipboard is empty. Copy the trophy key first.");
     };
     match set_key(&text) {
         Ok(n) => {
@@ -174,17 +174,17 @@ pub fn paste_key() -> String {
 /// named, or what went wrong.
 pub fn set_key(text: &str) -> Result<usize, String> {
     let Some(key) = trophy::parse_key(text) else {
-        return Err(crate::pc_menu::tr("No trophy key in the clipboard (32 hex digits).").to_string());
+        return Err(crate::pc_menu::tr("That is no trophy key. One has 32 digits from 0 to F."));
     };
-    let Some(s) = set() else { return Err(crate::pc_menu::tr("No trophy file in the game files.").to_string()) };
+    let Some(s) = set() else { return Err(crate::pc_menu::tr("The game's files hold no trophies.")) };
     // (A key that opens nothing leaves the names as they were.)
     let (n, how) = s.load_texts(Some(key));
     if n == 0 {
-        return Err(crate::pc_menu::tr("That key does not fit this game's trophies.").to_string());
+        return Err(crate::pc_menu::tr("The trophy key doesn't open this game's trophies."));
     }
     crate::info!("achievements: {how}");
     if let Err(e) = trophy::write_key(&crate::config::paths().user, &key) {
-        return Err(format!("{} {}: {e}", crate::pc_menu::tr("Could not save the key in"), key_path().display()));
+        return Err(crate::pc_menu::tr(&format!("The trophy key can't be written. {e}")));
     }
     Ok(n)
 }
@@ -331,7 +331,7 @@ pub fn unlock(id: i32) -> (bool, Option<i32>) {
 fn name_of(t: &Trophy) -> String {
     match &t.name {
         Some(n) => n.clone(),
-        None => format!("{} {}", crate::pc_menu::tr("Trophy"), t.id + 1),
+        None => crate::pc_menu::tr(&format!("Trophy {}", t.id + 1)),
     }
 }
 
@@ -362,7 +362,7 @@ pub fn next_toast() -> Vec<String> {
     let Some(t) = set().and_then(|s| s.trophies.read().iter().find(|t| t.id == id).cloned()) else { return Vec::new() };
     let t = &t;
     let grade = grade_of(t);
-    let above = if grade.is_empty() { crate::pc_menu::tr("Trophy unlocked").to_string() } else { format!("{} - {}", crate::pc_menu::tr("Trophy unlocked"), crate::pc_menu::tr(grade)) };
+    let above = if grade.is_empty() { crate::pc_menu::tr("Trophy Earned") } else { format!("{} - {}", crate::pc_menu::tr("Trophy Earned"), crate::pc_menu::tr(grade)) };
     let uv = icon_uv(id);
     let mut out = vec![name_of(t), above];
     out.extend(uv.iter().map(|v| format!("{v:.5}")));
@@ -375,35 +375,35 @@ pub fn next_toast() -> Vec<String> {
 /// when it unlocked or "Locked", options: the icon's uv, flags `u` when
 /// unlocked).
 pub fn page_rows() -> Vec<String> {
-    let Some(s) = set() else { return vec![crate::pc_menu::tr("Achievements").to_string(), "0".into()] };
+    let Some(s) = set() else { return vec![crate::pc_menu::tr("Trophies"), "0".into()] };
     let got = unlocked();
     let list = s.trophies.read();
     let done = list.iter().filter(|t| got.iter().any(|&(i, _)| i == t.id)).count();
-    let title = format!("{}   {done} / {}", crate::pc_menu::tr("Achievements"), list.len());
+    let title = format!("{}   {done} / {}", crate::pc_menu::tr("Trophies"), list.len());
     let mut out = vec![title, (list.len() + 1).to_string()];
     let named = list.iter().any(|t| t.name.is_some());
     let (value, help) = if named {
-        ("Shown", "Names from your PS4 trophy key. Copy another key and choose this to change it.")
+        ("Saved", "Your PS4 trophy key names the trophies. Copy another one and select this to change it.")
     } else {
-        ("Paste Key", "Copy your PS4 trophy key (32 hex digits), then choose this to show trophy names.")
+        ("Paste", "Copy your PS4 trophy key and select this. With it the game names its trophies.")
     };
-    out.extend(["action".to_string(), "trophy_key".into(), crate::pc_menu::tr("Trophy Names").into(), crate::pc_menu::tr(value).into(), String::new(), crate::pc_menu::tr(help).into(), String::new()]);
+    out.extend(["action".to_string(), "trophy_key".into(), crate::pc_menu::tr("Trophy Key"), crate::pc_menu::tr(value), String::new(), crate::pc_menu::tr(help), String::new()]);
     for t in list.iter() {
         let when = got.iter().find(|&&(i, _)| i == t.id).map(|&(_, at)| at);
         let value = match when {
-            Some(0) => crate::pc_menu::tr("Unlocked").to_string(),
+            Some(0) => crate::pc_menu::tr("Earned"),
             Some(at) => date(at),
-            None => crate::pc_menu::tr("Locked").to_string(),
+            None => crate::pc_menu::tr("Not Earned"),
         };
         let hidden = t.hidden && when.is_none();
-        let label = if hidden { crate::pc_menu::tr("Hidden trophy").to_string() } else { name_of(t) };
+        let label = if hidden { crate::pc_menu::tr("Hidden Trophy") } else { name_of(t) };
         let mut help = if hidden { String::new() } else { t.detail.clone().unwrap_or_default() };
         if t.name.is_none() {
-            help = crate::pc_menu::tr("Names need the PS4 trophy key (see Trophy Names above).").to_string();
+            help = crate::pc_menu::tr("Its name needs your PS4 trophy key.");
         }
         let grade = grade_of(t);
         if !grade.is_empty() {
-            help = if help.is_empty() { crate::pc_menu::tr(grade).to_string() } else { format!("{}: {help}", crate::pc_menu::tr(grade)) };
+            help = if help.is_empty() { crate::pc_menu::tr(grade) } else { format!("{} - {help}", crate::pc_menu::tr(grade)) };
         }
         let uv = icon_uv(t.id).iter().map(|v| format!("{v:.5}")).collect::<Vec<_>>().join("\t");
         out.extend(["trophy".to_string(), format!("trophy:{}", t.id), label, value, uv, help, if when.is_some() { "u".into() } else { String::new() }]);

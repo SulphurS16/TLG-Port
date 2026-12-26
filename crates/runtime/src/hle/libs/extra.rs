@@ -226,21 +226,15 @@ sysv! {
             }
         }
         crate::info!("sceSystemServiceLoadExec('{}', {:?})", cstr(path), args);
-        let log = crate::RUN_DIR.get().map_or(String::new(), |d| format!("\n\nThe log is in {}.", d.display()));
         let refused = crate::mem::COMMIT_REFUSED.load(Ordering::Relaxed);
         if refused == 0 && crate::restart_game() {
             crate::restart_exit();
         }
         crate::error!("sceSystemServiceLoadExec('{}'): the title asked to start again (not restarted)", cstr(path));
-        if refused != 0 {
-            crate::config::user_error(
-                "Not enough memory",
-                &format!("Windows could not give the game the memory it needs ({} MiB were refused: the memory and page file in use reached Windows' limit). Close other programs, or let Windows manage the page file size, then start the game again.{log}", refused >> 20),
-            );
-        } else {
-            crate::config::user_error("The game stopped", &format!("The game met an error it could not continue from and asked to restart itself. Start it again from the launcher.{log}"));
-        }
-        crate::fatal_exit(3, "sceSystemServiceLoadExec");
+        use tlg_config::exit::{FAULT, MEMORY, said};
+        let code = if refused != 0 { MEMORY } else { FAULT };
+        crate::config::user_error(&format!("the title met a fault and asked to start again ({} MiB of memory refused)", refused >> 20), said(code).unwrap_or(""));
+        crate::fatal_exit(code, "sceSystemServiceLoadExec");
     }
 
     // ---- Trophies

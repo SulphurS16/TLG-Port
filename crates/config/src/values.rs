@@ -1,0 +1,390 @@
+//! The settings as they are: what the player's two files say (`settings.txt`; `input.txt` for the mouse's), and what they are at first for the rest. The files are the player's own: every line of them
+//! stays as it is, remarks and what this version doesn't know included, but the value of what is changed. A file that is there and can't be read is never written over.
+//!
+//! `window_size` is two lines there, `window_width` and `window_height`; the quality preset is none, the settings it sets say which one it is.
+
+use crate::kv::{KvFile, strip_comment};
+use crate::paths::Paths;
+use crate::table::{self, DEFS, Def, GONE, PAGES, PRESET, PRESETS, Page, Shown, def, normalize};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The two lines of the window's size.
+const WINDOW: [&str; 2] = ["window_width", "window_height"];
+/// The mouse's speed as versions before had it: one line for both ways.
+const BOTH_WAYS: &str = "mouse_sensitivity";
+const WAYS: [&str; 2] = ["mouse_sensitivity_x", "mouse_sensitivity_y"];
+
+#[derive(Clone, Debug, Default)]
+pub struct Values {
+    set: BTreeMap<&'static str, String>,
+    /// What `write` has to put into the files; false: only where a line of it is there (back to what it is at first).
+    changed: BTreeMap<&'static str, bool>,
+    /// There is a settings file.
+    pub there: bool,
+}
+impl PartialEq for Values {
+    fn eq(&self, o: &Values) -> bool {
+        DEFS.iter().all(|d| self.get(d.key) == o.get(d.key))
+    }
+}
+
+/// Whether a value may hold the sign of a remark itself: folders, and names Windows gives.
+fn whole(d: &Def) -> bool {
+    matches!(d.key, "game_dir" | "update_dir" | "save_folder" | "monitor" | "audio_device")
+}
+/// A setting's value as its line has it, without a remark behind it.
+fn said<'a>(d: &Def, raw: &'a str) -> &'a str {
+    if whole(d) { raw } else { strip_comment(raw) }
+}
+
+impl Values {
+    /// From the texts of both files, and what in the settings couldn't be taken (for the log).
+    pub fn parse(settings: &str, input: &str) -> (Values, Vec<String>) {
+        Values::of(&KvFile::parse(settings), &KvFile::parse(input))
+    }
+
+    fn of(settings: &KvFile, input: &KvFile) -> (Values, Vec<String>) {
+        let (mut v, mut errors) = (Values::default(), Vec::new());
+        let mut window = [0u32; 2];
+        for (_, k, raw) in settings.entries() {
+            if let Some(i) = WINDOW.iter().position(|w| *w == k) {
+                match strip_comment(raw).parse() {
+                    Ok(n) => window[i] = n,
+                    Err(_) => errors.push(format!("settings.txt: {k} is a number of points, not '{raw}'")),
+                }
+                continue;
+            }
+            match def(&k).filter(|d| !d.input && d.key != PRESET && d.key != "window_size") {
+                Some(d) => match normalize(d, said(d, raw)) {
+                    Ok(value) => drop(v.set.insert(d.key, value)),
+                    Err(e) => errors.push(format!("settings.txt: {e}")),
+                },
+                None if GONE.contains(&k.as_str()) => {}
+                None => errors.push(format!("settings.txt: unknown setting '{k}'")),
+            }
+        }
+        if window[0] >= 320 && window[1] >= 180 {
+            v.set.insert("window_size", format!("{}x{}", window[0], window[1]));
+        }
+        // (The controls' lines there are `bindings`' to read, and to complain about.)
+        for (_, k, raw) in input.entries() {
+            let keys: Vec<&str> = if k == BOTH_WAYS { WAYS.to_vec() } else { vec![k.as_str()] };
+            for d in keys.into_iter().filter_map(def).filter(|d| d.input) {
+                if let Ok(value) = normalize(d, said(d, raw)) {
+                    v.set.insert(d.key, value);
+                }
+            }
+        }
+        (v, errors)
+    }
+
+    /// Both files' settings. An error: one is there that can't be read now.
+    pub fn read(p: &Paths) -> io::Result<(Values, Vec<String>)> {
+        let (settings, input) = (KvFile::load(&p.settings_file())?, KvFile::load(&p.input_file())?);
+        let (mut v, errors) = Values::of(&settings, &input);
+        v.there = settings.entries().next().is_some();
+        Ok((v, errors))
+    }
+
+    pub fn get(&self, key: &str) -> String {
+        if key == PRESET {
+            return PRESETS.iter().find(|p| p.1.iter().all(|(k, v)| self.get(k) == *v)).map_or("custom", |p| p.0).to_string();
+        }
+        self.set.get(key).cloned().or_else(|| def(key).map(|d| d.default.to_string())).unwrap_or_default()
+    }
+    pub fn on(&self, key: &str) -> bool {
+        self.get(key) == "on"
+    }
+    /// Whether the files say anything about it.
+    pub fn says(&self, key: &str) -> bool {
+        self.set.contains_key(key)
+    }
+
+    /// Sets one (a preset: all that it sets), and what goes with it.
+    pub fn put(&mut self, key: &str, value: &str) -> Result<(), String> {
+        let d = def(key).ok_or_else(|| format!("unknown setting '{key}'"))?;
+        let value = normalize(d, value)?;
+        if key == PRESET {
+            return PRESETS.iter().filter(|p| p.0 == value).flat_map(|p| p.1).try_for_each(|(k, v)| self.put(k, v));
+        }
+        // (The sizes and rates are another screen's now, the rates another size's.)
+        let with: &[&str] = match key {
+            "monitor" => &["resolution", "refresh_rate"],
+            "resolution" => &["refresh_rate"],
+            _ => &[],
+        };
+        if self.get(key) != value {
+            with.iter().for_each(|k| self.clear(k));
+        }
+        self.set.insert(d.key, value);
+        self.changed.insert(d.key, true);
+        Ok(())
+    }
+    /// As if the files said nothing of these. Nothing of it is written: for one start only.
+    pub fn leave_out(&mut self, keys: impl IntoIterator<Item = &'static str>) {
+        keys.into_iter().for_each(|k| drop(self.set.remove(k)));
+    }
+    /// Back to what it is at first.
+    pub fn clear(&mut self, key: &str) {
+        if let Some(d) = def(key) {
+            self.set.remove(d.key);
+            self.changed.insert(d.key, false);
+        }
+    }
+
+    /// Whether something was changed that isn't in the files yet.
+    pub fn unwritten(&self) -> bool {
+        !self.changed.is_empty()
+    }
+
+    /// Puts what was changed into the files, read anew for it: whatever else came into them meanwhile stays.
+    pub fn write(&mut self, p: &Paths) -> io::Result<()> {
+        for input in [false, true] {
+            let mine: Vec<(&'static str, bool)> = self.changed.iter().filter(|(k, _)| def(k).is_some_and(|d| d.input == input)).map(|(k, v)| (*k, *v)).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let file = if input { p.input_file() } else { p.settings_file() };
+            let mut f = KvFile::load(&file)?;
+            if f.entries().next().is_none() {
+                f = KvFile::parse(&if input { crate::bindings::first_file() } else { first_file() });
+            }
+            for (k, always) in mine {
+                self.put_line(&mut f, k, always);
+            }
+            f.save(&file)?;
+            self.there |= !input;
+            self.changed.retain(|k, _| def(k).is_some_and(|d| d.input != input));
+        }
+        Ok(())
+    }
+    fn put_line(&self, f: &mut KvFile, key: &'static str, always: bool) {
+        let Some(d) = def(key) else { return };
+        let value = self.get(key);
+        let mut line = |k: &str, value: &str| {
+            if f.get(k).is_some() {
+                f.put(k, value, !whole(d));
+            } else if always {
+                f.add(&remark(d), k, value);
+            }
+        };
+        if key == "window_size" {
+            let (w, h) = table::size(&value).unwrap_or((0, 0));
+            line(WINDOW[0], &w.to_string());
+            return line(WINDOW[1], &h.to_string());
+        }
+        line(key, &value);
+        // (The one line of versions before says it for both ways: each gets its own instead.)
+        if WAYS.contains(&key) && f.get(BOTH_WAYS).is_some() {
+            f.remove(BOTH_WAYS);
+            WAYS.iter().for_each(|k| f.set(k, &self.get(k)));
+        }
+    }
+
+    /// The settings of `keys` whose value is another in `before`, as `key = value`.
+    pub fn changes<'a>(&self, before: &Values, keys: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        keys.into_iter().filter(|k| self.get(k) != before.get(k)).map(|k| format!("{k} = {}", self.get(k))).collect()
+    }
+}
+
+/// What stands over a setting's line in a file.
+fn remark(d: &Def) -> String {
+    format!("# {}. {}{}", d.label, d.help, table::may(d))
+}
+
+/// The settings of a page or a file with their remarks, at what they are at first. (What the game can't do yet isn't in it.)
+pub fn commented(input: bool) -> String {
+    let mut s = String::new();
+    let pages = [Page::Game].into_iter().chain(PAGES.iter().map(|p| p.0)).chain([Page::None]);
+    for page in pages {
+        for d in DEFS.iter().filter(|d| d.page == page && d.input == input && d.shown != Shown::Later && d.key != PRESET) {
+            let lines = match d.key {
+                "window_size" => WINDOW.map(|k| format!("{k} = 0\n")).concat(),
+                // (A file just made is one whose first start is still to come.)
+                "auto_settings" => "auto_settings = pending\n".to_string(),
+                k => format!("{k} = {}\n", d.default).replace(" = \n", " =\n"),
+            };
+            s.push_str(&format!("{}\n{lines}", remark(d)));
+        }
+    }
+    s
+}
+
+/// The settings file as it is made at first.
+pub fn first_file() -> String {
+    format!("# The Last Guardian, settings. The launcher and the game's menu change these too.\n# Changes made here count from the next start. Delete the file for defaults.\n\n{}", commented(false))
+}
+
+// ---- Copies kept before a reset --------------------------------------------------------------------------------------------------------------------------
+
+/// Keeps both files as they are, before a reset: `settings-backups/<file>-<UTC time>.txt`, the newest ten of each.
+pub fn keep(p: &Paths) -> io::Result<()> {
+    let (dir, stamp) = (p.settings_backups(), crate::time::stamp());
+    for (file, name) in [(p.settings_file(), "settings"), (p.input_file(), "input")] {
+        if let Some(b) = files::there(&file)? {
+            files::replace(&dir.join(format!("{name}-{stamp}.txt")), &b)?;
+            let mut old = kept(&dir, name);
+            while old.len() > 10 {
+                let _ = std::fs::remove_file(old.remove(0));
+            }
+        }
+    }
+    Ok(())
+}
+fn kept(dir: &Path, name: &str) -> Vec<PathBuf> {
+    let ours = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&format!("{name}-")) && n.ends_with(".txt"));
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(ours).collect();
+    v.sort();
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::Layout;
+
+    fn place(name: &str) -> Paths {
+        let d = std::env::temp_dir().join(format!("tlg-config-values-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        Paths { layout: Layout::Portable, exe_dir: d.clone(), user: d.join("user"), cache: d.join("user"), game_root: d.join("user").join("game") }
+    }
+
+    /// The first file says what the settings are at first, every setting that counts, and nothing else.
+    #[test]
+    fn the_first_file_says_what_is() {
+        let (v, errors) = Values::parse(&first_file(), &crate::bindings::first_file());
+        assert!(errors.is_empty(), "{errors:?}");
+        for d in DEFS {
+            assert_eq!(v.get(d.key), if d.key == "auto_settings" { "pending" } else { d.default }, "{}", d.key);
+            let there = v.says(d.key) || matches!(d.key, PRESET | "window_size");
+            assert_eq!(there, d.shown != Shown::Later || d.key == PRESET, "{}", d.key);
+        }
+        assert!(first_file().lines().all(|l| l.is_ascii()));
+    }
+
+    /// Only the value that was changed is another afterwards: order, remarks, spelling and lines nobody knows stay.
+    #[test]
+    fn the_players_file_stays_the_players() {
+        let p = place("lines");
+        let own = "# my settings\nVSync=on   # as I like it\n\nnew_shaders = skip\ntomorrow = 5\nwindow_width = 0\nsave_folder = D:\\Saves #1\nhdr_white = 250\n";
+        files::replace(&p.settings_file(), own.as_bytes()).unwrap();
+        let (mut v, errors) = Values::read(&p).unwrap();
+        assert_eq!((v.there, errors.len()), (true, 1), "{errors:?}");
+        assert_eq!((v.get("save_folder").as_str(), v.get("hdr_white").as_str()), ("D:\\Saves #1", "250"));
+        v.put("vsync", "fast").unwrap();
+        v.put("window_size", "1600x900").unwrap();
+        v.put("save_folder", "E:\\More #2").unwrap();
+        // The game wrote something meanwhile.
+        let mut f = KvFile::load(&p.settings_file()).unwrap();
+        f.set("volume", "40");
+        f.save(&p.settings_file()).unwrap();
+        v.write(&p).unwrap();
+        let now = files::read(&p.settings_file()).unwrap().unwrap().replace("\r\n", "\n");
+        let (kept, more) = now.split_at(now.find("volume").unwrap());
+        assert_eq!(kept, own.replace("VSync=on ", "VSync=fast ").replace("window_width = 0", "window_width = 1600").replace("D:\\Saves #1", "E:\\More #2"));
+        assert_eq!(more, "volume = 40\n# Window Size. The size of the window. (0 is automatic)\nwindow_height = 900\n");
+        // Read again it is the same, and nothing is left to write.
+        let (again, _) = Values::read(&p).unwrap();
+        assert!(again.get("window_size") == "1600x900" && again.get("volume") == "40" && v.changed.is_empty());
+        std::fs::remove_dir_all(&p.exe_dir).unwrap();
+    }
+
+    #[test]
+    fn a_change_makes_the_file_when_there_is_none() {
+        let p = place("new");
+        let (mut v, _) = Values::read(&p).unwrap();
+        assert!(!v.there && v == Values::default());
+        v.put("mouse_sensitivity_x", "0.5").unwrap();
+        v.write(&p).unwrap();
+        assert!(!p.settings_file().exists() && p.input_file().exists());
+        v.put("bloom", "off").unwrap();
+        v.write(&p).unwrap();
+        let (v, _) = Values::read(&p).unwrap();
+        assert!(v.there && !v.on("bloom") && v.get("mouse_sensitivity_x") == "0.5" && v.get("auto_settings") == "pending");
+        // The keys came along with their first ones.
+        assert_eq!(crate::bindings::Bindings::load(&p.input_file()).0.map, crate::bindings::Bindings::default().map);
+        std::fs::remove_dir_all(&p.exe_dir).unwrap();
+    }
+
+    /// What can't be read is not taken for an empty file. (A folder in its place stands for a file somebody holds.)
+    #[test]
+    fn a_file_that_cant_be_read_is_never_written_over() {
+        let p = place("held");
+        std::fs::create_dir_all(p.settings_file()).unwrap();
+        assert!(Values::read(&p).is_err());
+        let mut v = Values::default();
+        v.put("bloom", "off").unwrap();
+        assert!(v.write(&p).is_err() && p.settings_file().is_dir());
+        std::fs::remove_dir_all(&p.exe_dir).unwrap();
+    }
+
+    #[test]
+    fn one_line_for_both_ways_becomes_two() {
+        let p = place("ways");
+        files::replace(&p.input_file(), b"mouse_sensitivity = 2 # quick\nls_up = Up\n").unwrap();
+        let (mut v, _) = Values::read(&p).unwrap();
+        assert_eq!((v.get(WAYS[0]).as_str(), v.get(WAYS[1]).as_str()), ("2", "2"));
+        v.put(WAYS[1], "0.5").unwrap();
+        v.write(&p).unwrap();
+        let (v, _) = Values::read(&p).unwrap();
+        assert_eq!((v.get(WAYS[0]).as_str(), v.get(WAYS[1]).as_str()), ("2", "0.5"));
+        let f = KvFile::load(&p.input_file()).unwrap();
+        assert!(f.get(BOTH_WAYS).is_none() && f.get("ls_up") == Some("Up"));
+        std::fs::remove_dir_all(&p.exe_dir).unwrap();
+    }
+
+    #[test]
+    fn a_preset_sets_its_settings_and_follows_them() {
+        for (name, l) in PRESETS {
+            let mut v = Values::default();
+            v.put(PRESET, name).unwrap();
+            assert!(l.iter().all(|(k, x)| v.get(k) == *x) && v.get(PRESET) == *name, "{name}");
+        }
+        let mut v = Values::default();
+        assert_eq!(v.get(PRESET), "ps4");
+        v.put("shadows", "high").unwrap();
+        assert_eq!(v.get(PRESET), "custom");
+        assert!(v.put(PRESET, "best").is_err() && v.put("nothing", "1").is_err());
+    }
+
+    /// Another screen has other sizes and rates; a safe start leaves things out and writes nothing of it.
+    #[test]
+    fn what_goes_with_a_setting_follows_it() {
+        let p = place("follow");
+        files::replace(&p.settings_file(), b"monitor = primary\nresolution = 1920x1080\nrefresh_rate = 120\nshadows = high\n").unwrap();
+        let (mut v, _) = Values::read(&p).unwrap();
+        v.put("monitor", "primary").unwrap();
+        assert_eq!((v.get("resolution").as_str(), v.get("refresh_rate").as_str()), ("1920x1080", "120"));
+        v.put("resolution", "2560x1440").unwrap();
+        assert_eq!((v.get("resolution").as_str(), v.get("refresh_rate").as_str()), ("2560x1440", "desktop"));
+        v.put("refresh_rate", "60").unwrap();
+        v.put("monitor", "Another").unwrap();
+        assert_eq!((v.get("resolution").as_str(), v.get("refresh_rate").as_str()), ("desktop", "desktop"));
+        let (mut v, _) = Values::read(&p).unwrap();
+        v.leave_out(table::picture_keys());
+        assert!(v.get("shadows") == "ps4" && !v.unwritten());
+        v.put("volume", "40").unwrap();
+        v.write(&p).unwrap();
+        assert_eq!(files::read(&p.settings_file()).unwrap().unwrap().lines().next_back(), Some("volume = 40"));
+        assert_eq!(Values::read(&p).unwrap().0.get("shadows"), "high");
+        std::fs::remove_dir_all(&p.exe_dir).unwrap();
+    }
+
+    #[test]
+    fn settings_are_kept_before_a_reset() {
+        let p = place("reset");
+        files::replace(&p.settings_file(), b"bloom = off\nmine = 1\n").unwrap();
+        for _ in 0..2 {
+            keep(&p).unwrap();
+        }
+        assert_eq!(files::read(&kept(&p.settings_backups(), "settings")[0]).unwrap().unwrap(), "bloom = off\nmine = 1\n");
+        // Back to the first ones: lines that are there change, none is added.
+        let (mut v, _) = Values::read(&p).unwrap();
+        DEFS.iter().for_each(|d| v.clear(d.key));
+        v.write(&p).unwrap();
+        assert_eq!(files::read(&p.settings_file()).unwrap().unwrap(), "bloom = on\r\nmine = 1\r\n");
+        std::fs::remove_dir_all(&p.exe_dir).unwrap();
+    }
+}

@@ -1,0 +1,48 @@
+# The Last Guardian (tlg): display and game settings. The launcher edits
+# this file; changes apply the next time the game starts. Delete the file to
+# get the defaults back.
+
+# windowed, borderless (the whole monitor, no mode change) or fullscreen
+# (exclusive: the monitor switches to `resolution` and `refresh_rate`).
+# Alt+Enter or F11 switches between windowed and full screen while playing.
+display_mode = windowed
+# primary, or a monitor's device name such as \\.\DISPLAY2.
+monitor = primary
+# Window client size in pixels; 0 = automatic (16:9, about 3/4 of the screen).
+window_width = 0
+window_height = 0
+# Exclusive fullscreen: WIDTHxHEIGHT and Hz, or desktop (the current mode).
+resolution = desktop
+refresh_rate = desktop
+# The resolution the game renders at (set when it starts): display = the
+# screen's (the fullscreen resolution, the monitor's for borderless, the
+# window's size for windowed; 16:9 within it), or WIDTHxHEIGHT, e.g.
+# 1280x720 (faster) or 3840x2160 (sharper, slower).
+render_resolution = display
+# on (no tearing), off (lowest latency, may tear) or fast (no tearing, no
+# waiting; where the driver offers it).
+vsync = on
+# Where the window's size differs from the rendered frame's: fit keeps the
+# frame's 16:9 shape (black bars where the window's shape differs), stretch
+# fills the window.
+scaling = fit
+# smooth (bilinear) or sharp (nearest pixel) scaling.
+filter = smooth
+# game = the game's own frame-rate limit (30 fps with update 01.03); 60 = up
+# to 60 fps (experimental, needs a fast PC: the game's time step follows the
+# frame rate, so its speed stays the same; not yet played at 60 fps).
+frame_cap = game
+# The first time the game shows an effect, its shader is compiled: wait =
+# the game pauses for a moment until it is ready; skip = the frame is drawn
+# without that effect meanwhile (no pause, the effect may be missing for a
+# moment; effects whose results the game reads are always waited for).
+new_shaders = wait
+# auto (a discrete GPU first) or part of the graphics card's name.
+gpu = auto
+# Master volume, 0-100.
+volume = 100
+# The game folders (the launcher sets these).
+game_dir =
+update_dir =
+# The launcher closes when the game starts (on/off).
+close_launcher = off

@@ -66,9 +66,27 @@ pub fn queue_lua(code: &str) {
     LUA_QUEUE.lock().push(code.to_string());
 }
 
-/// `s` (the port's English text) in the game's language, where translated.
-pub fn tr(s: &'static str) -> &'static str {
-    s
+/// The game's language, by the code of its archive.
+static LANGUAGE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// The game's files are there: they say which of a language's kinds it is. (`TLG_WORDS=<code>` for tests: the port's texts in another
+/// language than the game's, one its files don't hold.)
+pub fn know_language() {
+    let code = std::env::var("TLG_WORDS").map_or_else(|_| crate::hle::libs::app::game_language().2, |c| c.leak());
+    if !code.is_empty() {
+        let _ = LANGUAGE.set(code);
+    }
+}
+
+/// The language the port's texts are in, by that code.
+pub fn language() -> &'static str {
+    LANGUAGE.get().copied().unwrap_or_else(|| crate::config::settings().language.variants()[0].1)
+}
+
+/// `s` (the port's English text) in the game's language, where that has words for it (`tlg_config::words`). Every text of the port's
+/// that a player reads goes through here.
+pub fn tr(s: &str) -> String {
+    tlg_config::words::say(language(), s).unwrap_or_else(|| s.to_string())
 }
 
 /// The game's own camera options, Vertical and Horizontal Camera
@@ -159,7 +177,7 @@ pub fn call(args: &[String]) -> Vec<String> {
                 None => vec![],
             }
         }
-        // wrap <string> <px> <max width> -> its lines (at spaces, measured as drawn)
+        // wrap <string> <px> <max width> -> its lines (measured as drawn)
         "wrap" => {
             let px = a(2).parse().unwrap_or(24u32).clamp(6, 200);
             let max_w = a(3).parse().unwrap_or(800u32).max(16);
@@ -194,7 +212,7 @@ pub fn call(args: &[String]) -> Vec<String> {
         // item -> x y (the Options list's PC Settings row: left edge, middle;
         // 1080p pixels) and its label, while the list is on screen
         "item" => match crate::menu_patches::item_label() {
-            Some((x, y, _)) => vec![format!("{x:.1}"), format!("{y:.1}"), tr("PC Settings").to_string()],
+            Some((x, y, _)) => vec![format!("{x:.1}"), format!("{y:.1}"), tr("PC Settings")],
             None => vec![],
         },
         // input -> pressed buttons, held buttons, stick x y, pointer x y, moved, mouse pressed, mouse held, wheel
@@ -235,15 +253,18 @@ pub fn call(args: &[String]) -> Vec<String> {
         // guide_tex <buttons> -> the picture slot for a guide being made
         // with these buttons ("Circle+StickBaseL"; empty: none)
         "guide_tex" => vec![crate::pc_prompts::guide_tex(a(1))],
+        // tr <text> -> the port's text in the game's language
+        "tr" => vec![tr(a(1))],
         // page <id> -> title, rows (pc_settings::page_rows)
         "page" => crate::pc_settings::page_rows(a(1)),
         // set <key> <value> -> ok | start | failed | an error
         "set" => vec![crate::pc_settings::set(a(1), a(2))],
         // act <key> -> ok | reload | a message
         "act" => vec![crate::pc_settings::act(a(1))],
-        // bind_start <bind:name>, bind_poll -> wait | done | cleared |
-        // cancel | a note (Key Bindings: the next key or mouse button)
-        "bind_start" => vec![crate::pc_settings::bind_start(a(1))],
+        // bind_start <bind:name> -> ok, what the page says meanwhile;
+        // bind_poll -> wait | done | cleared | cancel | a note (Keys and
+        // Buttons: the next key or mouse button)
+        "bind_start" => crate::pc_settings::bind_start(a(1)),
         "bind_poll" => vec![crate::pc_settings::bind_poll()],
         // reset <page id>: the page's settings to their defaults
         "reset" => {

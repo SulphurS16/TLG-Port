@@ -33,6 +33,7 @@ mod menu_pointer;
 mod native;
 mod patch;
 mod pc_files;
+mod pc_here;
 mod achievements;
 mod pc_auto;
 mod pc_menu;
@@ -55,6 +56,7 @@ mod window;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tlg_config::exit;
 
 pub struct Config {
     /// Where this build keeps settings, saves, caches and logs.
@@ -70,13 +72,15 @@ pub struct Config {
     pub lenient: bool,
     pub debug: bool,
     pub headless: bool,
-    /// Default settings and bindings, the files left alone.
+    /// `--safe`: one start with the picture's settings as at first and without overlays (`config::init`).
     pub safe_mode: bool,
-    /// Started by the launcher (`--launcher`), which reports crashes itself.
+    /// `--from-launcher`: whoever started it tells the player why it ended.
     pub launcher: bool,
-    /// Player-facing message boxes (off with `--no-dialogs` and in scripted
-    /// or development runs).
+    /// Player-facing message boxes (off with `--from-launcher`, `--no-dialogs`
+    /// and in scripted or development runs).
     pub dialogs: bool,
+    /// `--this-pc`: writes down what this PC offers for the settings, then ends (`pc_here`).
+    pub this_pc: bool,
     /// `--reboot`: the title's own restart (`restart_game`): the title gets
     /// "-reboot" as its argument, as from a PS4's LoadExec.
     pub reboot: bool,
@@ -87,11 +91,10 @@ pub struct Config {
 
 /// Exit status of a run that started the game again for the title's own
 /// restart (`restart_game`): the launcher then follows the new process,
-/// named in the running marker.
-pub const RESTARTED: i32 = tlg_config::GAME_RESTARTED;
+/// named in `last-run.txt`.
+pub const RESTARTED: i32 = exit::AGAIN as i32;
 
-/// This run's `--launcher` and `--reboot` (`restart_game`, the title's argv).
-static LAUNCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// This run's `--reboot` (`restart_game`, the title's argv).
 static REBOOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub static RUN_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -138,11 +141,27 @@ fn parse_args() -> Config {
     let mut safe_mode = false;
     let mut launcher = false;
     let mut no_dialogs = false;
+    let mut this_pc = false;
     let mut reboot = false;
     let mut wait_for = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
+            "--version" => {
+                println!("tlg {}", tlg_config::VERSION);
+                std::process::exit(0);
+            }
+            // A folder of the game's (the settings' own if none is said), what is wrong with it a line each.
+            "--check-game" => {
+                let found = match args.next() {
+                    Some(d) => tlg_config::game::meant(Path::new(&d)).or(Some((d.into(), None))),
+                    None => tlg_config::Values::read(&paths).ok().and_then(|(v, _)| tlg_config::game::find(&paths, &v)),
+                };
+                let wrong = found.map_or(vec!["Choose your game folder, CUSA03627 or CUSA03745.".to_string()], |(g, u)| tlg_config::game::problems(&g, u.as_deref()));
+                wrong.iter().for_each(|w| println!("{w}"));
+                std::process::exit(if wrong.is_empty() { exit::FINE } else { exit::FILES } as i32);
+            }
+            "--this-pc" => this_pc = true,
             "--probe-media" => {
                 hle::libs::avplayer::probe(Path::new(&args.next().expect("--probe-media needs a file")));
                 std::process::exit(0);
@@ -175,21 +194,21 @@ fn parse_args() -> Config {
             // The base application alone (01.00), ignoring a prepared update overlay.
             "--no-update" => no_update = true,
             "--control" => control = Some(PathBuf::from(args.next().expect("--control needs a path"))),
-            "--safe-mode" => safe_mode = true,
-            "--launcher" => launcher = true,
+            // (The second of each: as launchers up to 0.8.3 call them.)
+            "--safe" | "--safe-mode" => safe_mode = true,
+            "--from-launcher" | "--launcher" => launcher = true,
             "--no-dialogs" => no_dialogs = true,
             "--reboot" => reboot = true,
             "--wait-for" => wait_for = args.next().and_then(|s| s.parse().ok()),
             other => {
                 eprintln!("unknown argument {other}");
-                std::process::exit(2);
+                std::process::exit(exit::ARGUMENT as i32);
             }
         }
     }
-    let dialogs = !no_dialogs && !headless && control.is_none() && seconds.is_none() && paths.layout != config::Layout::Dev;
-    LAUNCHED.store(launcher, std::sync::atomic::Ordering::Relaxed);
+    let dialogs = !launcher && !no_dialogs && !headless && control.is_none() && seconds.is_none() && paths.layout != config::Layout::Dev;
     REBOOT.store(reboot, std::sync::atomic::Ordering::Relaxed);
-    Config { paths, game, update, no_update, seconds, trace, lenient, debug, headless, control, safe_mode, launcher, dialogs, reboot, wait_for }
+    Config { paths, game, update, no_update, seconds, trace, lenient, debug, headless, control, safe_mode, launcher, dialogs, this_pc, reboot, wait_for }
 }
 
 /// Waits (at most 30 s) for the process that started this one for the
@@ -213,12 +232,12 @@ fn wait_for_process(pid: u32) {
 /// restart). A PS4 starts the application again; here this executable starts
 /// again with the same arguments plus `--reboot` and `--wait-for` this
 /// process, and this one shuts down (status `RESTARTED` for the launcher,
-/// which follows the new process). Player runs only (dialogs on: not
-/// development or scripted runs), and not within a minute of the start (a
+/// which follows the new process). Player runs only (not development or
+/// scripted runs), and not within a minute of the start (a
 /// title that keeps asking at once would loop). False: not restarted.
 pub fn restart_game() -> bool {
     // (TLG_RESTART_TEST=1: in development and scripted runs too, for tests.)
-    if !config::dialogs() && !std::env::var("TLG_RESTART_TEST").is_ok_and(|v| v == "1") {
+    if !config::dialogs() && !config::launched() && !std::env::var("TLG_RESTART_TEST").is_ok_and(|v| v == "1") {
         info!("restart: the title asked to start again (not done in development and scripted runs)");
         return false;
     }
@@ -264,7 +283,7 @@ pub fn restart_game() -> bool {
 /// Ends this run after `restart_game` started the next one: as a normal
 /// exit, with `RESTARTED` for the launcher when it started this run.
 pub fn restart_exit() -> ! {
-    shutdown(if LAUNCHED.load(std::sync::atomic::Ordering::Relaxed) { RESTARTED } else { 0 })
+    shutdown(if config::launched() { RESTARTED } else { 0 })
 }
 
 /// The folders mounted at /app0, highest priority first: the update (01.03)
@@ -314,13 +333,28 @@ fn cpu_check() {
         info!("CPU: the instructions the game's code uses are all there (AVX, BMI1, LZCNT, POPCNT, MOVBE)");
         return;
     }
-    config::user_error(
-        "The Last Guardian (tlg)",
-        &format!(
-            "This processor lacks instructions the game's own code uses: {}.\n\nThe game will most likely stop with an error or misbehave. Processors from Intel's Haswell generation (2013) or AMD's Zen (2017) on have them.",
-            missing.join(", ")
-        ),
-    );
+    // (It goes on all the same: code that uses them may never run. If the game then stops, this is why: `cause`.)
+    LACKING.store(true, std::sync::atomic::Ordering::Relaxed);
+    config::user_error(&format!("the processor lacks {}", missing.join(", ")), exit::said(exit::PROCESSOR).unwrap_or(""));
+}
+/// The processor lacks instructions the game's code uses.
+static LACKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What a fault comes from, where that is known: the exit code that says so.
+fn cause(code: u32) -> u32 {
+    use std::sync::atomic::Ordering::Relaxed;
+    match code {
+        exit::FAULT if mem::COMMIT_REFUSED.load(Relaxed) != 0 => exit::MEMORY,
+        exit::FAULT if LACKING.load(Relaxed) => exit::PROCESSOR,
+        c => c,
+    }
+}
+
+/// Whether Windows is Wine here.
+fn under_wine() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    // SAFETY: a library every program has, and a name ending in 0.
+    unsafe { GetProcAddress(GetModuleHandleA(c"ntdll.dll".as_ptr().cast()), c"wine_get_version".as_ptr().cast()) }.is_some()
 }
 
 /// Per-monitor DPI awareness (v2): the window's pixels are the screen's,
@@ -748,8 +782,10 @@ fn thread_summary() -> String {
 }
 
 pub fn fatal_exit(code: u32, reason: &str) -> ! {
+    let code = cause(code);
     crate::log::write(crate::log::Level::Error, format_args!("terminating: {reason}\n{}", thread_summary()));
     crate::log::try_flush();
+    config::note_run("fault");
     // (A save-data write in progress on another thread finishes first.)
     hle::libs::savedata::wait_writes(Duration::from_millis(1500));
     // (A display mode switched for exclusive fullscreen goes back.)
@@ -763,10 +799,20 @@ pub fn fatal_exit(code: u32, reason: &str) -> ! {
     }
 }
 
-/// Player-facing startup failure: logged, shown (with dialogs on), exit.
-fn startup_failure(title: &str, text: &str, code: u32) -> ! {
-    config::user_error(title, text);
-    fatal_exit(code, title);
+/// The game can't start: said to the player (`exit::said`), with the details in the log; exit.
+fn startup_failure(details: &str, code: u32) -> ! {
+    config::user_error(details, exit::said(code).unwrap_or(""));
+    fatal_exit(code, details);
+}
+
+/// The game's files aren't there or can't be used. Started by itself, the launcher takes over, where the player chooses the folders.
+fn no_files(details: &str) -> ! {
+    error!("{details}");
+    let launcher = tlg_config::paths::program(&config::paths().exe_dir, tlg_config::paths::LAUNCHER);
+    if config::dialogs() && std::process::Command::new(&launcher).spawn().is_ok() {
+        fatal_exit(exit::FILES, "the launcher asks for the game's files");
+    }
+    startup_failure(details, exit::FILES)
 }
 
 /// PGO training builds (`-Cprofile-generate`, tools/pgo.ps1, which exports
@@ -791,11 +837,7 @@ pub fn shutdown(code: i32) -> ! {
     // A save being written finishes first.
     hle::libs::savedata::wait_writes(Duration::from_secs(3));
     window::restore_display();
-    if code == 0 || code == RESTARTED {
-        if let Some(p) = config::try_paths() {
-            let _ = std::fs::remove_file(p.running_marker());
-        }
-    }
+    config::note_run(if code == 0 || code == RESTARTED { "ended" } else { "fault" });
     native::watching::finish();
     pacing::finish();
     if let Some(n) = title_patches::foot_pin_misses().filter(|&n| n > 0) {
@@ -860,38 +902,48 @@ fn main() {
             0
         }
     };
-    if std::env::args().any(|a| a == "--decode-at9" || a == "--probe-media") {
+    if std::env::args().any(|a| matches!(a.as_str(), "--decode-at9" | "--probe-media" | "--check-game" | "--version")) {
         unsafe { windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS) };
     }
     dpi_aware();
     let cfg = parse_args();
+    if cfg.this_pc {
+        return pc_here::this_pc(&cfg.paths);
+    }
     // (First start: settings that suit this PC, before they are read.)
-    pc_auto::first_start(&cfg.paths, cfg.safe_mode);
-    let setting_errors = config::init(cfg.paths.clone(), cfg.safe_mode, cfg.dialogs);
+    let first_start = pc_auto::first_start(&cfg.paths, cfg.safe_mode);
+    let setting_errors = config::init(cfg.paths.clone(), cfg.safe_mode, cfg.dialogs, cfg.launcher);
     if let Some(pid) = cfg.wait_for {
         // (The run that started this one for the title's restart: its saves
         // written and its single-instance mutex released first.)
         wait_for_process(pid);
     }
     if !single_instance() {
-        config::user_error("The Last Guardian (tlg)", "The game is already running.");
-        std::process::exit(1);
+        config::user_error("a second start", exit::said(exit::RUNNING).unwrap_or(""));
+        std::process::exit(exit::RUNNING as i32);
     }
     let paths = config::paths();
     let runs = paths.logs();
     prune_runs(&runs, paths.logs_kept());
     let run_dir = runs.join(utc_stamp());
     if let Err(e) = std::fs::create_dir_all(&run_dir).and_then(|_| log::init(&run_dir.join("tlg.log"))) {
-        config::user_error("The Last Guardian (tlg)", &format!("Cannot write the log folder {}: {e}", run_dir.display()));
-        std::process::exit(1);
+        config::user_error(&format!("{}: {e}", run_dir.display()), "The game can't write to its folder. Move it to another one.");
+        config::note_run("running");
+        config::note_run("fault");
+        std::process::exit(exit::START as i32);
     }
     RUN_DIR.set(run_dir.clone()).ok();
     log::set_thread_name("host");
     if let Some(e) = early_error {
-        startup_failure("The Last Guardian (tlg)", &format!("The game could not start on this system: {e}. Wine and Proton (Linux, Steam Deck) are not supported yet."), 2);
+        config::note_run("running");
+        if under_wine() {
+            config::user_error(&e, "The game doesn't run under Wine or Proton yet.");
+            fatal_exit(exit::ADDRESSES, "Wine or Proton");
+        }
+        startup_failure(&e, exit::ADDRESSES);
     }
-    // (Left behind if this run does not exit cleanly: the launcher offers safe mode.)
-    let _ = std::fs::write(paths.running_marker(), format!("pid {}\nrun {}\n", std::process::id(), run_dir.display()));
+    // (Left like this if the run does not end cleanly: the launcher offers a safe start.)
+    config::note_run(&format!("running {}", std::process::id()));
     let app_dirs = app_dirs(&cfg, config::settings());
     if cfg.debug || cfg.trace {
         log::LEVEL.store(log::Level::Debug as u8, std::sync::atomic::Ordering::Relaxed);
@@ -908,9 +960,12 @@ fn main() {
         paths.layout,
         paths.user.display(),
         paths.cache.display(),
-        if cfg.safe_mode { " | SAFE MODE (default settings)" } else { "" },
+        if cfg.safe_mode { " | SAFE MODE (the picture's settings as at first, no overlays)" } else { "" },
         if cfg.launcher { " | started by the launcher" } else { "" }
     );
+    if let Some(t) = &first_start {
+        info!("{t}");
+    }
     for e in &setting_errors {
         warn!("{e} (default used)");
     }
@@ -949,22 +1004,24 @@ fn main() {
     // The game files first: nothing else is worth starting without them.
     info!("game folders (highest priority first): {:?}", app_dirs);
     let Some(eboot_path) = app_dirs.iter().map(|d| d.join("eboot.bin")).find(|p| p.exists()) else {
-        let dirs: Vec<String> = app_dirs.iter().map(|d| format!("  {}", d.display())).collect();
-        startup_failure(
-            "Game files not found",
-            &format!("No game files (eboot.bin) were found in:\n{}\n\nChoose the game folders in the launcher (tlg-launcher.exe).", dirs.join("\n")),
-            1,
-        );
+        no_files(&format!("no eboot.bin in {app_dirs:?}"));
     };
+    // (Said for the log. The launcher checks before it starts the game; here it is tried all the same.)
+    if let Some((base, update)) = app_dirs.split_last() {
+        for p in tlg_config::game::problems(base, update.first().map(PathBuf::as_path)) {
+            warn!("the game's files: {p}");
+        }
+    }
     controllers::NONE_READ.store(cfg.headless || window::BEHIND.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
-    let title = format!("The Last Guardian - tlg {}{}", env!("CARGO_PKG_VERSION"), if cfg.safe_mode { " (safe mode)" } else { "" });
+    let title = if cfg.safe_mode { format!("{} ({})", tlg_config::NAME, pc_menu::tr("Safe Mode")) } else { tlg_config::NAME.to_string() };
     // The renderer runs whether or not its pictures reach a window: unseen runs draw all the same.
     if let Err(e) = native::start() {
-        startup_failure("Graphics unavailable", &format!("The graphics could not start:\n{e}\n\nThe game needs a graphics card and driver with Vulkan 1.3 (NVIDIA, AMD or Intel). Update the graphics driver."), 1);
+        config::user_error(&format!("the graphics can't start: {e}"), "No graphics card here can draw the game. A current driver may help.");
+        fatal_exit(exit::START, "no graphics");
     }
     if !cfg.headless {
         if let Err(e) = native::screen::open(&title) {
-            startup_failure("Graphics unavailable", &format!("The game's window could not be opened: {e}"), 1);
+            startup_failure(&format!("the window can't be opened: {e}"), exit::START);
         }
     }
 
@@ -982,12 +1039,12 @@ fn main() {
     hle::kernel::fs::mount("/temp", vec![rt.join("temp0")], true);
     hle::kernel::fs::mount("/download0", vec![rt.join("download0")], true);
     hle::kernel::fs::mount("/data", vec![rt.join("data")], true);
-    hle::libs::savedata::init(match config::settings().pc.get("save_folder").map(String::as_str) { Some(s) if s != "default" && !config::safe_mode() => std::path::PathBuf::from(s), _ => paths.saves() }, paths.save_backups());
+    hle::libs::savedata::init(match config::settings().pc.get("save_folder").map(String::as_str) { Some(s) if s != "default" => std::path::PathBuf::from(s), _ => paths.saves() }, paths.save_backups());
 
     // Modules.
     let t0 = Instant::now();
     let eboot = loader::load(&eboot_path, true).unwrap_or_else(|e| {
-        startup_failure("Game files unusable", &format!("Loading {} failed: {e}\n\nCheck the game folders in the launcher.", eboot_path.display()), 1);
+        no_files(&format!("{} can't be loaded: {e}", eboot_path.display()));
     });
     let mut libs: Vec<Arc<loader::LoadedModule>> = Vec::new();
     for name in ["libc.prx", "libSceFios2.prx"] {
@@ -995,7 +1052,7 @@ fn main() {
         match p {
             Some(p) => match loader::load(&p, false) {
                 Ok(m) => libs.push(m),
-                Err(e) => startup_failure("Game files unusable", &format!("Loading {} failed: {e}\n\nCheck the game folders in the launcher.", p.display()), 1),
+                Err(e) => no_files(&format!("{} can't be loaded: {e}", p.display())),
             },
             None => warn!("{name} not found in sce_module"),
         }
@@ -1007,7 +1064,7 @@ fn main() {
             Ok(s) => info!("{}: linked (lle {}, hle {}, unresolved {}, weak-null {})", m.name, s.lle, s.hle, s.unresolved, s.weak_null),
             Err(e) => {
                 error!("relocating {} failed: {e}", m.name);
-                fatal_exit(1, "link failure");
+                fatal_exit(exit::FAULT, "link failure");
             }
         }
     }
@@ -1016,7 +1073,7 @@ fn main() {
             Ok(s) => loader::report_patch(m, &s),
             Err(e) => {
                 error!("finalizing {} failed: {e}", m.name);
-                fatal_exit(1, "patch failure");
+                fatal_exit(exit::FAULT, "patch failure");
             }
         }
     }

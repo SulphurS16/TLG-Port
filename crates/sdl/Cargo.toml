@@ -1,0 +1,10 @@
+[package]
+name = "sdl"
+version = "0.1.0"
+description = "SDL 3, loaded at run time: what a port needs of it, controllers of every make first"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }

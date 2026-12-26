@@ -21,11 +21,11 @@ panic = "abort"
 incremental = true
 codegen-units = 64
 
-# The player package (tools/package.ps1): no debug information, symbols stripped.
+# The player package (tools/release/package.py). What turns addresses into places in the code goes into files of their own, which stay here.
 [profile.dist]
 inherits = "release"
-debug = false
-strip = true
+debug = "line-tables-only"
+strip = false
 incremental = false
 codegen-units = 16
 

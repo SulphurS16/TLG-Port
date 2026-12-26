@@ -186,8 +186,8 @@ fn sdmem_load(user: i32) -> Option<Vec<u8>> {
             Ok(b) => break b,
             Err(e) if tries == 15 => {
                 crate::error!("save-data memory: {} can't be read: {e}", f.display());
-                crate::config::user_error("The Last Guardian (tlg)", "Your save can't be read right now.\n\nAnother program may be using it. Close that program, then start the game again.");
-                crate::fatal_exit(1, "the save can't be read");
+                crate::config::user_error("the save", "Another program is using your save. Close it and start the game again.");
+                crate::fatal_exit(tlg_config::exit::START, "the save can't be read");
             }
             Err(_) => tries += 1,
         }
@@ -212,13 +212,16 @@ fn sdmem_store(user: i32, data: &[u8]) -> std::io::Result<()> {
 /// Copies the save about to be replaced into the backups folder, unless the
 /// newest backup is recent.
 fn backup_before_write(mem: &std::path::Path) {
-    let Some(dir) = BACKUPS.get() else { return };
+    let (Some(dir), keep) = (BACKUPS.get(), crate::pc_settings::backups()) else { return };
+    if keep == 0 {
+        return;
+    }
     let now = std::time::SystemTime::now();
     let recent = tlg_config::saves::newest_backup_time(dir).and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age < BACKUP_EVERY);
     if recent {
         return;
     }
-    match tlg_config::saves::backup(mem, dir, &tlg_config::saves::utc_stamp(now)) {
+    match tlg_config::saves::backup(mem, dir, &tlg_config::saves::utc_stamp(now), keep) {
         Ok(d) => crate::info!("save-data memory: previous save backed up to {}", d.display()),
         Err(e) => crate::warn!("save-data memory: backup into {} failed: {e}", dir.display()),
     }

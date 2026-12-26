@@ -132,7 +132,7 @@ extern "sysv64" fn fiber_main() -> ! {
     unsafe { crate::hle::call_guest(entry, &[arg_init, arg_run]) };
     let name = unsafe { name_of(f) };
     crate::error!("fiber '{name}' returned from its entry {}: fibers must switch away instead", crate::loader::describe_addr(entry));
-    crate::fatal_exit(3, "fiber entry returned");
+    crate::fatal_exit(tlg_config::exit::FAULT, "fiber entry returned");
 }
 
 unsafe fn name_of(f: *const Fiber) -> String {
@@ -190,7 +190,7 @@ unsafe fn check_overflow(f: *const Fiber) {
     unsafe {
         if (*f).addr_context != 0 && *((*f).addr_context as *const u64) != STACK_SIG {
             crate::error!("fiber '{}' overflowed its {:#x}-byte context", name_of(f), (*f).size_context);
-            crate::fatal_exit(3, "fiber stack overflow");
+            crate::fatal_exit(tlg_config::exit::FAULT, "fiber stack overflow");
         }
     }
 }

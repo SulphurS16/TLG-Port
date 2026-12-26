@@ -37,6 +37,14 @@ local CROSS, CIRCLE, SQUARE, TRIANGLE = 0x4000, 0x2000, 0x8000, 0x1000
 local L1, R1 = 0x400, 0x800
 local function has(v, b) return floor(v / b) % 2 == 1 end
 
+-- The port's words in the game's language (kept: they stay the same).
+P.words = P.words or {}
+local function tr(s)
+  local t = P.words[s]
+  if not t then t = call("tr", s) or s; P.words[s] = t end
+  return t
+end
+
 -- The menu textures (the game's Options pages').
 local UI = "game/textures/ui/gamemenu/"
 local TEX = {
@@ -55,7 +63,7 @@ local L = {
   cur_x = 129,
   val_x0 = 480, val_x1 = 1010,
   help_x = 153, help_y = 596, help_px = 21, help_w = 850, help_dy = 26,
-  bottom_y = 656, back_x = 153, reset_x = 320,
+  bottom_y = 656, back_x = 153, reset_x = 320, yes_x = 700, no_x = 860,
   panel_x0 = 50, panel_x1 = 1090, panel_y0 = 65, panel_y1 = 715,
 }
 
@@ -93,7 +101,15 @@ local function text_w(s, px, w)
   return c and c.w or 0
 end
 
--- s in lines at most w wide at px (at spaces; cached).
+-- The size at most px at which s is no wider than w (other languages have
+-- longer words).
+local function fit(s, px, w)
+  local have = text_w(s, px)
+  if have <= w then return px end
+  return math.max(14, floor(px * w / have))
+end
+
+-- s in lines at most w wide at px (cached).
 local function wrap(s, px, w)
   P.wraps = P.wraps or {}
   local k = s .. "|" .. px .. "|" .. w
@@ -185,14 +201,14 @@ local function choice_index(row)
   return nil
 end
 
-local function open_page(id, keep)
+local function open_page(id, keep, note)
   local pg = fetch(id)
   if not pg then return end
   if not keep then
     P.sel, P.scroll = 1, 0
   end
   P.page = pg
-  P.note = nil
+  P.note = note
   if P.sel > #pg.rows + 2 then P.sel = 1 end
 end
 
@@ -202,15 +218,22 @@ local function bottom_items()
   return { "back" }
 end
 
+-- Where Reset stands: behind Back, however long that is.
+local function reset_x()
+  return math.max(L.reset_x, L.back_x + text_w(tr("Back"), L.row_px) + 60)
+end
+
 local function set_value(row, v)
   if v == nil or v == row.value then return end
   local r = call("set", row.key, v)
   if r == "ok" or r == "start" then
     row.value = v
-    if r == "start" then P.note = "Applies at the next start." else P.note = nil end
+    if r == "start" then P.note = tr("Counts from the next start.") else P.note = nil end
+    -- (One may change how others of its page read: a preset, a screen.)
+    if P.page then open_page(P.page.id, true, P.note) end
     P.engine_gen = nil
   elseif r == "failed" then
-    P.note = "Can't be changed right now."
+    P.note = tr("That can't be changed right now.")
   else
     P.log("set", row.key, v, "->", r)
   end
@@ -246,8 +269,9 @@ local function activate(row)
   elseif row.kind == "choice" then
     step_row(row, 1)
   elseif row.kind == "bind" then
-    if call("bind_start", row.key) == "ok" then
-      P.capture = row
+    local ok, says = call("bind_start", row.key)
+    if ok == "ok" then
+      P.capture, P.capture_help = row, says
       P.note = nil
     end
   end
@@ -381,6 +405,8 @@ local function slots(row)
 end
 
 local GAGE_X0, GAGE_X1 = 550, 956
+-- (What is seen of the gauge: its picture has some room to both sides.)
+local SCALE_X0, SCALE_X1 = 608, 891
 
 local function pointer_input(mx, my, moved, mp, wheel)
   local rows = P.page.rows
@@ -393,7 +419,7 @@ local function pointer_input(mx, my, moved, mp, wheel)
     end
     if my >= L.bottom_y - 30 and my < L.bottom_y + 30 then
       local items = bottom_items()
-      if mx < L.reset_x - 20 or #items == 1 then hit = n + 1 else hit = n + 2 end
+      if mx < reset_x() - 20 or #items == 1 then hit = n + 1 else hit = n + 2 end
     end
   end
   if moved and hit then P.sel = hit end
@@ -424,7 +450,7 @@ local function pointer_input(mx, my, moved, mp, wheel)
     end
   elseif row.kind == "slider" then
     if mx >= GAGE_X0 - 20 and mx <= GAGE_X1 + 20 then
-      local f = (mx - GAGE_X0) / (GAGE_X1 - GAGE_X0)
+      local f = (mx - SCALE_X0) / (SCALE_X1 - SCALE_X0)
       if f < 0 then f = 0 elseif f > 1 then f = 1 end
       local v = row.min + f * (row.max - row.min)
       v = floor(v / row.step + 0.5) * row.step
@@ -438,7 +464,7 @@ end
 local function confirm_input(dirs, pressed, mx, my, mp, moved)
   local c = P.confirm
   if has(dirs, LEFT) or has(dirs, RIGHT) then c.yes = not c.yes end
-  local yes_x, no_x, y = 700, 860, L.bottom_y
+  local yes_x, no_x, y = L.yes_x, L.no_x, L.bottom_y
   if moved and my > y - 30 and my < y + 30 then
     if mx >= yes_x - 20 and mx < no_x - 20 then c.yes = true elseif mx >= no_x - 20 and mx < no_x + 120 then c.yes = false end
   end
@@ -460,14 +486,10 @@ end
 local function capture_input()
   local r = call("bind_poll")
   if r == "wait" then return end
-  local row = P.capture
   P.capture = nil
-  if r == "done" or r == "cleared" or r == "cancel" then
-    P.note = nil
-  else
-    P.note = r
-  end
-  if r ~= "cancel" and P.page then open_page(P.page.id, true) end
+  local note = nil
+  if r ~= "done" and r ~= "cleared" and r ~= "cancel" then note = r end
+  if P.page then open_page(P.page.id, true, note) end
 end
 
 local function page_input(dt)
@@ -539,10 +561,11 @@ local function draw_choice(row, y, sel)
     end
   else
     local label = cur and row.choices[cur].l or row.value
-    local w = text_w(label, L.row_px)
+    local px = fit(label, L.row_px, 370)
+    local w = text_w(label, px)
     local cx = (L.val_x0 + L.val_x1) / 2
     local x = cx - w / 2
-    draw_text(label, x, y, L.row_px, 255)
+    draw_text(label, x, y, px, 255)
     draw_brackets(x, w, y, 255)
     -- (More choices to either side: the game's cursor, pointing there.)
     local a = sel and 230 or 120
@@ -554,8 +577,9 @@ end
 local function draw_slider(row, y)
   draw_tex("gage", GAGE_X0, y - 26, GAGE_X1 - GAGE_X0, 50, 255)
   local v = tonumber(row.value) or row.min
-  local f = (v - row.min) / math.max(1, row.max - row.min)
-  local x = GAGE_X0 + f * (GAGE_X1 - GAGE_X0)
+  -- (A number of the player's own may lie beyond what is offered.)
+  local f = math.min(1, math.max(0, (v - row.min) / math.max(1, row.max - row.min)))
+  local x = SCALE_X0 + f * (SCALE_X1 - SCALE_X0)
   draw_tex("up", x - 32, y + 2, 64, 64, 255)
   draw_text(tostring(v) .. row.unit, GAGE_X1 + 34, y - 4, L.row_px - 2, 200)
 end
@@ -580,13 +604,14 @@ local function draw_page()
         GUI_SetTexture(t:GetName())
         GUI_DrawSubTextureEx(L.row_x + 4, y - 32, 64, 64, row.uv[1], row.uv[2], row.uv[3], row.uv[4], floor(a * (on and 1 or 0.6)), g, g, g)
       end
-      local px = L.row_px
-      if text_w(label, px) > 560 then px = px - 4 end
-      draw_text(label, L.row_x + 88, y, px, floor(a * (on and 1 or 0.6)))
       local w = text_w(row.value, L.row_px - 2)
+      local px = fit(label, L.row_px, L.val_x1 - w - 24 - L.row_x - 88)
+      draw_text(label, L.row_x + 88, y, px, floor(a * (on and 1 or 0.6)))
       draw_text(row.value, L.val_x1 - w, y, L.row_px - 2, floor(a * (on and 0.85 or 0.5)))
     else
-      draw_text(label, L.row_x, y, L.row_px, a)
+      -- (Room up to the values, where the row has some.)
+      local alone = row.kind == "page" or (row.kind == "action" and (row.value or "") == "")
+      draw_text(label, L.row_x, y, fit(label, L.row_px, (alone and L.val_x1 or L.val_x0 - 14) - L.row_x), a)
     end
     if sel then draw_cursor(L.cur_x, y, a) end
     if row.kind == "choice" then draw_choice(row, y, sel)
@@ -597,9 +622,10 @@ local function draw_page()
     elseif row.kind == "bind" then
       local v = row.value
       if P.capture == row then v = "..." end
-      local w = text_w(v, L.row_px)
+      local px = fit(v, L.row_px, 440)
+      local w = text_w(v, px)
       local x = (L.val_x0 + L.val_x1) / 2 - w / 2
-      draw_text(v, x, y, L.row_px, (v == "-") and 110 or 255)
+      draw_text(v, x, y, px, (v == "-") and 110 or 255)
       if sel then draw_brackets(x, w, y, 255) end
     end
   end
@@ -608,13 +634,11 @@ local function draw_page()
   if P.scroll + L.rows < n then draw_tex("up", 1012, row_y(P.scroll + L.rows) + 22, 64, 64, a, 0, 1, 1, 0) end
   -- The selected row's help, or a note.
   local help = P.note
-  if P.capture then
-    help = "Press a key or mouse button for " .. P.capture.label .. "   (Esc: cancel, Backspace: clear)"
-  end
+  if P.capture then help = P.capture_help end
   if not help and P.sel <= n and pg.rows[P.sel] then
     local row = pg.rows[P.sel]
     help = row.help
-    if string.find(row.flags, "p", 1, true) then help = "Applies at the next start." end
+    if string.find(row.flags, "p", 1, true) then help = tr("Counts from the next start.") end
   end
   if help and help ~= "" then
     -- (A long one on up to three lines around the help line, clear of the
@@ -627,17 +651,18 @@ local function draw_page()
   end
   -- Back and Reset, or a question (an action's or Reset's).
   if P.confirm then
-    draw_text(P.confirm.q or "Restore this page's defaults?", L.back_x, L.bottom_y, L.row_px, a)
-    local yes_x, no_x = 700, 860
-    draw_text("Yes", yes_x, L.bottom_y, L.row_px, a)
-    draw_text("No", no_x, L.bottom_y, L.row_px, a)
+    local q = P.confirm.q or tr("Put this page back to default?")
+    draw_text(q, L.back_x, L.bottom_y, fit(q, L.row_px, L.yes_x - 40 - L.back_x), a)
+    local yes_x, no_x = L.yes_x, L.no_x
+    draw_text(tr("Yes"), yes_x, L.bottom_y, L.row_px, a)
+    draw_text(tr("No"), no_x, L.bottom_y, L.row_px, a)
     draw_cursor((P.confirm.yes and yes_x or no_x) - 24, L.bottom_y, a)
   else
     local items = bottom_items()
-    draw_text("Back", L.back_x, L.bottom_y, L.row_px, a)
-    if #items > 1 then draw_text("Reset", L.reset_x, L.bottom_y, L.row_px, a) end
+    draw_text(tr("Back"), L.back_x, L.bottom_y, L.row_px, a)
+    if #items > 1 then draw_text(tr("Reset"), reset_x(), L.bottom_y, L.row_px, a) end
     if P.sel == n + 1 then draw_cursor(L.cur_x, L.bottom_y, a) end
-    if P.sel == n + 2 then draw_cursor(L.reset_x - 24, L.bottom_y, a) end
+    if P.sel == n + 2 then draw_cursor(reset_x() - 24, L.bottom_y, a) end
   end
 end
 

@@ -1,0 +1,107 @@
+# The Last Guardian (tlg): display and game settings. The launcher edits
+# this file; changes apply the next time the game starts. Delete the file to
+# get the defaults back.
+
+# windowed, borderless (the whole monitor, no mode change) or fullscreen
+# (exclusive: the monitor switches to `resolution` and `refresh_rate`).
+# Alt+Enter or F11 switches between windowed and full screen while playing.
+display_mode = windowed
+# primary, or a monitor's device name such as \\.\DISPLAY2.
+monitor = primary
+# Window client size in pixels; 0 = automatic (16:9, about 3/4 of the screen).
+window_width = 0
+window_height = 0
+# Exclusive fullscreen: WIDTHxHEIGHT and Hz, or desktop (the current mode).
+resolution = desktop
+refresh_rate = desktop
+# The resolution the game renders at (set when it starts): display = the
+# screen's (the fullscreen resolution, the monitor's for borderless, the
+# window's size for windowed; 16:9 within it), or WIDTHxHEIGHT, e.g.
+# 1280x720 (faster) or 3840x2160 (sharper, slower).
+render_resolution = display
+# on (no tearing), off (lowest latency, may tear) or fast (no tearing, no
+# waiting; where the driver offers it).
+vsync = on
+# Where the window's size differs from the rendered frame's: fit keeps the
+# frame's 16:9 shape (black bars where the window's shape differs), stretch
+# fills the window.
+scaling = fit
+# smooth (bilinear) or sharp (nearest pixel) scaling.
+filter = smooth
+# HDR monitors: auto = HDR10 output when Windows HDR is on for the game's
+# monitor (SDR otherwise), game = the same with the game's own HDR rendering
+# (as on a PS4 with HDR; experimental), off = SDR output always (Windows then
+# shows the game at its SDR content brightness).
+hdr = auto
+# The brightness of white in HDR output, in nits (cd/m2), 80-1000: 200 is
+# about a bright SDR screen; 0 = Windows' SDR content brightness.
+hdr_white = 200
+# game = the game's own frame-rate limit (30 fps with update 01.03); 60 = up
+# to 60 fps (needs a fast PC: the game's time step follows the frame rate, so
+# its speed stays the same); off = no limit (not recommended: at 116-119,
+# 156-179 and 237-359 fps the game runs slower than real time).
+frame_cap = game
+# The first time the game shows an effect, its shader is compiled: wait =
+# the game pauses for a moment until it is ready; skip = the frame is drawn
+# without that effect meanwhile (no pause, the effect may be missing for a
+# moment; effects whose results the game reads are always waited for).
+new_shaders = wait
+# auto (a discrete GPU first) or part of the graphics card's name.
+gpu = auto
+# Master volume, 0-100.
+volume = 100
+# The game's language (menus, subtitles, voices), one the game files hold:
+# english, spanish, french, portuguese (in the US release: Latin American
+# Spanish, Canadian French, Brazilian Portuguese; in European ones the
+# European variants), german, italian, dutch, russian, polish, finnish,
+# swedish, danish, norwegian, turkish, arabic, japanese, korean,
+# chinese-traditional or chinese-simplified.
+language = english
+# The game folders (the launcher sets these).
+game_dir =
+update_dir =
+# The launcher closes when the game starts (on/off).
+close_launcher = off
+
+# The game's PC Settings pages (Options > PC Settings, or F10 while
+# playing) change the settings below while the game runs.
+# Sharpening, 0-200 (% of the game's own).
+sharpening = 100
+# Shadows: low, ps4 (as on a PS4), high or ultra.
+shadows = ps4
+# Texture filtering: 2x, 4x (as on a PS4), 8x or 16x anisotropic.
+texture_filtering = 4x
+# Ambient occlusion: off, half (as on a PS4) or full resolution.
+ambient_occlusion = half
+# Screen-space reflections, volumetric fog and light shafts (on/off).
+reflections = on
+volumetric_fog = on
+light_shafts = on
+# Camera effects (on/off).
+motion_blur = on
+depth_of_field = on
+bloom = on
+chromatic_aberration = on
+vignette = on
+# The picture's shape: auto (the display's), 16:9, 16:10, 21:9 or 32:9
+# (wider shows more to the sides; the menus and HUD keep their 16:9 place).
+aspect_ratio = auto
+# Button prompts: auto (the device in use), playstation, xbox or keyboard.
+button_prompts = auto
+# The size of the menus and HUD, 50-150 (%).
+hud_size = 100
+# A mouse pointer in the menus (on/off).
+menu_pointer = on
+# Skip the logos when the game starts (on/off).
+skip_intro = off
+# Speakers: auto (as Windows has them set up), stereo, 5.1, 7.1 or
+# headphones (surround for headphones through Windows Sonic or Dolby Atmos
+# for Headphones where Windows has one on).
+speakers = auto
+# The sound device: default (Windows' default) or a device's name.
+audio_device = default
+# Where saved games are kept: default or a folder.
+save_folder = default
+# pending: the game picks settings that suit this PC when it next starts
+# (then done).
+auto_settings = pending

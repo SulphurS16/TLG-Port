@@ -4,7 +4,7 @@
 //! with the defaults on first use), and a scripted timeline for
 //! reproducible runs.
 //!
-//! Default keyboard layout (window focused; tlg_config::bindings::DEFAULTS):
+//! Default keyboard layout (window focused; tlg_config::bindings):
 //!   W/A/S/D move (Left Shift: walk) · Space jump (Triangle) · E or the left
 //!   button pick up / grab (Circle) · C or Enter crouch / confirm (Cross) ·
 //!   F or the right button tackle / throw (Square) · Q R1 · R L1 · X R2 ·
@@ -299,8 +299,8 @@ pub fn named_state(names: &str) -> Result<PadState, String> {
     Ok(st)
 }
 
-/// Bindings changed while the game runs (the PC Settings' Key Bindings
-/// page): each change a new, never freed copy (changes are few).
+/// Bindings and mouse settings changed while the game runs (the PC
+/// Settings' pages): each change a new, never freed copy (changes are few).
 static LIVE_BINDINGS: std::sync::atomic::AtomicPtr<Bindings> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 /// The keyboard and mouse bindings in force.
@@ -319,19 +319,17 @@ pub fn set_bindings(b: Bindings) {
     LIVE_BINDINGS.store(Box::leak(Box::new(b)), std::sync::atomic::Ordering::Release);
 }
 
-/// The keyboard and mouse bindings at start: input.txt over the defaults
-/// (safe mode: the defaults, the file left alone).
+/// The keyboard and mouse bindings at start: input.txt over the defaults.
 fn initial_settings() -> &'static Bindings {
     static S: OnceLock<Bindings> = OnceLock::new();
     S.get_or_init(|| {
         let s = match crate::config::try_paths() {
-            Some(p) if !crate::config::safe_mode() => {
+            Some(p) => {
                 let path = p.input_file();
-                if !path.exists() {
-                    let _ = std::fs::create_dir_all(&p.user);
-                    if let Err(e) = std::fs::write(&path, tlg_config::bindings::DEFAULTS.replace('\n', "\r\n")) {
-                        crate::warn!("could not write {}: {e}", path.display());
-                    }
+                if !path.exists()
+                    && let Err(e) = files::replace(&path, tlg_config::bindings::first_file().replace('\n', "\r\n").as_bytes())
+                {
+                    crate::warn!("could not write {}: {e}", path.display());
                 }
                 let (b, errs) = Bindings::load(&path);
                 for e in errs {
@@ -356,40 +354,11 @@ pub fn bindings() -> &'static Bindings {
     settings()
 }
 
-/// The mouse sensitivity changed while the game runs (both axes; f32 bits,
-/// 0: input.txt's).
-static SENSITIVITY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-pub fn set_mouse_sensitivity(v: f32) {
-    SENSITIVITY.store(v.clamp(0.01, 100.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
-}
-
 /// The sensitivity per axis in force, with the inversions.
 fn mouse_scale(s: &Bindings) -> (f32, f32) {
-    let (bx, by) = match SENSITIVITY.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => (s.sensitivity_x, s.sensitivity_y),
-        b => (f32::from_bits(b), f32::from_bits(b)),
-    };
+    let (bx, by) = (s.sensitivity_x, s.sensitivity_y);
     let (ix, iy) = crate::pc_menu::camera_inverted();
     (if s.invert_x != ix { -bx } else { bx }, if s.invert_y != iy { -by } else { by })
-}
-
-/// Rewrites one line of input.txt (not in safe mode).
-pub fn persist_binding(key: &str, value: &str) {
-    if crate::config::safe_mode() {
-        return;
-    }
-    let Some(p) = crate::config::try_paths() else { return };
-    let file = p.input_file();
-    match tlg_config::kv::KvFile::load(&file) {
-        Ok(mut f) => {
-            f.set(key, value);
-            if let Err(e) = f.save(&file) {
-                crate::warn!("input: writing {}: {e}", file.display());
-            }
-        }
-        Err(e) => crate::warn!("input: reading {}: {e}", file.display()),
-    }
 }
 
 /// Whether a click captures the mouse (mouse look, menu mouse or a mouse

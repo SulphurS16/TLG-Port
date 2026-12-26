@@ -63,6 +63,13 @@ const MEDIA_SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 
 fn startup() -> Result<(), String> {
     static STARTED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    // (The libraries are loaded at the first use, `build.rs`; a use without them would end the program.)
+    for n in ["mfplat.dll", "mfreadwrite.dll"] {
+        // SAFETY: a name ending in 0; the library stays loaded.
+        if unsafe { windows_sys::Win32::System::LibraryLoader::LoadLibraryW(HSTRING::from(n).as_ptr()) }.is_null() {
+            return Err(format!("this Windows has no {n} (Media Feature Pack)"));
+        }
+    }
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }

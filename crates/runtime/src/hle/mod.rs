@@ -414,7 +414,7 @@ extern "sysv64" fn unresolved_handler(index: u64, args: *const u64, ret: u64, bp
         a[5]
     );
     crate::error!("{}\n{}", callers(bp), crate::native::heap::last());
-    crate::fatal_exit(3, "unimplemented import called");
+    crate::fatal_exit(tlg_config::exit::FAULT, "unimplemented import called");
 }
 
 /// Builds a 24-byte trap stub: `mov rax, index; jmp [rip+0]; dq tlg_unresolved_entry`.

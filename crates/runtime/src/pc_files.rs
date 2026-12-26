@@ -167,20 +167,65 @@ pub fn gnf(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 // Text: GDI rasterization (grayscale antialiasing) into coverage masks.
 
 /// The face the game's menus resemble most among Windows' fonts (a
-/// Helvetica-style sans serif).
+/// Helvetica-style sans serif). It has every script of the game's
+/// languages but the Asian ones.
 const FACE: &str = "Arial";
+/// Windows' own faces for Japanese, Korean and both kinds of Chinese.
+const ASIAN: [&str; 4] = ["Yu Gothic UI", "Malgun Gothic", "Microsoft YaHei UI", "Microsoft JhengHei UI"];
 
 /// The menus' font at `px` pixels (em height) in `weight`.
-fn create_font(px: u32, weight: i32) -> windows_sys::Win32::Graphics::Gdi::HFONT {
+fn create_font(face: &str, px: u32, weight: i32) -> windows_sys::Win32::Graphics::Gdi::HFONT {
     use windows_sys::Win32::Graphics::Gdi::*;
-    let face: Vec<u16> = FACE.encode_utf16().chain(std::iter::once(0)).collect();
+    let face: Vec<u16> = face.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: a plain GDI call with a NUL-terminated face name.
     unsafe { CreateFontW(-(px as i32), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_TT_PRECIS as u32, CLIP_DEFAULT_PRECIS as u32, ANTIALIASED_QUALITY as u32, (DEFAULT_PITCH | FF_SWISS) as u32, face.as_ptr()) }
 }
 
-/// `text` split at spaces into lines at most `max_w` pixels wide at `px` in
-/// `weight` (measured as `raster` draws them; a word wider than a line stays
-/// whole). Text that fits stays one line as it is.
+/// Whether a face has every sign of a text.
+fn has_all(face: &str, text: &str) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let mut glyphs = vec![0u16; wide.len()];
+    // SAFETY: a memory DC with the font selected while it is asked; both released before returning.
+    unsafe {
+        let dc = CreateCompatibleDC(std::ptr::null_mut());
+        if dc.is_null() {
+            return true;
+        }
+        let font = create_font(face, 20, 400);
+        let old = SelectObject(dc, font as _);
+        let n = GetGlyphIndicesW(dc, wide.as_ptr(), wide.len() as i32, glyphs.as_mut_ptr(), GGI_MARK_NONEXISTING_GLYPHS);
+        SelectObject(dc, old);
+        DeleteObject(font as _);
+        DeleteDC(dc);
+        n != GDI_ERROR as u32 && !glyphs.contains(&0xFFFF)
+    }
+}
+
+/// The face a text is drawn in: by its signs, and for those that Asian languages share (each writes some of them its own way) the
+/// game's own language first.
+fn face_for(text: &str) -> &'static str {
+    if text.chars().all(|c| (c as u32) < 0x2E80) {
+        return FACE;
+    }
+    let first = match crate::pc_menu::language() {
+        "kor" => 1,
+        "zhc" => 2,
+        "zht" => 3,
+        _ => 0,
+    };
+    std::iter::once(first).chain((0..ASIAN.len()).filter(|i| *i != first)).map(|i| ASIAN[i]).find(|f| has_all(f, text)).unwrap_or(ASIAN[first])
+}
+
+/// Whether a text runs from right to left (Arabic).
+fn leftwards(t: &str) -> bool {
+    t.chars().find(|c| c.is_alphabetic()).is_some_and(|c| (0x590..0x900).contains(&(c as u32)) || (0xFB1D..0xFF00).contains(&(c as u32)))
+}
+
+/// `text` split where a line may end (`tlg_config::words::pieces`) into lines
+/// at most `max_w` pixels wide at `px` in `weight` (measured as `raster` draws
+/// them; a word wider than a line stays whole). Text that fits stays one line
+/// as it is.
 pub fn wrap(text: &str, px: u32, weight: i32, max_w: u32) -> Vec<String> {
     use windows_sys::Win32::Graphics::Gdi::*;
     // SAFETY: a memory DC with the font selected while it measures; both
@@ -190,7 +235,7 @@ pub fn wrap(text: &str, px: u32, weight: i32, max_w: u32) -> Vec<String> {
         if dc.is_null() {
             return vec![text.to_string()];
         }
-        let font = create_font(px, weight);
+        let font = create_font(face_for(text), px, weight);
         let old_font = SelectObject(dc, font as _);
         let width = |s: &str| {
             let w: Vec<u16> = s.encode_utf16().collect();
@@ -203,16 +248,14 @@ pub fn wrap(text: &str, px: u32, weight: i32, max_w: u32) -> Vec<String> {
             lines.push(text.to_string());
         } else {
             let mut cur = String::new();
-            for word in text.split(' ').filter(|w| !w.is_empty()) {
-                let longer = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
-                if !cur.is_empty() && width(&longer) > max_w {
-                    lines.push(std::mem::replace(&mut cur, word.to_string()));
-                } else {
-                    cur = longer;
+            for word in tlg_config::words::pieces(text) {
+                if !cur.is_empty() && width(format!("{cur}{word}").trim_end()) > max_w {
+                    lines.push(std::mem::take(&mut cur).trim().to_string());
                 }
+                cur.push_str(word);
             }
-            if !cur.is_empty() {
-                lines.push(cur);
+            if !cur.trim().is_empty() {
+                lines.push(cur.trim().to_string());
             }
         }
         SelectObject(dc, old_font);
@@ -237,8 +280,12 @@ pub fn raster(text: &str, px: u32, weight: i32) -> Option<(u32, u32, Vec<u8>)> {
         if dc.is_null() {
             return None;
         }
-        let font = create_font(px, weight);
+        let font = create_font(face_for(text), px, weight);
         let old_font = SelectObject(dc, font as _);
+        if leftwards(text) {
+            // (Its full stop at the left end, where its sentences end.)
+            SetTextAlign(dc, TA_RTLREADING);
+        }
         let mut size = std::mem::zeroed::<windows_sys::Win32::Foundation::SIZE>();
         GetTextExtentPoint32W(dc, wide.as_ptr(), wide.len() as i32, &mut size);
         let mut tm = std::mem::zeroed::<TEXTMETRICW>();
@@ -700,6 +747,26 @@ pub fn init() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every text of the port's in every language of the game has its signs in the face it is drawn in, on this PC; and lines of
+    /// languages without blanks are broken too.
+    #[test]
+    fn every_language_can_be_drawn() {
+        for v in tlg_config::settings::Language::ALL.iter().flat_map(|l| l.variants()) {
+            for t in tlg_config::words::all(v.1) {
+                let face = face_for(t);
+                assert!(has_all(face, t), "{}: {face} lacks a sign of '{t}'", v.1);
+            }
+            let name = tlg_config::settings::variant_label(v.1);
+            assert!(has_all(face_for(name), name), "{name}");
+        }
+        let (w, h, cov) = raster("画面の大きさ", 26, 400).unwrap();
+        assert!(w > 6 * 20 && h > 20 && cov.iter().filter(|c| **c > 200).count() > 200);
+        for t in ["ゲームの言葉の大きさを変えます。大きくすると字幕も大きくなります。", "The size of menus, prompts and subtitles. The size of menus."] {
+            let l = wrap(t, 21, 400, 300);
+            assert!(l.len() > 1 && l.concat().replace(' ', "") == t.replace(' ', ""), "{l:?}");
+        }
+    }
 
     #[test]
     fn md5_known_values() {

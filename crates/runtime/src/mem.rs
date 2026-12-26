@@ -264,7 +264,9 @@ pub fn give_back(addr: u64, size: u64) {
     if from < to {
         host_decommit(from, to - from);
         if host_commit(from, to - from, 3).is_err() {
-            crate::fatal_exit(1, "out of memory");
+            use tlg_config::exit::{MEMORY, said};
+            crate::config::user_error("out of memory", said(MEMORY).unwrap_or(""));
+            crate::fatal_exit(MEMORY, "out of memory");
         }
     }
 }

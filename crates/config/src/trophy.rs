@@ -165,15 +165,15 @@ pub fn check_key(dirs: &[&Path], trophy_key: &[u8; 16]) -> Result<String, String
         let Ok(b) = std::fs::read(&trp) else { continue };
         let entries = trp_entries(&b);
         if entries.is_empty() {
-            return Err(format!("{} is not a trophy file", trp.display()));
+            return Err(format!("{} is damaged.", trp.file_name().unwrap_or_default().to_string_lossy()));
         }
         let bound = dirs.iter().find_map(|d| std::fs::read(d.join("sce_sys").join("npbind.dat")).ok()).and_then(|n| comm_id_in(&n));
         return match find_key(&entries, trophy_key, bound.as_deref()) {
             Some((_, id)) => Ok(id),
-            None => Err("This key does not open the game's trophies.".into()),
+            None => Err("The trophy key doesn't open this game's trophies.".into()),
         };
     }
-    Err("No trophy file in the game folders (sce_sys\\trophy\\trophy00.trp).".into())
+    Err("The game's files hold no trophies.".into())
 }
 
 #[cfg(test)]

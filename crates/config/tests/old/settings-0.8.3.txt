@@ -1,0 +1,104 @@
+# The Last Guardian (tlg): display and game settings. The launcher edits
+# this file. Changes apply at the next start. Delete the file for defaults.
+
+# windowed, borderless (whole monitor, no mode change) or fullscreen
+# (exclusive, uses resolution and refresh_rate). Alt+Enter or F11 switches.
+display_mode = windowed
+# primary, or a monitor's device name such as \\.\DISPLAY2.
+monitor = primary
+# Window size in pixels. 0 = automatic (16:9, about 3/4 of the screen).
+window_width = 0
+window_height = 0
+# Exclusive fullscreen: WIDTHxHEIGHT and Hz, or desktop (the current mode).
+resolution = desktop
+refresh_rate = desktop
+# The game's render size: display (the screen's or window's) or
+# WIDTHxHEIGHT, e.g. 1280x720 (faster) or 3840x2160 (sharper).
+render_resolution = display
+# on (no tearing), fast (no tearing, less lag) or off (least lag, may tear).
+vsync = on
+# fit keeps the picture's shape (black bars), stretch fills the window.
+scaling = fit
+# smooth (bilinear) or sharp (nearest pixel) scaling.
+filter = smooth
+# auto = HDR10 when Windows HDR is on, game = also the game's own HDR
+# rendering (experimental), off = always SDR.
+hdr = auto
+# HDR white in nits, 80-1000 (200 is a bright SDR screen). 0 = Windows' SDR
+# content brightness.
+hdr_white = 200
+# game = the game's own 30 fps, 60 = up to 60 fps (needs a fast PC, game
+# speed stays the same), off = no limit (not recommended, the game runs
+# slow at 116-119, 156-179 and 237-359 fps).
+frame_cap = game
+# Effects compile their shaders on first use. wait = a short pause, skip =
+# no pause (the effect may be missing for a moment).
+new_shaders = wait
+# auto (a discrete GPU first) or part of the graphics card's name.
+gpu = auto
+# Master volume, 0-100.
+volume = 100
+# The game's language (one the game files hold): english, spanish, french,
+# portuguese, german, italian, dutch, russian, polish, finnish, swedish,
+# danish, norwegian, turkish, arabic, japanese, korean, chinese-traditional
+# or chinese-simplified.
+language = english
+# The game folders (the launcher sets these).
+game_dir =
+update_dir =
+# The launcher closes when the game starts (on/off).
+close_launcher = off
+# Other programs' overlays and capture hooks (Vulkan layers): on, or off if
+# one of them crashes the game.
+overlays = on
+
+# The game's PC Settings (Options > PC Settings, or F10) change these.
+# Anti-aliasing: off (the game's SMAA), dlss, xess or fsr.
+upscaler = off
+# Upscaling (at the next start): off, quality (67%), balanced (58%),
+# performance (50%) or ultra_performance (33%).
+upscaling = off
+# Sharpening, 0-200 (100 is the game's own).
+sharpening = 100
+# Shadows (at the next start): low, ps4 or high.
+shadows = ps4
+# Texture filtering: 2x, 4x (PS4), 8x or 16x.
+texture_filtering = 4x
+# Ambient occlusion: off, half (PS4) or full.
+ambient_occlusion = half
+# Reflections, volumetric fog and light shafts (on/off).
+reflections = on
+volumetric_fog = on
+light_shafts = on
+# Camera effects (on/off).
+motion_blur = on
+depth_of_field = on
+bloom = on
+chromatic_aberration = on
+vignette = on
+# Aspect ratio: auto (the display's), 16:9, 16:10, 21:9 or 32:9.
+aspect_ratio = auto
+# Button prompts: auto (the device in use), playstation, xbox or keyboard.
+button_prompts = auto
+# Menu and HUD size, 50-150 (%).
+hud_size = 100
+# A mouse pointer in the menus (on/off).
+menu_pointer = on
+# Skip the intro logos (on/off).
+skip_intro = off
+# Speakers: auto (as in Windows), stereo, 5.1, 7.1 or headphones (Windows
+# Sonic or Dolby Atmos for Headphones).
+speakers = auto
+# Sound device: default or a device's name.
+audio_device = default
+# Saved games folder: default or a folder.
+save_folder = default
+# Extras, cut from the game but still in its files (on/off): Trico's drool,
+# cut narrator lines, the E3 demo's slow motion at the bridge jump, and
+# Trico playing with the boy.
+trico_drool = off
+cut_hints = off
+e3_slow_motion = off
+trico_play = off
+# pending: the game picks settings for this PC at the next start (then done).
+auto_settings = pending

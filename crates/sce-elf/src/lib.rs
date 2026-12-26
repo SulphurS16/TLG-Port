@@ -200,6 +200,35 @@ pub enum Container {
     RawElf,
 }
 
+/// What is wrong with a module file's start (`check_head`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadFault {
+    /// A SELF whose segments are still encrypted or compressed: not a decrypted dump.
+    Encrypted,
+    /// Neither a SELF nor an ELF.
+    Unknown,
+}
+
+/// Whether a module file can be run, from its start alone (its first 4 KiB do): a raw ELF, or a SELF whose segments are neither
+/// encrypted nor compressed and that holds a plain ELF header, as a decrypted dump keeps it.
+pub fn check_head(head: &[u8]) -> std::result::Result<Container, HeadFault> {
+    let word = |o: usize| head.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    if word(0) == Some(SELF_MAGIC) {
+        let n = head.get(0x18..0x1A).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or(HeadFault::Unknown)?;
+        for i in 0..n {
+            let o = 0x20 + i * 0x20;
+            let props = head.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).ok_or(HeadFault::Unknown)?;
+            let e = SelfEntry { props, offset: 0, filesz: 0, memsz: 0 };
+            if e.is_encrypted() || e.is_compressed() {
+                return Err(HeadFault::Encrypted);
+            }
+        }
+        let elf = 0x20 + n * 0x20;
+        return if head.get(elf..elf + 4) == Some(&ELF_MAGIC[..]) { Ok(Container::SelfFile) } else { Err(HeadFault::Encrypted) };
+    }
+    if head.get(..4) == Some(&ELF_MAGIC[..]) { Ok(Container::RawElf) } else { Err(HeadFault::Unknown) }
+}
+
 /// A parsed module file. Holds the whole file and knows where each program
 /// header's bytes live inside it.
 pub struct Module {

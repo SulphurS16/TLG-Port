@@ -1,477 +1,549 @@
-//! tlg-launcher: sets up and starts the tlg runtime for players.
+//! The port's launcher: the game's folders and what may be wrong with them, every PC setting, keys and buttons, saves and their backups, updates, a link, and help when the game ended other than it should. A
+//! plain window drawn by the processor, so that it opens where the game itself can't; mouse, keyboard or controller each do for all of it. (After another port, `crates/launcher`.)
 //!
-//! - Game files: the player's game folder (01.00) and update folder (01.03),
-//!   checked when chosen.
-//! - Display: window mode, monitor, sizes and modes, vsync, the frame-rate
-//!   limit, new shaders, GPU, volume.
-//! - Controls: every keyboard/mouse binding (two per action), conflicts
-//!   shown, reset; mouse settings.
-//! - Play / Reset settings / Open logs.
+//!   tlg-launcher                  the window
+//!   tlg-launcher --updated        the same, after an update (the launcher before waits for its window)
+//!   tlg-launcher --script FILE    for tests, without a window: see `script`
 //!
-//! Settings are the same files the game reads (tlg_config: settings.txt,
-//! input.txt in the user folder); changes are saved as they are made and
-//! apply the next time the game starts.
+//! For tests besides: `TLG_LAUNCHER_ROOT=<folder>` (the package's folder, instead of the program's own), `TLG_LAUNCHER_QUIET=1` (the window is made and never shown, nobody's controllers are read),
+//! `TLG_LAUNCHER_ENDS=<seconds>` (it closes by itself), `TLG_SHOW_LATER=1` (settings the game can't do yet are shown). With any of the first two, or a script, whoever uses the PC is left alone: their
+//! installed profile, desktop and menu are a folder of the test's (`TLG_LAUNCHER_PROFILE=<folder>`, else `nobody` in the package's folder).
 
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
-mod controls;
-mod display;
-mod files;
-mod game;
-mod sys;
+mod app;
+mod dlss;
+mod icon;
+mod remove;
+mod shortcuts;
 mod ui;
+mod update;
+mod words;
+mod work;
 
-use std::cell::RefCell;
-use std::path::PathBuf;
-use tlg_config::bindings::Bindings;
-use tlg_config::paths::Paths;
-use tlg_config::settings::Settings;
-use ui::{Builder, Scale, wide};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{DeleteObject, HFONT};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::*;
-use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext};
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use app::{Act, App, Got};
+use letters::paper::Paper;
+use sdl::pads::{Pads, State, button};
+use sdl::window::{Event, Options, Window, keys};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tlg_config::NAME;
+use tlg_config::bindings::{Input as Bound, PAD_NAMES, parse_input};
+use tlg_config::paths::{LAUNCHER, Paths, program};
+use tlg_config::screens::{Screen, tell_apart};
+use ui::{Input, Key, Stay, Ui};
+use words::Words;
+use work::{Told, Work};
 
-pub const TITLE: &str = "The Last Guardian PC port";
-const CLIENT: (i32, i32) = (780, 600);
-
-/// Posted when the game process exits (WPARAM: exit code).
-pub const WM_GAME_EXIT: u32 = WM_APP + 2;
-/// Retries a game exit that arrived while a modal dialog held the app.
-const TIMER_RETRY: usize = 2;
-
-const ID_TABS: i32 = 10;
-const ID_PLAY: i32 = 901;
-const ID_RESET: i32 = 903;
-const ID_LOGS: i32 = 904;
-const ID_STATUS_BAR: i32 = 906;
-
-pub struct App {
-    pub hwnd: HWND,
-    pub scale: Scale,
-    pub font: HFONT,
-    pub bold: HFONT,
-    /// Every control with its 1/96-inch rectangle and font (re-laid out
-    /// when the DPI changes).
-    pub layout: Vec<(HWND, (i32, i32, i32, i32), bool)>,
-    pub paths: Paths,
-    pub settings: Settings,
-    pub bindings: Bindings,
-    pub tabs: HWND,
-    /// The controls of each page.
-    pub pages: Vec<Vec<HWND>>,
-    pub page: usize,
-    pub status: HWND,
-    pub play: HWND,
-    pub game: game::Page,
-    pub display: display::Page,
-    pub controls: controls::Page,
-    /// The game process while it runs.
-    pub running: Option<u32>,
-}
-
-thread_local! {
-    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
-    /// Game exits that could not be handled yet (a message box or dialog
-    /// was open): their exit codes.
-    static PENDING: RefCell<Vec<WPARAM>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Handles a game exit, or keeps it for a retry.
-fn event(hwnd: HWND, wp: WPARAM) {
-    if with_app(|app| game_exited(app, wp as u32 as i32)).is_none() {
-        PENDING.with(|p| p.borrow_mut().push(wp));
-        unsafe { SetTimer(hwnd, TIMER_RETRY, 250, None) };
-    }
-}
-
-/// Runs `f` on the app unless it is already borrowed (a nested message
-/// during a modal loop): then None.
-pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
-    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
-}
-
-impl App {
-    /// A control builder for the main window (records the control for re-layout).
-    pub fn builder(&self) -> Builder {
-        Builder { parent: self.hwnd, scale: self.scale, font: self.font }
-    }
-
-    /// Adds a control to the current page being built.
-    pub fn put(&mut self, page: usize, h: HWND, r: (i32, i32, i32, i32), bold: bool) -> HWND {
-        self.layout.push((h, r, bold));
-        if page < self.pages.len() {
-            self.pages[page].push(h);
-        }
-        if bold {
-            unsafe { SendMessageW(h, WM_SETFONT, self.bold as WPARAM, 1) };
-        }
-        h
-    }
-
-    pub fn save_settings(&mut self) {
-        if let Err(e) = self.settings.save(&self.paths.settings_file()) {
-            self.set_status(&format!("Could not save {}: {e}", self.paths.settings_file().display()));
-        }
-    }
-
-    pub fn save_bindings(&mut self) {
-        if let Err(e) = self.bindings.save(&self.paths.input_file()) {
-            self.set_status(&format!("Could not save {}: {e}", self.paths.input_file().display()));
-        }
-    }
-
-    pub fn set_status(&self, s: &str) {
-        unsafe { ui::set_text(self.status, s) };
-    }
-
-    fn show_page(&mut self, n: usize) {
-        self.page = n;
-        for (i, p) in self.pages.iter().enumerate() {
-            for &h in p {
-                unsafe { ui::show(h, i == n) };
-            }
-        }
-        game::show_move(self);
-    }
-
-    pub fn update_play(&self) {
-        unsafe { ui::enable(self.play, self.game.ok && self.running.is_none()) };
-    }
-
-    fn relayout(&mut self, dpi: u32) {
-        self.scale = Scale(dpi);
-        unsafe {
-            DeleteObject(self.font as _);
-            DeleteObject(self.bold as _);
-            self.font = ui::message_font(dpi, false, 100);
-            self.bold = ui::message_font(dpi, true, 110);
-            for &(h, r, bold) in &self.layout {
-                let s = self.scale;
-                SetWindowPos(h, std::ptr::null_mut(), s.px(r.0), s.px(r.1), s.px(r.2), s.px(r.3), SWP_NOZORDER | SWP_NOACTIVATE);
-                SendMessageW(h, WM_SETFONT, if bold { self.bold } else { self.font } as WPARAM, 1);
-            }
-        }
-    }
-}
-
-/// Starts the game (the launcher minimized while it runs; it comes back
-/// when the game exits and reports a crash).
-fn play(app: &mut App) {
-    if app.running.is_some() {
-        return;
-    }
-    let exe = app.paths.exe_dir.join("tlg.exe");
-    if !exe.is_file() {
-        unsafe { ui::message(app.hwnd, &format!("tlg.exe was not found next to the launcher ({}).", exe.display()), TITLE, MB_ICONERROR) };
-        return;
-    }
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.arg("--launcher").current_dir(&app.paths.exe_dir);
-    match cmd.spawn() {
-        Ok(mut child) => {
-            app.running = Some(child.id());
-            app.update_play();
-            let hwnd = app.hwnd as usize;
-            let marker = app.paths.running_marker();
-            std::thread::spawn(move || {
-                let mut pid = child.id();
-                let mut code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-                // The game started itself again (the title's own restart
-                // after the ending): follow the new run until it exits.
-                while code == tlg_config::GAME_RESTARTED {
-                    match sys::next_game_pid(&marker, pid, std::time::Duration::from_secs(60)) {
-                        Some(p) => {
-                            pid = p;
-                            code = sys::wait_process(p);
-                        }
-                        None => {
-                            code = 0;
-                            break;
-                        }
-                    }
-                }
-                unsafe { PostMessageW(hwnd as HWND, WM_GAME_EXIT, code as u32 as WPARAM, 0) };
-            });
-            app.set_status("");
-            unsafe { ShowWindow(app.hwnd, SW_MINIMIZE) };
-        }
-        Err(e) => unsafe {
-            ui::message(app.hwnd, &format!("Could not start {}: {e}", exe.display()), TITLE, MB_ICONERROR);
-        },
-    }
-}
-
-/// The newest run folder in the logs (a game session's log and crash report).
-fn newest_log(paths: &Paths) -> Option<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(paths.logs()).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-    v.sort();
-    v.pop()
-}
-
-fn game_exited(app: &mut App, code: i32) {
-    app.running = None;
-    app.update_play();
-    unsafe {
-        ShowWindow(app.hwnd, SW_RESTORE);
-        SetForegroundWindow(app.hwnd);
-    }
-    if code == 0 {
-        return;
-    }
-    let log = newest_log(&app.paths);
-    let mut details = String::new();
-    if let Some(d) = &log {
-        if let Ok(t) = std::fs::read_to_string(d.join("crash.txt")) {
-            details = t.lines().take(12).collect::<Vec<_>>().join("\n");
-        } else if let Ok(t) = std::fs::read_to_string(d.join("tlg.log")) {
-            let errs: Vec<&str> = t.lines().filter(|l| l.contains("] E: ")).collect();
-            details = errs[errs.len().saturating_sub(6)..].join("\n");
-        }
-    }
-    app.set_status(&format!("The game stopped with an error (exit code {code:#x})."));
-    // (Another program's Vulkan layer faulted: offered below.)
-    let overlay_fault = details.contains("another program's overlay");
-    let text = format!(
-        "The game stopped with an error (exit code {code:#x}).\n\n{}\n\nThe log is in:\n{}\n\nOpen the log folder?",
-        if details.is_empty() { "No details were recorded.".to_string() } else { details },
-        log.as_ref().map(|d| d.display().to_string()).unwrap_or_else(|| app.paths.logs().display().to_string())
-    );
-    if unsafe { ui::message(app.hwnd, &text, TITLE, MB_ICONERROR | MB_YESNO) } == IDYES {
-        ui::open_path(&log.unwrap_or_else(|| app.paths.logs()));
-    }
-    // (Another program's Vulkan layer faulted: the game can start without
-    // them, settings.txt `overlays = off`.)
-    if overlay_fault && app.settings.overlays {
-        let ask = "Another program's overlay or capture hook was running in the game when it stopped.
-
-Start the game without other programs' overlays from now on?";
-        if unsafe { ui::message(app.hwnd, ask, TITLE, MB_ICONQUESTION | MB_YESNO) } == IDYES {
-            app.settings.overlays = false;
-            app.save_settings();
-            app.set_status("Overlays off. Set overlays = on in settings.txt to undo.");
-        }
-    }
-}
-
-fn reset_settings(app: &mut App) {
-    let text = "Reset the display settings and the key bindings to their defaults?\n\nThe current files are kept as settings.txt.bak and input.txt.bak.";
-    if unsafe { ui::message(app.hwnd, text, TITLE, MB_ICONQUESTION | MB_OKCANCEL) } != IDOK {
-        return;
-    }
-    let keep = (app.settings.game_dir.clone(), app.settings.update_dir.clone());
-    for f in [app.paths.settings_file(), app.paths.input_file()] {
-        if f.exists() {
-            let mut b = f.clone().into_os_string();
-            b.push(".bak");
-            let _ = std::fs::rename(&f, PathBuf::from(b));
-        }
-    }
-    app.settings = Settings { game_dir: keep.0, update_dir: keep.1, ..Settings::default() };
-    app.bindings = Bindings::default();
-    app.save_settings();
-    app.save_bindings();
-    display::load(app);
-    controls::load(app);
-    app.set_status("Settings reset.");
-}
-
-unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let handled = match msg {
-        WM_COMMAND => {
-            let (id, code) = ((wp & 0xFFFF) as i32, ((wp >> 16) & 0xFFFF) as u32);
-            with_app(|app| match id {
-                ID_PLAY => play(app),
-                ID_RESET => reset_settings(app),
-                ID_LOGS => ui::open_path(&app.paths.logs()),
-                100..=199 => game::command(app, id, code),
-                200..=299 => display::command(app, id, code),
-                300..=399 => controls::command(app, id, code),
-                _ => {}
-            })
-            .is_some()
-        }
-        WM_NOTIFY => {
-            let h = unsafe { &*(lp as *const NMHDR) };
-            with_app(|app| {
-                if h.idFrom == ID_TABS as usize && h.code == TCN_SELCHANGE {
-                    let n = unsafe { SendMessageW(app.tabs, TCM_GETCURSEL, 0, 0) }.max(0) as usize;
-                    app.show_page(n);
-                } else if h.idFrom / 100 == 3 {
-                    controls::notify(app, h, lp);
-                }
-            })
-            .is_some()
-        }
-        WM_HSCROLL => with_app(|app| display::scroll(app, lp as HWND)).is_some(),
-        WM_TIMER if wp == TIMER_RETRY => {
-            unsafe { KillTimer(hwnd, TIMER_RETRY) };
-            let pending: Vec<WPARAM> = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
-            for w in pending {
-                event(hwnd, w);
-            }
-            true
-        }
-        WM_GAME_EXIT => {
-            event(hwnd, wp);
-            true
-        }
-        WM_DPICHANGED => {
-            let r = unsafe { &*(lp as *const RECT) };
-            unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE) };
-            let dpi = (wp & 0xFFFF) as u32;
-            with_app(|app| app.relayout(dpi));
-            true
-        }
-        WM_DESTROY => {
-            unsafe { PostQuitMessage(0) };
-            true
-        }
-        _ => false,
-    };
-    if handled && matches!(msg, WM_COMMAND | WM_NOTIFY | WM_HSCROLL | WM_TIMER | WM_GAME_EXIT | WM_DPICHANGED | WM_DESTROY) {
-        return 0;
-    }
-    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-}
+/// The window's size, in ninety-sixths of an inch.
+const SIZE: (f32, f32) = (780.0, 600.0);
 
 fn main() {
-    unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
-        let icc = INITCOMMONCONTROLSEX {
-            dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES | ICC_STANDARD_CLASSES,
-        };
-        InitCommonControlsEx(&icc);
-        let hinst = GetModuleHandleW(std::ptr::null());
-        let class = wide("tlg_launcher");
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(wndproc),
-            cbClsExtra: 0,
-            cbWndExtra: 0,
-            hInstance: hinst,
-            hIcon: LoadIconW(hinst, 1 as _),
-            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-            hbrBackground: (windows_sys::Win32::Graphics::Gdi::COLOR_BTNFACE + 1) as usize as _,
-            lpszMenuName: std::ptr::null(),
-            lpszClassName: class.as_ptr(),
-            hIconSm: LoadIconW(hinst, 1 as _),
-        };
-        RegisterClassExW(&wc);
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        let title = wide(&format!("{TITLE} {}", tlg_config::VERSION));
-        let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, 800, 640, std::ptr::null_mut(), std::ptr::null_mut(), hinst, std::ptr::null());
-        if hwnd.is_null() {
+    let own = std::env::current_exe().unwrap_or_default();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // (A test's package lies where the test says.)
+    let own = std::env::var_os("TLG_LAUNCHER_ROOT").map_or(own, |r| program(&PathBuf::from(r), LAUNCHER));
+    if args.first() == Some(&"--script") || ["TLG_LAUNCHER_ROOT", "TLG_LAUNCHER_QUIET"].iter().any(|n| std::env::var_os(n).is_some()) {
+        let to = std::env::var_os("TLG_LAUNCHER_PROFILE").map_or_else(|| own.with_file_name("nobody"), PathBuf::from);
+        for (n, d) in [("APPDATA", "Roaming"), ("LOCALAPPDATA", "Local"), ("HOME", "home"), ("XDG_DATA_HOME", "home/data"), ("XDG_CACHE_HOME", "home/cache"), ("TLG_SHORTCUTS", "shortcuts")] {
+            // SAFETY: the program has this one thread so far.
+            unsafe { std::env::set_var(n, to.join(d)) };
+        }
+    }
+    if let ["--script", file] = args[..] {
+        return script(own, Path::new(file));
+    }
+    if let Err(e) = window(&own, args == ["--updated"]) {
+        tell(&own, &format!("The launcher can't open its window. {e}"));
+        std::process::exit(1);
+    }
+}
+
+/// Says something without a window of ours: in a box of the system's, else in a file beside the program.
+fn tell(own: &Path, text: &str) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        // (Never where somebody is testing: nobody would close it.)
+        if std::env::var_os("TLG_LAUNCHER_QUIET").is_none() {
+            // SAFETY: two texts ending in 0, no window.
+            unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide(NAME).as_ptr(), MB_OK | MB_ICONERROR) };
             return;
         }
-        let dpi = GetDpiForWindow(hwnd).max(96);
-        let scale = Scale(dpi);
-        let mut r = RECT { left: 0, top: 0, right: scale.px(CLIENT.0), bottom: scale.px(CLIENT.1) };
-        AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
-        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+    }
+    if !sdl::get().is_some_and(|s| s.say(NAME, text, true)) {
+        let _ = std::fs::write(own.with_file_name("launcher-error.txt"), text);
+    }
+}
 
-        // (A new version's empty profile takes over an earlier one's.)
-        let (paths, carried) = carry_over(Paths::current());
-        let (settings, _) = Settings::load(&paths.settings_file());
-        let (bindings, _) = Bindings::load(&paths.input_file());
-        let font = ui::message_font(dpi, false, 100);
-        let bold = ui::message_font(dpi, true, 110);
-        let mut app = App {
-            hwnd,
-            scale,
-            font,
-            bold,
-            layout: Vec::new(),
-            paths,
-            settings,
-            bindings,
-            tabs: std::ptr::null_mut(),
-            pages: vec![Vec::new(); 3],
-            page: 0,
-            status: std::ptr::null_mut(),
-            play: std::ptr::null_mut(),
-            game: game::Page::default(),
-            display: display::Page::default(),
-            controls: controls::Page::default(),
-            running: None,
+/// The screens as SDL knows them, for systems on which `tlg_config::screens` doesn't.
+fn screens(s: &sdl::Sdl) -> Vec<Screen> {
+    let known = tlg_config::screens::list();
+    if !known.is_empty() {
+        return known;
+    }
+    let whole = |r: f32| r.round() as u32;
+    let mut l: Vec<Screen> = s
+        .displays()
+        .into_iter()
+        .map(|d| {
+            let mut modes: Vec<(u32, u32, u32)> = d.modes.iter().map(|m| (m.size.0, m.size.1, whole(m.rate))).collect();
+            modes.dedup();
+            Screen { key: String::new(), name: d.name, primary: d.primary, size: d.desktop.size, hz: whole(d.desktop.rate), work: d.size, modes }
+        })
+        .collect();
+    l.sort_by_key(|s| !s.primary);
+    tell_apart(&mut l);
+    l.iter_mut().for_each(|s| s.key = s.name.clone());
+    l
+}
+
+/// The window's frame is as light as what is in it, whatever the system's own colours are.
+fn light_frame(w: &Window) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+        let dark = 0i32;
+        // SAFETY: the program's own window; a number as large as it is said to be.
+        unsafe { DwmSetWindowAttribute(w.raw() as _, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, &dark as *const i32 as *const _, 4) };
+    }
+    #[cfg(not(windows))]
+    let _ = w;
+}
+
+/// The key at a place of the keyboard, as the port's settings and Windows' programs call it: by the player's own layout where that decides, as the game reads it.
+fn key_at(place: u16) -> Option<u8> {
+    // (By where SDL says it sits, and the number of a US keyboard's key there.)
+    #[rustfmt::skip]
+    const PLACES: &[(u16, u8)] = &[
+        (4, b'A'), (5, b'B'), (6, b'C'), (7, b'D'), (8, b'E'), (9, b'F'), (10, b'G'), (11, b'H'), (12, b'I'), (13, b'J'), (14, b'K'), (15, b'L'), (16, b'M'), (17, b'N'), (18, b'O'), (19, b'P'), (20, b'Q'),
+        (21, b'R'), (22, b'S'), (23, b'T'), (24, b'U'), (25, b'V'), (26, b'W'), (27, b'X'), (28, b'Y'), (29, b'Z'), (30, b'1'), (31, b'2'), (32, b'3'), (33, b'4'), (34, b'5'), (35, b'6'), (36, b'7'), (37, b'8'),
+        (38, b'9'), (39, b'0'), (40, 0x0D), (41, 0x1B), (42, 0x08), (43, 0x09), (44, 0x20), (45, 0xBD), (46, 0xBB), (47, 0xDB), (48, 0xDD), (49, 0xDC), (50, 0xDC), (51, 0xBA), (52, 0xDE), (53, 0xC0),
+        (54, 0xBC), (55, 0xBE), (56, 0xBF), (57, 0x14), (58, 0x70), (59, 0x71), (60, 0x72), (61, 0x73), (62, 0x74), (63, 0x75), (64, 0x76), (65, 0x77), (66, 0x78), (67, 0x79), (68, 0x7A), (69, 0x7B),
+        (70, 0x2C), (71, 0x91), (72, 0x13), (73, 0x2D), (74, 0x24), (75, 0x21), (76, 0x2E), (77, 0x23), (78, 0x22), (79, 0x27), (80, 0x25), (81, 0x28), (82, 0x26), (83, 0x90), (84, 0x6F), (85, 0x6A),
+        (86, 0x6D), (87, 0x6B), (88, 0x0D), (89, 0x61), (90, 0x62), (91, 0x63), (92, 0x64), (93, 0x65), (94, 0x66), (95, 0x67), (96, 0x68), (97, 0x69), (98, 0x60), (99, 0x6E), (100, 0xE2), (101, 0x5D),
+        (104, 0x7C), (105, 0x7D), (106, 0x7E), (107, 0x7F), (108, 0x80), (109, 0x81), (110, 0x82), (111, 0x83), (112, 0x84), (113, 0x85), (114, 0x86), (115, 0x87), (135, 0xC1), (137, 0xC2),
+        (224, 0xA2), (225, 0xA0), (226, 0xA4), (227, 0x5B), (228, 0xA3), (229, 0xA1), (230, 0xA5), (231, 0x5C),
+    ];
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK_EX, MapVirtualKeyW};
+        // (The keys that write: another one on another layout. Their numbers in a PC keyboard's own code, from SDL's 4 on.)
+        #[rustfmt::skip]
+        const CODES: [u8; 36] = [0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+        const SIGNS: [(u16, u8); 15] = [(45, 0x0C), (46, 0x0D), (47, 0x1A), (48, 0x1B), (49, 0x2B), (50, 0x2B), (51, 0x27), (52, 0x28), (53, 0x29), (54, 0x33), (55, 0x34), (56, 0x35), (100, 0x56), (135, 0x73), (137, 0x7D)];
+        let code = CODES.get((place as usize).wrapping_sub(4)).copied().or_else(|| SIGNS.iter().find(|s| s.0 == place).map(|s| s.1));
+        if let Some(c) = code {
+            // SAFETY: a plain question.
+            let vk = unsafe { MapVirtualKeyW(c as u32, MAPVK_VSC_TO_VK_EX) };
+            if (1..256).contains(&vk) {
+                return Some(vk as u8);
+            }
+        }
+    }
+    PLACES.iter().find(|p| p.0 == place).map(|p| p.1)
+}
+
+/// Waits for a controller's button that a control is to have.
+#[derive(Default)]
+struct Catch {
+    /// What the controller held when it began.
+    held: Option<(u32, [bool; 2])>,
+}
+impl Catch {
+    fn pad(&mut self, s: &State) -> Option<u8> {
+        let now = (s.buttons, s.triggers.map(|t| t > 16000));
+        let Some(held) = self.held else {
+            self.held = Some(now);
+            return None;
         };
-        let b = app.builder();
-        let rt = (12, 10, 756, 30);
-        let tabs = b.add("SysTabControl32", "", WS_TABSTOP | WS_CLIPSIBLINGS, 0, rt, ID_TABS);
-        app.tabs = app.put(usize::MAX, tabs, rt, false);
-        for (i, t) in ["Game files", "Display", "Controls"].iter().enumerate() {
-            let mut w = wide(t);
-            let item = TCITEMW { mask: TCIF_TEXT, pszText: w.as_mut_ptr(), ..Default::default() };
-            SendMessageW(tabs, TCM_INSERTITEMW, i, &item as *const _ as LPARAM);
+        // (In the order of `PAD_NAMES`.)
+        const BITS: [u32; 20] = [button::A, button::B, button::X, button::Y, button::LB, button::RB, button::LS, button::RS, button::START, button::BACK, button::UP, button::DOWN, button::LEFT, button::RIGHT, button::TOUCHPAD, button::MISC, button::PADDLE1, button::PADDLE2, button::PADDLE3, button::PADDLE4];
+        let new = now.0 & !held.0;
+        let hit = BITS.iter().position(|b| new & b != 0).or_else(|| (0..2).find(|&i| now.1[i] && !held.1[i]).map(|i| 20 + i));
+        self.held = Some((held.0 & now.0, [held.1[0] && now.1[0], held.1[1] && now.1[1]]));
+        hit.map(|i| i as u8)
+    }
+}
+
+fn window(own: &Path, updated: bool) -> Result<(), String> {
+    let paths = Paths::for_exe(own);
+    let quiet = std::env::var_os("TLG_LAUNCHER_QUIET").is_some();
+    // (Beside the program, as in a download; in a build where `tools/sdl/build.sh` puts it.)
+    let exe = std::env::current_exe().unwrap_or_default();
+    let beside = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut folders = vec![paths.exe_dir.clone(), beside.clone()];
+    folders.extend(beside.ancestors().flat_map(|d| [d.join("sdl3").join("out"), d.join("local").join("native").join("sdl3").join("out")]));
+    if cfg!(any(windows, target_os = "macos")) && !folders.iter().any(|d| d.join(sdl::LIBRARY).is_file()) {
+        return Err(format!("{} is missing. Unzip the whole download again.", sdl::LIBRARY));
+    }
+    let s = sdl::load(&folders)?;
+    let recovered = !updated && update::recover(&paths.exe_dir);
+    let pc = s.languages().into_iter().next();
+    let language = pc.as_ref().and_then(|(l, c)| tlg_config::words::of_pc(l, c)).filter(|l| words::writes(l));
+    s.hint("SDL_VIDEO_ALLOW_SCREENSAVER", "1");
+    let w = Window::open(s, &Options { title: &format!("{NAME} {}", tlg_config::VERSION), size: (SIZE.0 as u32, SIZE.1 as u32), quiet, on_top: false, plain: true }, |_, _| {})?;
+    let mut k = w.scale();
+    // (Never larger than the screen.)
+    let most = s.displays().iter().find(|d| d.id == w.display()).map_or((1920, 1080), |d| d.size);
+    k = k.min(most.0 as f32 * 0.95 / SIZE.0).min(most.1 as f32 * 0.88 / SIZE.1).max(0.7);
+    w.resize((SIZE.0 * k) as u32, (SIZE.1 * k) as u32);
+    w.at_least((SIZE.0 * k) as u32, (SIZE.1 * k) as u32);
+    if let Some((px, a, b)) = icon::picture() {
+        w.icon(&px, a, b);
+    }
+    light_frame(&w);
+    let waker = w.waker();
+    let mut app = App::new(paths, own.to_path_buf(), language, pc, Work::new(Arc::new(move || waker.wake())));
+    app.screens(screens(s));
+    if recovered {
+        app.recovered();
+    }
+    let mut pads = if quiet { None } else { Pads::start(s, true, None).ok() };
+    let fonts = words::best(language);
+    let mut paper = Paper::new(1, 1);
+    let mut stay = Stay::default();
+    let (mut pointer, mut held, mut shown, mut hidden, mut writing) = (None, false, false, false, false);
+    let (mut catch, mut shift, mut ctrl) = (None::<Catch>, false, false);
+    let mut before = State::default();
+    // When a direction held on a controller goes on.
+    let mut goes = Instant::now();
+    let mut dirty = true;
+    // (A test's window closes by itself.)
+    let ends = std::env::var("TLG_LAUNCHER_ENDS").ok().and_then(|v| v.parse().ok()).map(|s| Instant::now() + Duration::from_secs_f32(s));
+    loop {
+        if ends.is_some_and(|e| Instant::now() > e) {
+            return Ok(());
         }
-        let b = app.builder();
-        let r = (16, 548, 120, 36);
-        app.play = app.put(usize::MAX, b.add("BUTTON", "Play", WS_TABSTOP | BS_DEFPUSHBUTTON as u32, 0, r, ID_PLAY), r, true);
-        let r = (16, 520, 748, 20);
-        app.status = app.put(usize::MAX, b.label("", r, ID_STATUS_BAR), r, false);
-        game::build(&mut app);
-        display::build(&mut app);
-        controls::build(&mut app);
-        let b = app.builder();
-        let r = (144, 548, 130, 36);
-        app.put(usize::MAX, b.button("Reset settings...", r, ID_RESET), r, false);
-        let r = (282, 548, 100, 36);
-        app.put(usize::MAX, b.button("Open logs", r, ID_LOGS), r, false);
-        // (--page N opens another page: checks of the layout.)
-        let first = std::env::args().skip_while(|a| a != "--page").nth(1).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0).min(2);
-        SendMessageW(app.tabs, TCM_SETCURSEL, first, 0);
-        app.show_page(first);
-        app.update_play();
-        startup_status(&mut app);
-        if let Some(s) = carried {
-            app.set_status(&s);
+        let mut inputs = Vec::new();
+        let mut next = w.next(if dirty { 0 } else if hidden { 500 } else if pads.as_ref().is_some_and(|p| p.each().next().is_some()) { 16 } else { 250 });
+        while let Some(e) = next {
+            dirty = true;
+            let mut i = Input::default();
+            // (What a control waits for: the first key, mouse button or turn of the wheel. Escape leaves it as it was.)
+            let waited = catch.is_some() && app.catching() == Some(false);
+            match e {
+                Event::Close => {
+                    if app.closing() {
+                        return Ok(());
+                    }
+                }
+                Event::Key { key, down: true, again: false } if catch.is_some() => {
+                    let vk = key_at(key).filter(|_| waited && key != keys::ESCAPE);
+                    if vk.is_some() || key == keys::ESCAPE {
+                        app.caught(vk.map(|k| Got::Input(Bound::Key(k))));
+                        catch = None;
+                    }
+                }
+                Event::Key { key, down, .. } if matches!(key, 224 | 225 | 228 | 229) => *(if matches!(key, 225 | 229) { &mut shift } else { &mut ctrl }) = down,
+                Event::Key { .. } if catch.is_some() => {}
+                Event::Key { key, down: true, .. } => {
+                    i.key = match key {
+                        keys::ENTER | keys::ENTER2 => Some(Key::Ok),
+                        keys::SPACE if !stay.writing() => Some(Key::Ok),
+                        keys::ESCAPE => Some(Key::Back),
+                        keys::BACKSPACE => Some(Key::Erase),
+                        keys::UP => Some(Key::Up),
+                        keys::DOWN => Some(Key::Down),
+                        keys::LEFT => Some(Key::Left),
+                        keys::RIGHT => Some(Key::Right),
+                        keys::TAB if ctrl => Some(if shift { Key::PreviousTab } else { Key::NextTab }),
+                        keys::TAB => Some(if shift { Key::Previous } else { Key::Next }),
+                        75 => Some(Key::PreviousTab),
+                        78 => Some(Key::NextTab),
+                        // (Ctrl and V.)
+                        25 if ctrl && stay.writing() => {
+                            i.text = s.clipboard();
+                            None
+                        }
+                        _ => None,
+                    }
+                }
+                Event::Text(t) => i.text = t,
+                Event::Pointer { x, y } => (pointer, i.moved) = (Some((x / k, y / k)), true),
+                Event::Button { button, down: true, .. } if catch.is_some() => {
+                    if waited {
+                        // (SDL counts the middle one second and the right one third.)
+                        app.caught(Some(Got::Input(Bound::Mouse(match button { 1 => 0, 2 => 2, 3 => 1, b => b.clamp(4, 5) - 1 }))));
+                        catch = None;
+                    }
+                }
+                Event::Button { button: 1, down, x, y } => {
+                    (pointer, held, i.click) = (Some((x / k, y / k)), down, down);
+                }
+                Event::Wheel { y, .. } if catch.is_some() => {
+                    if waited && y != 0 {
+                        app.caught(Some(Got::Input(if y > 0 { Bound::WheelUp } else { Bound::WheelDown })));
+                        catch = None;
+                    }
+                }
+                Event::Wheel { y, .. } => i.wheel = y as f32,
+                Event::Displays => app.screens(screens(s)),
+                // (The game may have changed its settings meanwhile.)
+                Event::Focus(true) => {
+                    app.read_again();
+                    light_frame(&w);
+                }
+                Event::Focus(false) => (shift, ctrl) = (false, false),
+                _ => {}
+            }
+            inputs.push(i);
+            next = w.next(0);
         }
-        APP.with(|a| *a.borrow_mut() = Some(app));
-        ShowWindow(hwnd, SW_SHOW);
-        let mut msg: MSG = std::mem::zeroed();
-        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-            if IsDialogMessageW(hwnd, &msg) == 0 {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+        if let Some(p) = pads.as_mut().filter(|_| !hidden) {
+            p.poll();
+            let mut now = State::default();
+            for (_, st) in p.each() {
+                now.buttons |= st.buttons;
+                for (a, b) in now.sticks.iter_mut().zip(st.sticks) {
+                    if b.unsigned_abs() > a.unsigned_abs() { *a = b }
+                }
+                for (a, b) in now.triggers.iter_mut().zip(st.triggers) {
+                    *a = (*a).max(b);
+                }
+            }
+            if let Some(c) = catch.as_mut() {
+                if app.catching() == Some(true) && let Some(n) = c.pad(&now) {
+                    app.caught(Some(Got::Pad(n)));
+                    catch = None;
+                    dirty = true;
+                }
+            } else {
+                inputs.extend(steered(&mut now, &before, &mut goes));
+                dirty |= !inputs.is_empty();
+            }
+            before = now;
+        }
+        while let Some(t) = app.work.next() {
+            app.told(t);
+            dirty = true;
+        }
+        if !dirty && !hidden {
+            continue;
+        }
+        // (Each input has a picture of its own: what one of them opens, the next one is for.)
+        if inputs.is_empty() {
+            inputs.push(Input::default());
+        }
+        if !hidden {
+            let (pw, ph) = w.pixels();
+            for mut i in inputs {
+                (i.pointer, i.held) = (pointer, held);
+                dirty = picture(&mut app, &mut paper, &*fonts, (pw, ph), k, i, &mut stay);
+            }
+            if pw > 0 && ph > 0 {
+                w.picture(&paper.pixels, pw, ph);
+            }
+            if app.catching().is_some() && catch.is_none() {
+                catch = Some(Catch::default());
+            }
+            if stay.writing() != writing {
+                writing = !writing;
+                w.text(writing.then_some((0, 0, 10, 10)));
+            }
+        }
+        if !std::mem::replace(&mut shown, true) {
+            if !quiet {
+                w.show();
+            }
+            light_frame(&w);
+            // (Shown it wants its picture once more.)
+            dirty = true;
+            if updated {
+                app.updated();
+            }
+        }
+        for a in std::mem::take(&mut app.acts) {
+            match a {
+                Act::Close => return Ok(()),
+                Act::Hide => {
+                    hidden = true;
+                    w.hide();
+                }
+                Act::Show if hidden => {
+                    (hidden, dirty) = (false, true);
+                    if !quiet {
+                        w.raise();
+                    }
+                }
+                Act::Show => {}
+                Act::Open(to) => {
+                    s.open_url(&to);
+                }
+                Act::Pick(what, from) => {
+                    let tell = app.work.tell.clone();
+                    w.pick_folder(from.as_deref(), move |p| tell.tell(Told::Picked(what, p)));
+                }
             }
         }
     }
 }
 
-/// An update: an empty profile takes over the most recently used earlier
-/// version's (tlg_config::carry). Returns the paths to use and the status
-/// line about it.
-fn carry_over(paths: Paths) -> (Paths, Option<String>) {
-    use tlg_config::carry;
-    if !carry::is_empty(&paths) {
-        return (paths, None);
+/// What a controller does in the launcher: directions (its sticks are some too, and one held goes on), choose, back, pages.
+fn steered(now: &mut State, before: &State, goes: &mut Instant) -> Vec<Input> {
+    let far = 18000;
+    for (n, less, more) in [(0, button::LEFT, button::RIGHT), (1, button::UP, button::DOWN)] {
+        if now.sticks[n] > far { now.buttons |= more }
+        if now.sticks[n] < -far { now.buttons |= less }
     }
-    let Some(e) = carry::find_earlier(&paths) else { return (paths, None) };
-    match carry::carry_over(&paths, &e) {
-        Ok((p, what)) => {
-            let s = (!what.is_empty()).then(|| format!("Carried over from {}: {}.", e.dir.display(), what.join(", ")));
-            (p, s)
-        }
-        Err(err) => (Paths::current(), Some(format!("Could not carry over {}: {err}", e.dir.display()))),
+    let new = now.buttons & !before.buttons;
+    let ways = [(button::UP, Key::Up), (button::DOWN, Key::Down), (button::LEFT, Key::Left), (button::RIGHT, Key::Right)];
+    let goes_on = now.buttons & ways.iter().fold(0, |m, w| m | w.0) != 0 && Instant::now() >= *goes;
+    if new != 0 {
+        *goes = Instant::now() + Duration::from_millis(400);
+    } else if goes_on {
+        *goes = Instant::now() + Duration::from_millis(90);
     }
+    let pressed = |b: u32| new & b != 0 || goes_on && ways.iter().any(|w| w.0 == b) && now.buttons & b != 0;
+    ways.into_iter().chain([(button::A, Key::Ok), (button::START, Key::Ok), (button::B, Key::Back), (button::LB, Key::PreviousTab), (button::RB, Key::NextTab)]).filter(|(b, _)| pressed(*b)).map(|(_, key)| Input { key: Some(key), ..Input::default() }).collect()
 }
 
-/// The opening status line: a game still running, or a previous session
-/// that did not end normally.
-fn startup_status(app: &mut App) {
-    let marker = app.paths.running_marker();
-    let Ok(t) = std::fs::read_to_string(&marker) else { return };
-    let pid = t.lines().find_map(|l| l.strip_prefix("pid ")).and_then(|p| p.trim().parse::<u32>().ok());
-    if let Some(pid) = pid.filter(|&p| sys::process_alive(p)) {
-        app.running = Some(pid);
-        app.update_play();
-        app.set_status("The game is running.");
-    } else {
-        app.set_status("The last session did not end normally. Open logs shows its log.");
+/// One picture of the window, after one input. Whether another has to follow.
+fn picture(app: &mut App, paper: &mut Paper, fonts: &dyn Words, (w, h): (u32, u32), k: f32, i: Input, stay: &mut Stay) -> bool {
+    if (paper.width, paper.height) != (w.max(1), h.max(1)) {
+        *paper = Paper::new(w.max(1), h.max(1));
+    }
+    let again = app.draw(Ui::new(paper, fonts, k, i, stay));
+    let turned = std::mem::take(&mut app.turned);
+    if turned {
+        stay.turn();
+    }
+    again || turned
+}
+
+/// The same without a window, by a file's lines, for tests: `size W H SCALE`, `language CODE`, `pc LANGUAGE COUNTRY`, `at X Y`, `click X Y`, `wheel N`, `key NAME`, `text ...`, `page NAME`, `catch INPUT`
+/// (given to the control that waits; `none`: Escape), `picked game|update|saves|import PATH`, `wait MS [NAME...]` (what comes until then, or until one of these came), `ended CODE`, `value KEY`, `said`,
+/// `wrong`, `saves` (how many backups, and what the save is), `shot FILE`. What it finds goes to `FILE.out`. Only on a folder of the test's own: never on the settings and saves of whoever uses the PC.
+fn script(own: PathBuf, file: &Path) {
+    let text = files::read(file).ok().flatten().unwrap_or_default();
+    let mut to = file.as_os_str().to_os_string();
+    to.push(".out");
+    // (Whoever uses the PC has their installed profile elsewhere by now: `main`. A project's own is another matter.)
+    let paths = Paths::for_exe(&own);
+    if paths.layout == tlg_config::paths::Layout::Dev {
+        let _ = std::fs::write(to, "a test needs a folder of its own: TLG_LAUNCHER_ROOT or TLG_HOME\n");
+        std::process::exit(2);
+    }
+    let words = |name: &str| text.lines().find_map(|l| l.strip_prefix(name)).map(str::trim);
+    let language = words("language ").map(|l| &*l.to_string().leak()).filter(|l| words::writes(l));
+    let pc = words("pc ").and_then(|l| l.split_once(' ')).map(|(l, c)| (l.to_string(), c.to_string()));
+    let recovered = update::recover(&paths.exe_dir);
+    let mut app = App::new(paths, own, language, pc, Work::new(Arc::new(|| {})));
+    // (Screens nobody has, so that the pictures are the same on every PC.)
+    let screen = |key: &str, name: &str, primary, size: (u32, u32), hz| Screen { key: key.into(), name: name.into(), primary, size, hz, work: (size.0, size.1 - 48), modes: [(size, hz), (size, 60), ((1920, 1080), 60)].map(|(z, r)| (z.0, z.1, r)).into() };
+    app.screens(vec![screen(r"\\.\DISPLAY1", "A Screen", true, (2560, 1440), 165), screen(r"\\.\DISPLAY2", "Another", false, (3440, 1440), 100)]);
+    if recovered {
+        app.recovered();
+    }
+    let fonts = words::best(language);
+    let (mut paper, mut stay) = (Paper::new(1, 1), Stay::default());
+    let (mut size, mut k, mut pointer) = ((SIZE.0 as u32, SIZE.1 as u32), 1.0f32, None);
+    let mut out = String::new();
+    for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (what, rest) = l.split_once(' ').unwrap_or((l, ""));
+        let n: Vec<f32> = rest.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        let mut i = Input::default();
+        match what {
+            "language" | "pc" => continue,
+            "size" if n.len() == 3 => (size, k) = (((n[0] * n[2]) as u32, (n[1] * n[2]) as u32), n[2]),
+            "at" | "click" if n.len() == 2 => (pointer, i.moved, i.click) = (Some((n[0], n[1])), true, what == "click"),
+            "wheel" => i.wheel = n.first().copied().unwrap_or(1.0),
+            "key" => {
+                i.key = Some(match rest { "up" => Key::Up, "down" => Key::Down, "left" => Key::Left, "right" => Key::Right, "ok" => Key::Ok, "back" => Key::Back, "next" => Key::Next, "previous" => Key::Previous, "tab" => Key::NextTab, _ => Key::Erase });
+            }
+            "text" => i.text = rest.to_string(),
+            "page" => app.turn_to(rest),
+            "catch" => app.caught(match app.catching() {
+                Some(true) => PAD_NAMES.iter().position(|p| *p == rest).map(|p| Got::Pad(p as u8)),
+                _ => parse_input(rest).map(Got::Input),
+            }),
+            "picked" => {
+                let (w, p) = rest.split_once(' ').unwrap_or((rest, ""));
+                app.told(Told::Picked(match w { "saves" => work::For::Saves, "import" => work::For::Import, "update" => work::For::Update, _ => work::For::Game }, Some(p.into())));
+            }
+            "ended" => app.told(Told::Ended(rest.parse().or_else(|_| u32::from_str_radix(rest.trim_start_matches("0x"), 16)).unwrap_or(1))),
+            "wait" => {
+                let (ms, names) = rest.split_once(' ').unwrap_or((rest, "-"));
+                let end = Instant::now() + Duration::from_millis(ms.parse().unwrap_or(1000));
+                while let Some(t) = app.work.wait(end.saturating_duration_since(Instant::now()).as_millis() as u64) {
+                    let said = format!("{t:?}");
+                    if !matches!(t, Told::Far(_)) {
+                        out += &format!("told: {}\n", said.chars().take(160).collect::<String>());
+                    }
+                    app.told(t);
+                    if names.split(' ').any(|n| said.starts_with(n) || said.contains(&format!(", {n}"))) {
+                        break;
+                    }
+                }
+            }
+            "value" => out += &format!("{rest} = {}\n", app.value(rest)),
+            "said" => out += &format!("said: {}\n", app.said()),
+            "wrong" => out += &format!("wrong: {}\n", app.wrong()),
+            "saves" => out += &format!("saves: {}\n", app.saves_there()),
+            "shot" => {
+                // (What came of the line before is seen.)
+                while picture(&mut app, &mut paper, &*fonts, size, k, Input { pointer, ..Input::default() }, &mut stay) {}
+                let _ = std::fs::write(rest, icon::png(paper.width as usize, &paper.pixels));
+                continue;
+            }
+            o => out += &format!("?? {o}\n"),
+        }
+        i.pointer = pointer;
+        let mut again = picture(&mut app, &mut paper, &*fonts, size, k, i, &mut stay);
+        for _ in 0..3 {
+            if again {
+                again = picture(&mut app, &mut paper, &*fonts, size, k, Input { pointer, ..Input::default() }, &mut stay);
+            }
+        }
+        for a in app.acts.drain(..) {
+            out += &format!("-> {a:?}\n");
+        }
+    }
+    let _ = std::fs::write(to, out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_have_the_games_numbers() {
+        // (Keys that write nothing are the same on every layout.)
+        assert_eq!((key_at(40), key_at(44), key_at(58), key_at(79), key_at(224), key_at(229), key_at(89)), (Some(0x0D), Some(0x20), Some(0x70), Some(0x27), Some(0xA2), Some(0xA1), Some(0x61)));
+        assert_eq!((key_at(0), key_at(300)), (None, None));
+        // The rest is some key's on this PC's own layout, each another one.
+        let l: std::collections::HashSet<u8> = (4..=39).filter_map(key_at).collect();
+        assert_eq!(l.len(), 36);
+    }
+
+    #[test]
+    fn a_controllers_button_is_caught_once_it_is_pressed() {
+        let s = |b: u32, r: i16| State { buttons: b, triggers: [0, r], ..State::default() };
+        // What was held already doesn't count.
+        let mut c = Catch::default();
+        assert_eq!((c.pad(&s(button::A, 0)), c.pad(&s(button::A, 0)), c.pad(&s(0, 0)), c.pad(&s(button::A, 0))), (None, None, None, Some(0)));
+        let mut c = Catch::default();
+        assert_eq!((c.pad(&s(0, 0)), c.pad(&s(0, 30000)).map(|i| PAD_NAMES[i as usize])), (None, Some("RT")));
+        let mut c = Catch::default();
+        assert_eq!((c.pad(&s(0, 0)), c.pad(&s(button::TOUCHPAD, 0)).map(|i| PAD_NAMES[i as usize])), (None, Some("Touchpad")));
+    }
+
+    #[test]
+    fn a_controller_steers_and_goes_on() {
+        let mut goes = Instant::now();
+        let rest = State::default();
+        let step = |now: &mut State, before: &State, goes: &mut Instant| steered(now, before, goes).into_iter().map(|i| i.key.unwrap()).collect::<Vec<_>>();
+        let mut down = State { sticks: [0, 20000, 0, 0], ..State::default() };
+        assert_eq!(step(&mut down, &rest, &mut goes), [Key::Down]);
+        // Held: nothing at first, then again and again.
+        let mut still = State { sticks: [0, 20000, 0, 0], ..State::default() };
+        assert!(step(&mut still, &down, &mut goes).is_empty());
+        goes = Instant::now();
+        assert_eq!(step(&mut still, &down, &mut goes), [Key::Down]);
+        let mut a = State { buttons: button::A | button::RB, ..State::default() };
+        assert_eq!(step(&mut a, &rest, &mut goes), [Key::Ok, Key::NextTab]);
     }
 }

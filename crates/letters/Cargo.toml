@@ -1,0 +1,10 @@
+[package]
+name = "letters"
+version = "0.1.0"
+description = "Letters drawn from a Flash or Scaleform font, the same on every system"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "variable-fonts", "glyph-names"] }
