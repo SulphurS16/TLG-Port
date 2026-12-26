@@ -557,6 +557,10 @@ fn patch_mouse_camera(p: &mut Patcher) -> Result<u64, String> {
 /// at once later.
 pub fn add_camera_turn(yaw: f32, pitch: f32) -> bool {
     use std::sync::atomic::AtomicU32;
+    // (The mirror is up: it aims that, and the camera follows.)
+    if crate::native::aim::moved(yaw, pitch) {
+        return true;
+    }
     let s = CAM_SLOTS.load(Ordering::Relaxed);
     if s == 0 {
         return false;

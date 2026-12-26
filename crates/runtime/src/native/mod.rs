@@ -8,6 +8,7 @@
 //! * `frames` runs what is recorded, on a thread of its own; `flow` is what a frame needs around it; `screen` shows the picture.
 //! * `look` is for development: pictures of the targets, traces, numbers. `watching` looks at every picture of a test run.
 
+pub mod aim;
 pub mod between;
 mod bones;
 mod cloths;
@@ -271,7 +272,7 @@ pub fn install(p: &mut crate::patch::Patcher) {
     if let Err(e) = hud::patch(p) {
         log(1, &format!("the hints stay in the menus' area: {e}"));
     }
-    match patch::install(p, &[lens::table(), detail::table(), hud::table(), region::table(), layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
+    match patch::install(p, &[aim::table(), lens::table(), detail::table(), hud::table(), region::table(), layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
         Ok(n) => {
             log(0, &format!("{n} functions of the game's graphics layer taken over"));
             // (`TLG_JOBS=own`: the threads for jobs as they were, to compare with.)
@@ -320,6 +321,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["latency"] => log(0, &latency::status()),
         ["between", v] => between::switch(v)?,
         ["rays", rest @ ..] => rays::control(rest),
+        ["aim", v] => aim::TELL.store(*v == "on", Relaxed),
         ["particles", n] => upscaling::PARTICLES.store(n.parse::<f32>().map_err(|_| "how much a change by particles counts")?.to_bits(), Relaxed),
         ["join", v @ ("on" | "off")] => device().joins.store(*v == "on", Relaxed),
         ["gpu", n] => device().profile(n.parse().map_err(|_| "how many runs")?, false),
