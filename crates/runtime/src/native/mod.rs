@@ -204,7 +204,7 @@ pub fn install(p: &mut crate::patch::Patcher) {
         Ok(n) => {
             log(0, &format!("{n} functions of the game's graphics layer taken over"));
             // (`TLG_JOBS=own`: the threads for jobs as they were, to compare with.)
-            if std::env::var("TLG_JOBS").is_ok_and(|v| v == "own") {
+            if jobs::kept() {
                 return;
             }
             if let Err(e) = jobs::patch(p) {
@@ -230,6 +230,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["trace", rest @ ..] => look::TRACE.store(rest.first().and_then(|v| v.parse().ok()).unwrap_or(1), Relaxed),
         ["report"] => look::REPORT.store(true, Relaxed),
         ["stale"] => look::stale(),
+        ["resources"] => look::resources()?,
         ["thing", a] => look::thing(u64::from_str_radix(a.trim_start_matches("0x"), 16).map_err(|_| "an address")?)?,
         ["memory"] => {
             for c in device().gpu.census() {
@@ -255,7 +256,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["follow", text] => *look::FOLLOW.lock() = (*text != "off").then(|| (text.to_string(), Vec::new())),
         ["made"] => drop(look::MADE.fetch_xor(true, Relaxed)),
         ["words", a, rest @ ..] => look::words(a, rest.first().and_then(|v| v.parse().ok()).unwrap_or(4))?,
-        _ => return Err("native dump <name> [frames] | trace [frames] | report | join on|off | memory | stale | thing <address> | made | watch on|off | watch rest on|off | watch busy <ms> | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
+        _ => return Err("native dump <name> [frames] | trace [frames] | report | join on|off | memory | stale | resources | thing <address> | made | watch on|off | watch rest on|off | watch busy <ms> | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
     }
     Ok(())
 }

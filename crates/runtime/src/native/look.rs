@@ -354,6 +354,37 @@ pub fn tell_diary() {
     }
 }
 
+/// Every resource there is, into `resources.txt`: where it lies in the game's memory, how long it is, what it is, whether its contents have come here, whether anything has written it since, whether the
+/// processor may read or write it, its format and size. (`tools/native/ram.py` says how much of that is in the PC's memory.)
+pub fn resources() -> Result<(), String> {
+    let mut s = String::new();
+    for h in things::resources() {
+        let d = &h.desc;
+        let what = if d.dimension == super::js::Dimension::Buffer { "buffer" } else { "texture" };
+        let _ = writeln!(
+            s,
+            "{:x}\t{:x}\t{what}\t{}\t{}\t{:x}\t{}\t{}\t{:x}\t{}x{}x{} {}+{}",
+            h.memory,
+            h.size,
+            h.filled.load(Relaxed) as u8,
+            h.was_written() as u8,
+            d.cpu,
+            h.live.is_some() as u8,
+            h.resource.is_some() as u8,
+            d.format,
+            d.width,
+            d.height,
+            d.depth,
+            d.mips,
+            d.layers
+        );
+    }
+    for v in crate::mem::map_read().vmas.values() {
+        let _ = writeln!(s, "area\t{:x}\t{:x}\t{:?} {} prot {:x}", v.start, v.size, v.kind, v.name, v.prot);
+    }
+    std::fs::write(crate::run_dir().ok_or("no folder")?.join("resources.txt"), s).map_err(|e| e.to_string())
+}
+
 /// Buffers and textures whose contents on the card aren't those that lie in the game's memory now (`native stale`), of textures the first levels, all layers. What arrived after one
 /// was made and was told to nobody shows here.
 pub fn stale() {
