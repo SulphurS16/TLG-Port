@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	Venstre velger, høyre går tilb
 Mouse Pointer	Musepeker
 Point and click in the menus.	Pek og klikk i menyene.
 Button Prompts	Knappesymboler
+Controller Layout	Kontrolleroppsett
+What the controller's buttons do.	Hva knappene på kontrolleren gjør.
+Modern	Moderne
 The buttons the game shows. Automatic follows the last device used.	Knappene spillet viser. Automatisk følger sist brukte enhet.
 Vibration	Vibrasjon
 How strongly the controller vibrates.	Hvor kraftig kontrolleren vibrerer.

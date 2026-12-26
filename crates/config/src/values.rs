@@ -1,8 +1,9 @@
 //! The settings as they are: what the player's two files say (`settings.txt`; `input.txt` for the mouse's), and what they are at first for the rest. The files are the player's own: every line of them
 //! stays as it is, remarks and what this version doesn't know included, but the value of what is changed. A file that is there and can't be read is never written over.
 //!
-//! `window_size` is two lines there, `window_width` and `window_height`; the quality preset is none, the settings it sets say which one it is.
+//! `window_size` is two lines there, `window_width` and `window_height`; the quality preset is none, the settings it sets say which one it is, and the controller's layout is its buttons.
 
+use crate::bindings::{Bindings, LAYOUT, LAYOUTS, layout_of};
 use crate::kv::{KvFile, strip_comment};
 use crate::paths::Paths;
 use crate::table::{self, DEFS, Def, GONE, PAGES, PRESET, PRESETS, Page, Shown, def, normalize};
@@ -93,6 +94,7 @@ impl Values {
         if window[0] >= 320 && window[1] >= 180 {
             v.set.insert("window_size", format!("{}x{}", window[0], window[1]));
         }
+        v.know_layout(if input.entries().next().is_none() { LAYOUTS[0].0 } else { layout_of(&input.text()) });
         // (The controls' lines there are `bindings`' to read, and to complain about.)
         for (_, k, raw) in input.entries() {
             let keys: Vec<&str> = if k == BOTH_WAYS { WAYS.to_vec() } else { vec![k.as_str()] };
@@ -121,6 +123,10 @@ impl Values {
     }
     pub fn on(&self, key: &str) -> bool {
         self.get(key) == "on"
+    }
+    /// A button of the controller was changed by itself: the layout they are in now.
+    pub fn know_layout(&mut self, layout: &str) {
+        self.set.insert(LAYOUT, layout.to_string());
     }
     /// Whether the files say anything about it.
     pub fn says(&self, key: &str) -> bool {
@@ -153,7 +159,10 @@ impl Values {
     }
     /// Back to what it is at first.
     pub fn clear(&mut self, key: &str) {
-        if let Some(d) = def(key) {
+        if key == LAYOUT {
+            self.know_layout(LAYOUTS[0].0);
+            self.changed.insert(LAYOUT, true);
+        } else if let Some(d) = def(key) {
             self.set.remove(d.key);
             self.changed.insert(d.key, false);
         }
@@ -177,6 +186,12 @@ impl Values {
                 f = KvFile::parse(&if input { crate::bindings::first_file() } else { first_file() });
             }
             for (k, always) in mine {
+                if k == LAYOUT {
+                    let mut b = Bindings::parse(&f.text()).0;
+                    b.lay_out(&self.get(LAYOUT));
+                    b.store(&mut f);
+                    continue;
+                }
                 self.put_line(&mut f, k, always);
             }
             f.save(&file)?;
@@ -232,7 +247,7 @@ pub fn commented(input: bool) -> String {
     let mut s = String::new();
     let pages = [Page::Game].into_iter().chain(PAGES.iter().map(|p| p.0)).chain([Page::None]);
     for page in pages {
-        for d in DEFS.iter().filter(|d| d.page == page && d.input == input && d.shown != Shown::Later && d.key != PRESET) {
+        for d in DEFS.iter().filter(|d| d.page == page && d.input == input && d.shown != Shown::Later && d.key != PRESET && d.key != LAYOUT) {
             let lines = match d.key {
                 "window_size" => WINDOW.map(|k| format!("{k} = 0\n")).concat(),
                 // (A file just made is one whose first start is still to come.)

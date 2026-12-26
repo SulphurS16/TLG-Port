@@ -9,7 +9,7 @@ use crate::work::{self, For, Told, Work};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use tlg_config::bindings::{Bindings, CONTROLS, Input, PADS, input_label, key_name, pad_label};
+use tlg_config::bindings::{Bindings, CONTROLS, Input, LAYOUT, PADS, input_label, key_name, pad_label};
 use tlg_config::paths::{GAME, Layout, Paths, program};
 use tlg_config::saves::SaveInfo;
 use tlg_config::screens::Screen;
@@ -282,6 +282,9 @@ impl App {
         }
         self.mine.insert(key.to_string());
         self.write();
+        if key == LAYOUT {
+            self.bindings.lay_out(value);
+        }
     }
     fn write(&mut self) {
         match self.values.write(&self.paths) {
@@ -291,7 +294,10 @@ impl App {
     }
     fn write_bindings(&mut self) {
         match self.bindings.save(&self.paths.input_file()) {
-            Ok(()) => self.written(),
+            Ok(()) => {
+                self.values.know_layout(self.bindings.layout());
+                self.written();
+            }
             Err(e) => self.fail(&format!("The settings can't be written. {e}")),
         }
     }

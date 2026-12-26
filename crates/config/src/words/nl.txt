@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	Links kiest, rechts gaat terug, 
 Mouse Pointer	Muisaanwijzer
 Point and click in the menus.	Aanwijzen en klikken in de menu's.
 Button Prompts	Knoppenpictogrammen
+Controller Layout	Controllerindeling
+What the controller's buttons do.	Wat de knoppen van de controller doen.
+Modern	Modern
 The buttons the game shows. Automatic follows the last device used.	De knoppen die de game toont. Automatisch volgt het laatst gebruikte apparaat.
 Vibration	Trillen
 How strongly the controller vibrates.	Hoe sterk de controller trilt.

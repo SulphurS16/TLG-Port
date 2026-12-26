@@ -58,6 +58,11 @@ pub fn values() -> Values {
     VALUES.lock().get_or_insert_with(Values::default).clone()
 }
 
+/// The layout the controller's buttons are in, after one of them was changed.
+pub fn know_layout(layout: &str) {
+    VALUES.lock().get_or_insert_with(Values::default).know_layout(layout);
+}
+
 /// Player-facing message boxes (off in development runs, which are driven
 /// by scripts, and where the launcher started the game).
 pub fn dialogs() -> bool {

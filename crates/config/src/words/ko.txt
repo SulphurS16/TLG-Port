@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	왼쪽은 선택, 오른쪽은 �
 Mouse Pointer	마우스 포인터
 Point and click in the menus.	메뉴에서 가리키고 클릭합니다
 Button Prompts	버튼 안내
+Controller Layout	컨트롤러 배치
+What the controller's buttons do.	컨트롤러 버튼의 기능
+Modern	현대식
 The buttons the game shows. Automatic follows the last device used.	게임에 표시할 버튼. 자동은 마지막으로 사용한 장치를 따릅니다
 Vibration	진동
 How strongly the controller vibrates.	컨트롤러 진동의 세기

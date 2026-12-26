@@ -6,6 +6,7 @@
 //! (After another port, `crates/config/src/table.rs`. Texts are short, without colons and semicolons: the owner, 2026-12-24. Their translations: `words`.)
 
 use crate::Values;
+use crate::bindings::LAYOUT;
 use crate::screens::Screen;
 use crate::settings::{self, Language};
 
@@ -154,6 +155,7 @@ pub const DEFS: &[Def] = &[
     d(Controls, "mouse_invert_y", "Invert Mouse Y", "Moving the mouse forward looks down.", Toggle, "off").input(),
     d(Controls, "menu_mouse", "Mouse in Menus", "Left selects, right goes back, the wheel moves.", Toggle, "on").input(),
     d(Controls, "menu_pointer", "Mouse Pointer", "Point and click in the menus.", Toggle, "on"),
+    d(Controls, LAYOUT, "Controller Layout", "What the controller's buttons do.", Choice(&[("custom", "Custom"), ("modern", "Modern"), ("ps4", "PS4")]), "modern").input(),
     d(Controls, "button_prompts", "Button Prompts", "The buttons the game shows. Automatic follows the last device used.", Choice(PROMPTS), "auto"),
     d(Controls, "vibration", "Vibration", "How strongly the controller vibrates.", Slider(0, 100, 10, " %"), "100"),
 

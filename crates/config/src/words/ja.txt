@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	左で決定、右で戻る、�
 Mouse Pointer	マウスポインター
 Point and click in the menus.	メニューで指してクリックします
 Button Prompts	ボタン表示
+Controller Layout	コントローラ配置
+What the controller's buttons do.	コントローラの各ボタンの操作
+Modern	モダン
 The buttons the game shows. Automatic follows the last device used.	ゲームに表示するボタン。自動は最後に使った機器に合わせます
 Vibration	振動
 How strongly the controller vibrates.	コントローラーの振動の強さ

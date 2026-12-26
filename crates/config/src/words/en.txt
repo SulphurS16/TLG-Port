@@ -123,6 +123,9 @@ Left selects, right goes back, the wheel moves.
 Mouse Pointer
 Point and click in the menus.
 Button Prompts
+Controller Layout
+What the controller's buttons do.
+Modern
 The buttons the game shows. Automatic follows the last device used.
 Vibration
 How strongly the controller vibrates.

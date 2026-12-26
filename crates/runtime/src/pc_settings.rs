@@ -301,6 +301,7 @@ fn apply_bindings(b: tlg_config::bindings::Bindings) {
     {
         crate::warn!("pc settings: writing {}: {e}", p.input_file().display());
     }
+    crate::config::know_layout(b.layout());
     crate::input::set_bindings(b);
     crate::pc_prompts::bindings_changed();
 }
@@ -378,6 +379,12 @@ fn apply(key: &str, value: &str) {
         "hud_scale" | "hud_width" | "hud_margin" => crate::sizes::set_hud(),
         "upscaler" => crate::native::upscaling::choose(value),
         "ray_traced_shadows" | "ray_traced_ao" => crate::native::rays::choose(),
+        tlg_config::bindings::LAYOUT => {
+            let mut b = crate::input::bindings().clone();
+            b.lay_out(value);
+            crate::input::set_bindings(b);
+            crate::pc_prompts::bindings_changed();
+        }
         // (The mouse's.)
         k if def(k).is_some_and(|d| d.input) => {
             let mut b = crate::input::bindings().clone();
@@ -423,7 +430,7 @@ pub fn act(key: &str) -> String {
 /// Puts a page's settings back to what they are at first on this PC.
 pub fn reset_page(id: &str) {
     if id == "keys" || id == "buttons" {
-        let first = tlg_config::bindings::Bindings::default();
+        let first = tlg_config::bindings::Bindings::first();
         let mut b = crate::input::bindings().clone();
         if id == "keys" { b.map = first.map } else { b.pads = first.pads }
         apply_bindings(b);

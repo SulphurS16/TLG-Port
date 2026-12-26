@@ -123,6 +123,20 @@ pub const PADS: &[(&str, &str)] = &[
     ("left", "DpadLeft"),
     ("right", "DpadRight"),
 ];
+/// The controllers' layouts, and the buttons in which each differs from `PADS`, which is the game's own. The first is what a new player gets: jump on the lowest button, let go on the one beside it, grab on
+/// the highest, as the best-known games of the kind have them. Who has played before keeps the game's own: a file that says nothing of the buttons means it.
+pub const LAYOUT: &str = "pad_layout";
+pub const LAYOUTS: &[(&str, &[(&str, &str)])] = &[("modern", &[("triangle", "A"), ("cross", "B"), ("circle", "Y")]), ("ps4", &[])];
+fn laid_out(l: &[(&str, &str)]) -> Vec<(&'static str, Vec<u8>)> {
+    PADS.iter().map(|(b, first)| (*b, pad_inputs(l.iter().find(|x| x.0 == *b).map_or(*first, |x| x.1)).unwrap_or_default())).collect()
+}
+/// The layout the lines of a file mean (`Bindings::layout`).
+pub fn layout_of(text: &str) -> &'static str {
+    let mut b = Bindings::default();
+    b.lines(text);
+    b.layout()
+}
+
 /// The inputs of a controller, by the names the file uses (LT and RT are its triggers), in SDL's order of buttons as the launcher
 /// catches them.
 pub const PAD_NAMES: [&str; 22] = [
@@ -181,12 +195,12 @@ options = Tab
 touchpad = T
 
 # Controller buttons, by their places on an Xbox controller: A, B, X, Y, LB, RB, LT, RT, LS, RS, Start, Back, DpadUp, DpadDown, DpadLeft,
-# DpadRight, Touchpad, Share and Paddle1 to Paddle4. In menus they always do what they do at first.
+# DpadRight, Touchpad, Share and Paddle1 to Paddle4. In menus A confirms and B goes back, whatever stands here.
 
-pad_cross = A
-pad_circle = B
+pad_cross = B
+pad_circle = Y
 pad_square = X
-pad_triangle = Y
+pad_triangle = A
 pad_l1 = LB
 pad_r1 = RB
 pad_l2 = LT
@@ -441,6 +455,7 @@ impl Default for Bindings {
     fn default() -> Self {
         let mut b = Bindings { map: CONTROLS.iter().map(|c| (c.control, Vec::new())).collect(), pads: PADS.iter().map(|p| (p.0, pad_inputs(p.1).unwrap_or_default())).collect(), mouse_look: true, sensitivity_x: 1.0, sensitivity_y: 1.0, invert_x: false, invert_y: false, release_key: 0x70, menu_mouse: true };
         b.lines(keys());
+        b.pads = laid_out(&[]);
         b.mouse(&Values::default());
         b
     }
@@ -452,6 +467,21 @@ pub fn pad_inputs(v: &str) -> Result<Vec<u8>, String> {
 }
 
 impl Bindings {
+    /// What a new player has.
+    pub fn first() -> Bindings {
+        Bindings::parse(&first_file()).0
+    }
+    /// The layout the controller's buttons are in, or `custom`.
+    pub fn layout(&self) -> &'static str {
+        LAYOUTS.iter().find(|l| self.pads == laid_out(l.1)).map_or("custom", |l| l.0)
+    }
+    /// The controller's buttons in a layout (`custom`: as they are).
+    pub fn lay_out(&mut self, layout: &str) {
+        if let Some(l) = LAYOUTS.iter().find(|l| l.0 == layout) {
+            self.pads = laid_out(l.1);
+        }
+    }
+
     /// The bindings of a file's text over those at first (a line replaces that control's inputs), and a message per line that could
     /// not be used.
     pub fn parse(text: &str) -> (Bindings, Vec<String>) {
@@ -503,7 +533,7 @@ impl Bindings {
     pub fn load(path: &Path) -> (Bindings, Vec<String>) {
         match files::read(path) {
             Ok(Some(t)) => Bindings::parse(&t),
-            Ok(None) => (Bindings::default(), Vec::new()),
+            Ok(None) => (Bindings::first(), Vec::new()),
             Err(e) => (Bindings::default(), vec![format!("{}: {e}", path.display())]),
         }
     }
@@ -588,7 +618,7 @@ impl Bindings {
 
     /// Every key and button as at first; the mouse's settings stay.
     pub fn reset(&mut self) {
-        let b = Bindings::default();
+        let b = Bindings::first();
         (self.map, self.pads) = (b.map, b.pads);
     }
 
@@ -624,7 +654,10 @@ mod tests {
     fn the_first_keys_are_whole() {
         let (b, errs) = Bindings::parse(&first_file());
         assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!((b.map.len(), &b), (CONTROLS.len(), &Bindings::default()));
+        assert_eq!((b.map.len(), &b.map), (CONTROLS.len(), &Bindings::default().map));
+        // (A new player's controller; one of versions before keeps the game's own buttons.)
+        assert_eq!((b.layout(), layout_of(""), layout_of("pad_l1 = LT")), ("modern", "ps4", "custom"));
+        assert_eq!((b.pad("triangle"), b.pad("cross"), b.pad("circle"), b.pad("square")), (&[0u8][..], &[1u8][..], &[3u8][..], &[2u8][..]));
         assert!(b.map.iter().all(|(_, v)| !v.is_empty() && v.len() <= 2), "every control has one or two inputs at first");
         assert!(b.pads.iter().all(|p| !p.1.is_empty() && CONTROLS.iter().any(|c| c.name == p.0)));
         assert_eq!(b.inputs(Control::Button(BTN_TRIANGLE)), &[Input::Key(0x20)]);
@@ -646,7 +679,7 @@ mod tests {
         // A French keyboard: A and Q, Z and W changed places. (A controller's buttons have letters, too.)
         let french = on(&[(b'Q', b'A'), (b'W', b'Z'), (b'A', b'Q'), (b'Z', b'W')]);
         clean(&french);
-        assert_eq!(["ls_up", "ls_left", "ls_down", "ls_right", "r1", "l2", "pad_cross"].map(|n| has(&french, n)), ["Z", "Q", "S", "D", "A, Mouse5", "W", "A"]);
+        assert_eq!(["ls_up", "ls_left", "ls_down", "ls_right", "r1", "l2", "pad_triangle"].map(|n| has(&french, n)), ["Z", "Q", "S", "D", "A, Mouse5", "W", "A"]);
         let german = on(&[(b'Y', b'Z'), (b'Z', b'Y')]);
         clean(&german);
         assert_eq!((has(&german, "l2"), has(&german, "ls_up")), ("Y".into(), "W".into()));
@@ -690,7 +723,11 @@ mod tests {
         assert_eq!(f.text(), format!("{}square = MouseRight\r\npad_cross = B\r\npad_circle = none\r\n", own.replace("= Space #", "= WheelUp #")));
         assert_eq!(Bindings::parse(&f.text()).0, b);
         b.reset();
-        assert_eq!((&b.map, b.sensitivity_x), (&Bindings::default().map, 3.0));
+        assert_eq!((&b.map, b.sensitivity_x, b.layout()), (&Bindings::default().map, 3.0, "modern"));
+        b.lay_out("ps4");
+        assert_eq!((b.layout(), &b.pads), ("ps4", &Bindings::default().pads));
+        b.lay_out("custom");
+        assert_eq!(b.layout(), "ps4");
     }
 
     #[test]

@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	Links wählt, rechts geht zurüc
 Mouse Pointer	Mauszeiger
 Point and click in the menus.	In den Menüs zeigen und klicken.
 Button Prompts	Tastensymbole
+Controller Layout	Controllerbelegung
+What the controller's buttons do.	Was die Controllertasten tun.
+Modern	Modern
 The buttons the game shows. Automatic follows the last device used.	Die Tasten, die das Spiel zeigt. Automatisch folgt dem zuletzt benutzten Gerät.
 Vibration	Vibration
 How strongly the controller vibrates.	Wie stark der Controller vibriert.

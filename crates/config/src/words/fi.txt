@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	Vasen valitsee, oikea palaa, rul
 Mouse Pointer	Hiiren osoitin
 Point and click in the menus.	Osoita ja napsauta valikoissa.
 Button Prompts	Painikkeiden merkit
+Controller Layout	Ohjaimen näppäinasettelu
+What the controller's buttons do.	Mitä ohjaimen painikkeet tekevät.
+Modern	Moderni
 The buttons the game shows. Automatic follows the last device used.	Pelin näyttämät painikkeet. Automaattinen seuraa viimeksi käytettyä laitetta.
 Vibration	Värinä
 How strongly the controller vibrates.	Kuinka voimakkaasti ohjain värisee.

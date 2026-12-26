@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	Sol seçer, sağ geri döner, te
 Mouse Pointer	Fare İmleci
 Point and click in the menus.	Menülerde işaret et ve tıkla.
 Button Prompts	Düğme İpuçları
+Controller Layout	Kumanda Düzeni
+What the controller's buttons do.	Kumanda düğmelerinin ne yaptığı.
+Modern	Modern
 The buttons the game shows. Automatic follows the last device used.	Oyunun gösterdiği düğmeler. Otomatik, son kullanılan aygıta uyar.
 Vibration	Titreşim
 How strongly the controller vibrates.	Oyun kolunun titreşim gücü.

@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	Esquerdo escolhe, direito volta,
 Mouse Pointer	Ponteiro do rato
 Point and click in the menus.	Apontar e clicar nos menus.
 Button Prompts	Símbolos dos botões
+Controller Layout	Esquema do comando
+What the controller's buttons do.	O que fazem os botões do comando.
+Modern	Moderno
 The buttons the game shows. Automatic follows the last device used.	Os botões que o jogo mostra. Automático segue o último dispositivo.
 Vibration	Vibração
 How strongly the controller vibrates.	A força da vibração do comando.

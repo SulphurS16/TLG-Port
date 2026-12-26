@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	左鍵選取，右鍵返回，�
 Mouse Pointer	滑鼠指標
 Point and click in the menus.	在選單中指向並點選
 Button Prompts	按鈕提示
+Controller Layout	控制器配置
+What the controller's buttons do.	控制器按鈕的功能
+Modern	現代
 The buttons the game shows. Automatic follows the last device used.	遊戲顯示的按鈕。自動依最後使用的裝置
 Vibration	震動
 How strongly the controller vibrates.	控制器震動的強度

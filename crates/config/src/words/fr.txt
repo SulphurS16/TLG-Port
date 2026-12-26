@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	Gauche choisit, droite revient, 
 Mouse Pointer	Pointeur de souris
 Point and click in the menus.	Pointer et cliquer dans les menus.
 Button Prompts	Icônes des touches
+Controller Layout	Configuration de la manette
+What the controller's buttons do.	Rôle des boutons de la manette.
+Modern	Moderne
 The buttons the game shows. Automatic follows the last device used.	Les boutons affichés par le jeu. Automatique suit le dernier périphérique utilisé.
 Vibration	Vibration
 How strongly the controller vibrates.	La force des vibrations de la manette.

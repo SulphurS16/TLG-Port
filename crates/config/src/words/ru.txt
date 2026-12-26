@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	Левая выбирает, п�
 Mouse Pointer	Указатель мыши
 Point and click in the menus.	Наводите и щёлкайте в меню.
 Button Prompts	Подсказки кнопок
+Controller Layout	Схема контроллера
+What the controller's buttons do.	Действия кнопок контроллера.
+Modern	Современная
 The buttons the game shows. Automatic follows the last device used.	Кнопки на экране игры. Авто выбирает их по последнему устройству.
 Vibration	Вибрация
 How strongly the controller vibrates.	Сила вибрации геймпада.

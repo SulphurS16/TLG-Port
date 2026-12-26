@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	Lewy wybiera, prawy cofa, kółk
 Mouse Pointer	Wskaźnik myszy
 Point and click in the menus.	Wskazuj i klikaj w menu.
 Button Prompts	Podpowiedzi przycisków
+Controller Layout	Układ kontrolera
+What the controller's buttons do.	Działanie przycisków kontrolera.
+Modern	Nowoczesny
 The buttons the game shows. Automatic follows the last device used.	Przyciski pokazywane w grze. Automatycznie według ostatnio użytego urządzenia.
 Vibration	Wibracje
 How strongly the controller vibrates.	Jak mocno wibruje kontroler.

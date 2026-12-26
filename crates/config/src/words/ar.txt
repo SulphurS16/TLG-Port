@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	الأيسر يختار، وال
 Mouse Pointer	مؤشر الفأرة
 Point and click in the menus.	أشر وانقر في القوائم.
 Button Prompts	رموز الأزرار
+Controller Layout	توزيع أزرار وحدة التحكم
+What the controller's buttons do.	ما تفعله أزرار وحدة التحكم.
+Modern	حديث
 The buttons the game shows. Automatic follows the last device used.	الأزرار التي تعرضها اللعبة. تلقائي يتبع آخر جهاز مستخدم.
 Vibration	الاهتزاز
 How strongly the controller vibrates.	قوة اهتزاز وحدة التحكم.

@@ -122,6 +122,9 @@ Left selects, right goes back, the wheel moves.	Sinistro seleziona, destro torna
 Mouse Pointer	Puntatore del mouse
 Point and click in the menus.	Punta e fai clic nei menu.
 Button Prompts	Icone dei pulsanti
+Controller Layout	Schema controller
+What the controller's buttons do.	Cosa fanno i pulsanti del controller.
+Modern	Moderno
 The buttons the game shows. Automatic follows the last device used.	I pulsanti mostrati dal gioco. Automatico segue l'ultimo dispositivo usato.
 Vibration	Vibrazione
 How strongly the controller vibrates.	Quanto forte vibra il controller.
