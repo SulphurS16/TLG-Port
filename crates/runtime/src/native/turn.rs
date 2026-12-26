@@ -169,9 +169,13 @@ static ON: AtomicBool = AtomicBool::new(true);
 /// Pictures turned, those whose turn was cut short, and those with no camera of the game's.
 pub static COUNTS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-/// The scene is always picked wider by this, by more while the player looks about with the mouse (a hand that rests may be at full speed a frame later), and at most by that much.
-const LEAST: [f64; 2] = [2.0 * PI / 180.0, 6.0 * PI / 180.0];
+/// The scene is always picked wider by this, and at most by that much.
+const LEAST: f64 = 2.0 * PI / 180.0;
 const MOST: f64 = 30.0 * PI / 180.0;
+/// While the player looks about with the mouse a hand that rests may be quick a moment later: how much faster it gets in a second, and how much wider the scene is picked for that at most. (With short frames
+/// that is little, with long ones the scene can't be picked wide enough for everything, or they get longer still.)
+const QUICKENS: f64 = 5000.0 * PI / 180.0;
+const FOR_THAT: f64 = 10.0 * PI / 180.0;
 /// From where the scene is picked to where its last picture goes to the card, in frames, about; the mouse may get faster meanwhile.
 const AHEAD: f64 = 3.5;
 /// How far the eye itself goes along with a late turn, in metres: nobody has looked what stands there. (With 0.4 a pillar the game's camera goes around was in front of it for one picture.)
@@ -335,7 +339,7 @@ pub fn margins(at: &[f64; 3]) -> [f64; 4] {
     // (The mean of the last frames; the console's take a thirtieth of a second.)
     let ahead = (crate::shares::length() as f64 / 30.0).clamp(0.002, 0.1) * AHEAD;
     // (A hand that turns back is as fast again soon.)
-    let least = LEAST[turning() as usize];
+    let least = LEAST + if turning() { (0.5 * QUICKENS * ahead * ahead).min(FOR_THAT) } else { 0.0 };
     let one = |v: f64, most: f64| (least + (v.max(0.0) + 0.4 * most) * ahead).min(MOST);
     let m = if find(&t, at).is_some() { [one(speed[0], most[0]), one(-speed[0], most[0]), one(speed[1], most[1]), one(-speed[1], most[1])] } else { [0.0; 4] };
     t.margins = [m, t.margins[0]];

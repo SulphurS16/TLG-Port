@@ -64,8 +64,9 @@ impl Pc {
 
 /// That step on the card the frames below were measured with.
 const STEP: f32 = 0.17;
-/// The heaviest of the places measured on that card with everything as on the PS4 (2026-12-26, the shortest of a hundred frames): millions of points and milliseconds.
-const FRAMES: [(f32, f32); 4] = [(0.92, 2.6), (2.07, 3.6), (3.69, 5.0), (8.29, 8.5)];
+/// A frame on that card with everything as on the PS4: millions of points and milliseconds. (2026-12-26, the shortest of a hundred frames in the garden of First Antenna: 2.1 ms at 1280x720, 3.7 at
+/// 2560x1440, 4.3 at 3840x2160; a third more for the heaviest of all places, which had 5.0 at 2560x1440 the day before.)
+const FRAMES: [(f32, f32); 4] = [(0.92, 2.8), (2.07, 3.9), (3.69, 5.0), (8.29, 6.8)];
 /// What a frame there may take, for sixty a second also where more goes on.
 const GOAL: f32 = 13.5;
 /// What of such a frame is work that takes a slower card longer: a part of its own and one by the points. The rest of a frame on that fast card is what lies between one piece of work and the next, and no
@@ -86,7 +87,9 @@ fn upscaled_ms(points: f32, slower: f32) -> f32 {
 /// What a first start sets on this PC, once it was measured in this run. (It takes a third of a second and some work of the card's: never while the game runs.)
 static PICKS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 pub fn measure() {
-    let l = picked(&Pc::look());
+    let pc = Pc::look();
+    eprintln!("this PC: {}", pc.say());
+    let l = picked(&pc);
     *PICKS.lock() = l;
 }
 /// That, or what was found when it last was. (The launcher shows it before the first start: `this-pc.txt`.)

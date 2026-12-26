@@ -235,10 +235,7 @@ pub fn open_device(prepares: bool) -> Result<(), String> {
     upscaling::find_libraries();
     let card = std::env::var("TLG_GPU").unwrap_or_else(|_| crate::config::settings().gpu.clone());
     let card = if card.trim().eq_ignore_ascii_case("auto") { "" } else { card.trim() };
-    if !crate::mem::let_dlss_in() && upscale::has_dlss() {
-        log(1, "DLSS is left out this time: something else in this process (an overlay, a recorder) holds the place in memory NVIDIA's driver needs for it");
-        upscale::leave_out_dlss();
-    }
+    room_for_dlss();
     // (The driver's own cache is only for devices that give out nothing to keep: it has room for some sixty megabytes with NVIDIA's, and all programs take more.)
     let g = gpu::Gpu::new(&[], validate, card, Some(&upscale::Wishes))?;
     if let Some(d) = cache_file().as_deref().and_then(|f| f.parent()) {
@@ -258,6 +255,13 @@ pub fn open_device(prepares: bool) -> Result<(), String> {
         g.know(&kept_cache());
     }
     Ok(())
+}
+/// A device is about to be made: the place in memory NVIDIA's driver needs for DLSS is free for it, or it is made without that.
+pub fn room_for_dlss() {
+    if !crate::mem::let_dlss_in() && upscale::has_dlss() {
+        log(1, "DLSS is left out this time: something else in this process (an overlay, a recorder) holds the place in memory NVIDIA's driver needs for it");
+        upscale::leave_out_dlss();
+    }
 }
 /// The programs of the port's own that pictures need, made where nobody waits for them.
 fn own_programs() {

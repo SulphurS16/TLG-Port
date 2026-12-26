@@ -65,6 +65,8 @@ pub fn here() -> Here {
 pub fn this_pc(p: &tlg_config::paths::Paths) {
     crate::layers::prepare(false);
     crate::native::upscaling::find_libraries();
+    // (As before the game's own device: without its place in memory NVIDIA's driver refuses one with DLSS in it, and the launcher would say that no card here can draw the game.)
+    crate::native::room_for_dlss();
     crate::pc_auto::measure();
     let h = match gpu::Gpu::new(&[], false, "", Some(&upscale::Wishes)) {
         Ok(g) => {
