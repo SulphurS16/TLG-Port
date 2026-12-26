@@ -184,6 +184,10 @@ impl Values {
             let mut f = KvFile::load(&file)?;
             if f.entries().next().is_none() {
                 f = KvFile::parse(&if input { crate::bindings::first_file() } else { first_file() });
+                // (What suits this PC is still to be picked, and what is known here says so too: the launcher shows the picks as soon as it knows the PC.)
+                if !input {
+                    self.set.entry("auto_settings").or_insert_with(|| "pending".to_string());
+                }
             }
             for (k, always) in mine {
                 if k == LAYOUT {
@@ -347,8 +351,11 @@ mod tests {
         v.put("mouse_sensitivity_x", "0.5").unwrap();
         v.write(&p).unwrap();
         assert!(!p.settings_file().exists() && p.input_file().exists());
+        assert_eq!(v.get("auto_settings"), "done");
         v.put("bloom", "off").unwrap();
         v.write(&p).unwrap();
+        // (Known at once, not only when the files are read again.)
+        assert_eq!(v.get("auto_settings"), "pending");
         let (v, _) = Values::read(&p).unwrap();
         assert!(v.there && !v.on("bloom") && v.get("mouse_sensitivity_x") == "0.5" && v.get("auto_settings") == "pending");
         // The keys came along with their first ones.

@@ -1037,7 +1037,12 @@ fn main() {
             warn!("the game's files: {p}");
         }
     }
-    controllers::NONE_READ.store(cfg.headless || window::BEHIND.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
+    let test = cfg.headless || window::BEHIND.load(std::sync::atomic::Ordering::Relaxed);
+    controllers::NONE_READ.store(test, std::sync::atomic::Ordering::Relaxed);
+    audio::SILENT.store(test, std::sync::atomic::Ordering::Relaxed);
+    if test {
+        info!("audio: a test run, nothing of it is heard");
+    }
     let title = if cfg.safe_mode { format!("{} ({})", tlg_config::NAME, pc_menu::tr("Safe Mode")) } else { tlg_config::NAME.to_string() };
     // The renderer runs whether or not its pictures reach a window: unseen runs draw all the same.
     if let Err(e) = native::start() {

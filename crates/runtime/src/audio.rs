@@ -347,7 +347,13 @@ fn volume() -> u32 {
     }
 }
 
+/// A test run (`--headless`, `--behind`): whatever the volume is set to, what goes to the device is silence. Whoever uses the PC never hears one.
+pub static SILENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn master_gain() -> f32 {
+    if SILENT.load(std::sync::atomic::Ordering::Relaxed) {
+        return 0.0;
+    }
     let v = volume() as f32 / 100.0;
     v * v
 }
