@@ -104,9 +104,9 @@ pub fn begun(seconds: f32) {
 // --- Counted frames ----------------------------------------------------------------------------------------------------------------
 
 own! {
-    stick(also): 0x730360 0x0, fn(f32, f32, f32, f32, u64, u64, i32, u64, u64, u64), stick;
-    swing(also): 0xe68040 0x0, fn(f32, u64), swing;
-    foresee(also): 0xb4cbc0 0x0, fn(u64), foresee;
+    stick(also): 0x730360, fn(f32, f32, f32, f32, u64, u64, i32, u64, u64, u64), stick;
+    swing(also): 0xe68040, fn(f32, u64), swing;
+    foresee(also): 0xb4cbc0, fn(u64), foresee;
 }
 
 /// The filter of a stick (0x730360, once a frame): how many frames it has been held, held one way and been changing, and the last ten samples of it.
@@ -500,144 +500,140 @@ pub enum Change {
 }
 use Change::*;
 
-/// A place in the game's code: the instruction there, the sum of its bytes and those after it (`native::patch::sum` of 16), and what is changed
-/// before or after it.
-pub struct Place(pub u32, pub u32, pub When, pub Change);
+/// A place in the game's code: the instruction there, and what is changed before or after it.
+pub struct Place(pub u32, pub When, pub Change);
 
 const PLACES: &[Place] = &[
     // How many frames each button has been held (the player's sensor, 0x72d170): a tap and a hold are told apart by it. One on the first frame.
-    Place(0x72ea11, 0x0, Before, Own(|h, _| {
+    Place(0x72ea11, Before, Own(|h, _| {
         let n = h.whole(0) as i32;
         if n > 1 {
             h.put(0, (n - 1 + gone()) as u32 as u64);
         }
     })),
     // What swings on the processor (`swing`): the share of its speed it keeps, for ours; how fast it is shown.
-    Place(0xe69710, 0x0, After, Own(|h, _| FRICTION.set(h.get(X(3))))),
-    Place(0xe6a31b, 0x0, After, All(&[(X(1), Takes)])),
+    Place(0xe69710, After, Own(|h, _| FRICTION.set(h.get(X(3))))),
+    Place(0xe6a31b, After, All(&[(X(1), Takes)])),
     // Leaves, plants and pieces of cloth of the places (`VertexCluster`): how fast they come and go. (The rest is in `native::leaves`.)
-    Place(0xd7d705, 0x0, After, Own(|h, k| h.times(X(1), 14, 0x60, Takes, k))),
+    Place(0xd7d705, After, Own(|h, k| h.times(X(1), 14, 0x60, Takes, k))),
     // What moves through grass, feathers and leaves pushes them by its way in a frame (`WindSendExt`).
-    Place(0xe5662d, 0x0, Before, All(&[(X(5), Way), (X(6), Way), (X(7), Way), (G(0), Way), (G(1), Way), (G(2), Way)])),
-    Place(0xe1aadd, 0x0, Before, All(&[(X(2), Way), (X(4), Way), (X(6), Way)])),
+    Place(0xe5662d, Before, All(&[(X(5), Way), (X(6), Way), (X(7), Way), (G(0), Way), (G(1), Way), (G(2), Way)])),
+    Place(0xe1aadd, Before, All(&[(X(2), Way), (X(4), Way), (X(6), Way)])),
     // Blood, dirt and water it leaves there, so much a frame; what says so sends them once.
-    Place(0xe566e5, 0x0, Before, Own(|h, k| {
+    Place(0xe566e5, Before, Own(|h, k| {
             if h.whole(2) & 0x1000 == 0 {
                 [G(0), H(0), G(1)].into_iter().for_each(|r| h.change(r, Adds, k));
             }
         })),
     // The wind on skins, and on what receives it (the boy's head and clothes).
-    Place(0xe2d4f9, 0x0, After, All(&[(X(5), Takes)])),
-    Place(0xe2d504, 0x0, After, All(&[(X(5), Takes)])),
-    Place(0xe1b428, 0x0, After, Own(|h, k| h.times(X(1), 1, 0, Takes, k))),
+    Place(0xe2d4f9, After, All(&[(X(5), Takes)])),
+    Place(0xe2d504, After, All(&[(X(5), Takes)])),
+    Place(0xe1b428, After, Own(|h, k| h.times(X(1), 1, 0, Takes, k))),
     // What floats stirs up the water.
-    Place(0x8e43b0, 0x0, Before, All(&[(X(0), Adds)])),
+    Place(0x8e43b0, Before, All(&[(X(0), Adds)])),
     // The boy under water, turning to the side: how that dies away.
-    Place(0xbae3f3, 0x0, After, Own(|h, k| h.set(X(1), h.get(X(0)) * of(h.get(X(6)), Takes, k)))),
+    Place(0xbae3f3, After, Own(|h, k| h.set(X(1), h.get(X(0)) * of(h.get(X(6)), Takes, k)))),
     // Trico's toes and claws, how fast they open and close.
-    Place(0x119c48e, 0x0, After, All(&[(X(2), Takes)])),
+    Place(0x119c48e, After, All(&[(X(2), Takes)])),
     // The boy's weight on Trico's skin and tail while he hangs on, and spears stuck there.
-    Place(0x7f03ec, 0x0, After, All(&[(X(4), Way)])),
-    Place(0x7be2f8, 0x0, After, All(&[(X(1), Adds)])),
+    Place(0x7f03ec, After, All(&[(X(4), Way)])),
+    Place(0x7be2f8, After, All(&[(X(1), Adds)])),
     // The boy at something he drags: a turn, half of what is left on either side.
-    Place(0x7fc494, 0x0, Before, Own(|h, k| h.set(X(0), h.get(X(0)) * 2.0 * of(0.5, Keeps, k)))),
-    Place(0x7fc4b5, 0x0, After, Own(|h, k| h.set(X(0), h.get(X(0)) * 2.0 * of(0.5, Takes, k)))),
+    Place(0x7fc494, Before, Own(|h, k| h.set(X(0), h.get(X(0)) * 2.0 * of(0.5, Keeps, k)))),
+    Place(0x7fc4b5, After, Own(|h, k| h.set(X(0), h.get(X(0)) * 2.0 * of(0.5, Takes, k)))),
     // And in water, where it lies flat.
-    Place(0x83713d, 0x0, After, All(&[(X(0), Takes)])),
+    Place(0x83713d, After, All(&[(X(0), Takes)])),
     // Sliding on Trico's back once the stick is let go.
-    Place(0xbafb02, 0x0, Before, All(&[(X(0), Keeps)])),
+    Place(0xbafb02, Before, All(&[(X(0), Keeps)])),
     // Steps and stairs: how fast he is lifted. The slope his walk is laid along.
-    Place(0x781f79, 0x0, After, All(&[(X(1), Takes)])),
-    Place(0x8102ff, 0x0, After, All(&[(X(3), Keeps)])),
+    Place(0x781f79, After, All(&[(X(1), Takes)])),
+    Place(0x8102ff, After, All(&[(X(3), Keeps)])),
     // The same slope while he carries something, and on what else gives way under him.
-    Place(0x7fc845, 0x0, After, All(&[(X(3), Keeps)])),
-    Place(0x833084, 0x0, After, All(&[(X(4), Keeps)])),
+    Place(0x7fc845, After, All(&[(X(3), Keeps)])),
+    Place(0x833084, After, All(&[(X(4), Keeps)])),
     // His own body while he drags or pushes something (`held_back`).
-    Place(0xbabb70, 0x0, Before, Own(held_back)),
-    Place(0xbabd4f, 0x0, Before, Own(held_back)),
+    Place(0xbabb70, Before, Own(held_back)),
+    Place(0xbabd4f, Before, Own(held_back)),
     // On a chain: how his body comes to hang straight down from his hands, and to its place in the moment he takes hold.
-    Place(0x8077e7, 0x0, After, All(&[(X(0), Takes)])),
-    Place(0x8080ad, 0x0, After, All(&[(X(4), Takes)])),
+    Place(0x8077e7, After, All(&[(X(0), Takes)])),
+    Place(0x8080ad, After, All(&[(X(4), Takes)])),
     // The first fifth of a second in his other states, where he is drawn to his new place by a growing share of the way left. (Most keep where he came from and need none of this.)
-    Place(0x7fa5c2, 0x0, After, All(&[(X(2), Takes)])),
-    Place(0x7fa606, 0x0, After, All(&[(X(0), Takes)])),
-    Place(0x7fad72, 0x0, After, All(&[(X(2), Takes)])),
-    Place(0x7fadb0, 0x0, After, All(&[(X(0), Takes)])),
-    Place(0x8130c6, 0x0, After, All(&[(X(3), Takes)])),
-    Place(0x82a890, 0x0, After, All(&[(X(0), Takes)])),
-    Place(0x82d732, 0x0, After, All(&[(X(0), Takes)])),
-    Place(0x838e23, 0x0, After, All(&[(X(1), Takes)])),
+    Place(0x7fa5c2, After, All(&[(X(2), Takes)])),
+    Place(0x7fa606, After, All(&[(X(0), Takes)])),
+    Place(0x7fad72, After, All(&[(X(2), Takes)])),
+    Place(0x7fadb0, After, All(&[(X(0), Takes)])),
+    Place(0x8130c6, After, All(&[(X(3), Takes)])),
+    Place(0x82a890, After, All(&[(X(0), Takes)])),
+    Place(0x82d732, After, All(&[(X(0), Takes)])),
+    Place(0x838e23, After, All(&[(X(1), Takes)])),
     // Falling: the way of a frame goes by the speed at its end, so the console's long frames fall further. The rest of that is added.
-    Place(0x7f8442, 0x0, After, Own(|h, k| {
+    Place(0x7f8442, After, Own(|h, k| {
             let at = h.whole(14) + 0xf4;
             // SAFETY: the parameters the game's function has in this register.
             let more = h.get(X(7)) * unsafe { rd::<f32>(at) } * (step() / k - step()).max(0.0) / 2.0;
             h.set(X(3), h.get(X(3)) + more);
         })),
     // What dangles on the boy: its forces, and the way to its rest.
-    Place(0x1079682, 0x0, Before, Own(|h, k| [2, 3, 4].into_iter().for_each(|r| h.set(X(r), h.get(X(r)) * force(0.5, k))))),
-    Place(0x10797f3, 0x0, After, All(&[(X(0), Takes)])),
+    Place(0x1079682, Before, Own(|h, k| [2, 3, 4].into_iter().for_each(|r| h.set(X(r), h.get(X(r)) * force(0.5, k))))),
+    Place(0x10797f3, After, All(&[(X(0), Takes)])),
     // Blends of the animation graphs that begin anew with each new input (`ease`).
-    Place(0x6170be, 0x0, Before, Own(ease_angle)),
-    Place(0xd2db3a, 0x0, Before, Own(|h, _| {
+    Place(0x6170be, Before, Own(ease_angle)),
+    Place(0xd2db3a, Before, Own(|h, _| {
             // SAFETY: the node's state, its time.
             EASED.set(unsafe { rd(h.whole(15) + 0x10) });
         })),
-    Place(0xd2db51, 0x0, After, Own(ease)),
+    Place(0xd2db51, After, Own(ease)),
     // Events within a clip count for a frame of the console's at least, as there: from a thirtieth of a second before the frame's end on.
-    Place(0x60a292, 0x0, Before, Own(|h, k| clip_from(h, X(1), X(0), X(3), k))),
-    Place(0x60a2bf, 0x0, Before, Own(|h, k| clip_from(h, X(3), X(0), X(5), k))),
+    Place(0x60a292, Before, Own(|h, k| clip_from(h, X(1), X(0), X(3), k))),
+    Place(0x60a2bf, Before, Own(|h, k| clip_from(h, X(3), X(0), X(5), k))),
     // The light Trico's toes.
-    Place(0x143a48e, 0x0, After, All(&[(X(2), Takes)])),
+    Place(0x143a48e, After, All(&[(X(2), Takes)])),
     // How an animation's expression comes into Trico's face and goes, and into the light Trico's (`face`).
-    Place(0x1180fb5, 0x0, After, Own(|h, _| face(h, None))),
-    Place(0x141f1e5, 0x0, After, Own(|h, _| face(h, None))),
-    Place(0x11810a4, 0x0, Before, Own(|h, k| face(h, Some(k)))),
-    Place(0x141f2d4, 0x0, Before, Own(|h, k| face(h, Some(k)))),
+    Place(0x1180fb5, After, Own(|h, _| face(h, None))),
+    Place(0x141f1e5, After, Own(|h, _| face(h, None))),
+    Place(0x11810a4, Before, Own(|h, k| face(h, Some(k)))),
+    Place(0x141f2d4, Before, Own(|h, k| face(h, Some(k)))),
     // The last 25 places of Trico's neck: at most 120 a second of them, so that they reach back far enough.
-    Place(0x1145ecd, 0x0, After, Own(|h, _| {
+    Place(0x1145ecd, After, Own(|h, _| {
             if QUARTERS.load(Relaxed) == 0 {
                 h.put(6, h.whole(8));
             }
         })),
     // The camera: how the stick's turn sets out, how it dies away, how focus and all else is led to what a place asks for (shares made of the step).
-    Place(0x6a5f3d, 0x0, After, Own(|h, k| h.set(X(0), of((h.get(X(0)) / k).min(1.0), Takes, k)))),
-    Place(0x707ca9, 0x0, After, Own(|h, k| h.set(X(4), of((h.get(X(4)) / k).min(1.0), Takes, k)))),
-    Place(0x707da1, 0x0, After, Own(|h, k| h.set(X(3), of((h.get(X(3)) / k).min(1.0), Takes, k)))),
-    Place(0x6a6e48, 0x0, After, Own(|h, k| h.set(X(0), of((h.get(X(0)) / k).min(1.0), Takes, k)))),
+    Place(0x6a5f3d, After, Own(|h, k| h.set(X(0), of((h.get(X(0)) / k).min(1.0), Takes, k)))),
+    Place(0x707ca9, After, Own(|h, k| h.set(X(4), of((h.get(X(4)) / k).min(1.0), Takes, k)))),
+    Place(0x707da1, After, Own(|h, k| h.set(X(3), of((h.get(X(3)) / k).min(1.0), Takes, k)))),
+    Place(0x6a6e48, After, Own(|h, k| h.set(X(0), of((h.get(X(0)) / k).min(1.0), Takes, k)))),
     // The water's edge in the cave hall: its sound goes by how far the water rose in a frame.
-    Place(0xc08f97, 0x0, After, All(&[(X(2), Way)])),
-    Place(0xc09adf, 0x0, After, All(&[(X(7), Way)])),
+    Place(0xc08f97, After, All(&[(X(2), Way)])),
+    Place(0xc09adf, After, All(&[(X(7), Way)])),
     // Sounds whose maker is gone are taken away after three hundred frames.
-    Place(0xc05e3d, 0x0, After, Own(|h, _| {
+    Place(0xc05e3d, After, Own(|h, _| {
             let n = h.whole(0) as i32;
             if n > 0 {
                 h.put(0, h.whole(0) & !0xffff_ffff | (n + gone() - 1).clamp(0, 299) as u64);
             }
         })),
     // Bats: a new way is steered in over so many frames.
-    Place(0x5400c0, 0x0, After, All(&[(X(0), Adds)])),
-    Place(0x5400c8, 0x0, After, All(&[(X(1), Adds)])),
-    Place(0x5400d0, 0x0, After, All(&[(X(2), Adds)])),
-    Place(0x54009a, 0x0, Before, Own(|h, _| {
+    Place(0x5400c0, After, All(&[(X(0), Adds)])),
+    Place(0x5400c8, After, All(&[(X(1), Adds)])),
+    Place(0x5400d0, After, All(&[(X(2), Adds)])),
+    Place(0x54009a, Before, Own(|h, _| {
             let at = h.whole(7) + 0x360;
             // SAFETY: the bat's count of frames left, which the game's next instructions count down.
             unsafe { wr(at, rd::<i32>(at) + 1 - gone()) };
         })),
     // The scripts' own cleaning up (`clean`).
-    Place(0xd129f3, 0x0, After, Own(clean)),
+    Place(0xd129f3, After, Own(clean)),
     // The blinking light of the core in the last tower.
-    Place(0x8cf1d6, 0x0, Before, All(&[(X(1), Takes)])),
+    Place(0x8cf1d6, Before, All(&[(X(1), Takes)])),
     // The camera's springs: how fast it sets out (0xba2f70 for places, distance and view, 0xba3d90 for directions).
-    Place(0xba3862, 0x0, Before, All(&[(X(3), Takes)])),
-    Place(0xba431b, 0x0, Before, All(&[(X(3), Takes)])),
+    Place(0xba3862, Before, All(&[(X(3), Takes)])),
+    Place(0xba431b, Before, All(&[(X(3), Takes)])),
 ];
 
 /// How often each place was passed since the last look.
 static PASSED: [AtomicU32; 128] = [const { AtomicU32::new(0) }; 128];
-
-/// Bytes at a place that are checked.
-const CHECKED: usize = 16;
 
 /// The one way in for all places: `whole` holds the whole registers in their own order, `vector` the vector registers.
 extern "sysv64" fn change(index: u32, whole: *mut u64, vector: *mut [f32; 8]) {
@@ -648,7 +644,7 @@ extern "sysv64" fn change(index: u32, whole: *mut u64, vector: *mut [f32; 8]) {
         return;
     }
     let h = Held { whole, vector };
-    match p.3 {
+    match p.2 {
         All(l) => l.iter().for_each(|(r, goes)| h.change(*r, *goes, k)),
         Own(f) => f(&h, k),
     }
@@ -779,7 +775,7 @@ pub fn patch(p: &mut Patcher) {
         done += 1;
     }
     if let Err(e) = crate::native::patch::install(p, &[table()]) {
-        crate::warn!("shares: {e}");
+        return crate::warn!("shares: {e}");
     }
     let made = common(p.next_trampoline(), change as *const () as usize as u64).and_then(|c| p.emit_trampoline(&c).ok_or("no room near the game's code".into()));
     match made {
@@ -788,12 +784,11 @@ pub fn patch(p: &mut Patcher) {
     }
     for (i, r) in PLACES.iter().enumerate() {
         let off = r.0 as usize;
-        let sum = p.image.get(off..off + CHECKED).map(crate::native::patch::sum);
-        if sum != Some(r.1) {
-            crate::warn!("shares: other code at +{off:#x} ({:#x}); left as it is", sum.unwrap_or(0));
+        if !crate::native::patch::stands(p, r.0) {
+            crate::warn!("shares: other code at +{off:#x}; left as it is");
             continue;
         }
-        match lead(p, off, r.2, i as u32, COMMON.load(Relaxed)) {
+        match lead(p, off, r.1, i as u32, COMMON.load(Relaxed)) {
             Ok(()) => done += 1,
             Err(e) => crate::warn!("shares: {e}; left as it is"),
         }

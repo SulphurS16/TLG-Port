@@ -11,8 +11,8 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering::*};
 
 own! {
-    boxes(also): 0x90fdf0 0x0, fn(u64), boxes;
-    batch(also): 0xd2fd30 0x0, fn(u64, u64, u64, u64, u64, u64), batch;
+    boxes(also): 0x90fdf0, fn(u64), boxes;
+    batch(also): 0xd2fd30, fn(u64, u64, u64, u64, u64, u64), batch;
 }
 
 /// What a batch of the HUD has in the second of its rows.

@@ -8,7 +8,7 @@ use super::usable;
 use std::sync::atomic::Ordering::Relaxed;
 
 own! {
-    skin(also): 0xc93730 0x0, fn(u64, u64, u8), skin;
+    skin(also): 0xc93730, fn(u64, u64, u8), skin;
 }
 
 /// Bytes of a matrix.

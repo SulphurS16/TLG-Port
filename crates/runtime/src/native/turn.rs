@@ -23,8 +23,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 own! {
-    camera_written(also): 0x6a98c0 0x0, fn(u64) -> u64, camera_written;
-    camera_followed(also): 0x679e70 0x0, fn(u64) -> u64, camera_followed;
+    camera_written(also): 0x6a98c0, fn(u64) -> u64, camera_written;
+    camera_followed(also): 0x679e70, fn(u64) -> u64, camera_followed;
 }
 
 /// The game's camera after one of its updates. Angles in radians, first to the left, then up.

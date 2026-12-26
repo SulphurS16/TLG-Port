@@ -402,6 +402,9 @@ pub fn finalize(m: &LoadedModule) -> Result<PatchStats, String> {
         }
         None => Vec::new(),
     };
+    if m.is_main {
+        crate::native::patch::know(&ranges);
+    }
     let mut p = Patcher {
         image: img,
         base: m.base,

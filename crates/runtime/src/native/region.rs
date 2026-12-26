@@ -6,7 +6,7 @@
 use super::patch::{own, rd, wr};
 
 own! {
-    region(also): 0xd4c960 0x0, fn(u64), region;
+    region(also): 0xd4c960, fn(u64), region;
 }
 
 /// Of what the program notes: its region and language, their names, and whether circle confirms.

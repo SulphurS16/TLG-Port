@@ -13,7 +13,7 @@ use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering::Relaxed};
 
 own! {
-    rests(also): 0x66920 0x0, fn(u64, u64, u64, u64) -> i32, rests;
+    rests(also): 0x66920, fn(u64, u64, u64, u64) -> i32, rests;
 }
 
 /// A pass of the console's, in seconds.

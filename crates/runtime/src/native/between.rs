@@ -875,7 +875,7 @@ impl Moved {
 // --- What the camera sees -------------------------------------------------------------------------------------------------------------
 
 own! {
-    see(also): 0xe0d720 0x0, fn(u64, u64, i32, u64, u32), see;
+    see(also): 0xe0d720, fn(u64, u64, i32, u64, u32), see;
 }
 
 /// The engine picks what a view sees: `kind` 0 a camera, others light. The scene's view is the first of the frame (`task` holds them one after another); its six planes, that face

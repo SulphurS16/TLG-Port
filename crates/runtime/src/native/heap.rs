@@ -10,13 +10,13 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 own! {
-    take(also): 0x207f10 0x0, fn(u64) -> u64, tlg_heap_take;
-    give(also): 0x207f70 0x0, fn(u64), tlg_heap_give;
-    zeroed(also): 0x207fa0 0x0, fn(u64, u64) -> u64, tlg_heap_zeroed;
-    again(also): 0x208010 0x0, fn(u64, u64) -> u64, tlg_heap_again;
-    aligned(also): 0x208120 0x0, fn(u64, u64) -> u64, tlg_heap_aligned;
-    again_aligned(also): 0x208190 0x0, fn(u64, u64, u64) -> u64, tlg_heap_again_aligned;
-    posix(also): 0x208210 0x0, fn(u64, u64, u64) -> u32, tlg_heap_posix;
+    take(also): 0x207f10, fn(u64) -> u64, tlg_heap_take;
+    give(also): 0x207f70, fn(u64), tlg_heap_give;
+    zeroed(also): 0x207fa0, fn(u64, u64) -> u64, tlg_heap_zeroed;
+    again(also): 0x208010, fn(u64, u64) -> u64, tlg_heap_again;
+    aligned(also): 0x208120, fn(u64, u64) -> u64, tlg_heap_aligned;
+    again_aligned(also): 0x208190, fn(u64, u64, u64) -> u64, tlg_heap_again_aligned;
+    posix(also): 0x208210, fn(u64, u64, u64) -> u32, tlg_heap_posix;
 }
 
 // (Each with the caller's frame and where it goes back to behind its own arguments.)

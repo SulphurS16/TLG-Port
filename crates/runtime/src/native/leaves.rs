@@ -168,7 +168,7 @@ impl Sum {
 }
 
 pub fn patch(p: &mut crate::patch::Patcher) {
-    let done = instead(p, 0xd7d7fb, 0x0, 0xd7dbe4, |a, on| {
+    let done = instead(p, 0xd7d7fb, 0xd7dbe4, |a, on| {
         use iced_x86::code_asm::*;
         // (What the game's function holds there: the plant in r14, how many in r13, where to in rcx, the scale in r8, the first node in r9, the manager on the stack. It takes up
         // all else anew behind the loop, and its own registers are kept by ours.)

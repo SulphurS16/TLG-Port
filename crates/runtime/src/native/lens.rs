@@ -8,7 +8,7 @@ use crate::patch::Patcher;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 own! {
-    arm(also): 0x70a5a0 0x0, fn(u64), arm;
+    arm(also): 0x70a5a0, fn(u64), arm;
 }
 
 /// Of the camera: how far it wants to be from what it follows.

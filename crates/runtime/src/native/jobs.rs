@@ -8,8 +8,8 @@ use crate::spans;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 own! {
-    run(also): 0xe4baf0 0x0 of 36, fn(u64, u64, u32) -> u64, run;
-    frame(also): 0xe4a040 0x0, fn(u64), frame;
+    run(also): 0xe4baf0, fn(u64, u64, u32) -> u64, run;
+    frame(also): 0xe4a040, fn(u64), frame;
 }
 
 const TASK: u64 = 0xe4a840;

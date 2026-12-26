@@ -14,14 +14,14 @@ use std::sync::atomic::{AtomicU32, Ordering::*};
 use std::time::{Duration, Instant};
 
 own! {
-    motion_made(also): 0x5a7f20 0x0, fn(u64, u64, u64) -> u64, motion_made;
-    motion_joins(also): 0xca9f30 0x0, fn(u64, *const u64), motion_joins;
-    motions(also): 0xd0ded0 0x0, fn(u64, u64) -> u64, motions;
-    state_made(also): 0x5a9080 0x0, fn(u64), state_made;
-    scripted_made(also): 0xe33250 0x0, fn(u64, u64, u64) -> u64, scripted_made;
-    scripted_made_other(also): 0xc06560 0x0, fn(u64, u64, u64) -> u64, scripted_made_other;
-    scripted_joins(also): 0xe40810 0x0, fn(u64, *const u64), scripted_joins;
-    scripted(also): 0xe3ae90 0x0, fn(u64, u64) -> u64, scripted;
+    motion_made(also): 0x5a7f20, fn(u64, u64, u64) -> u64, motion_made;
+    motion_joins(also): 0xca9f30, fn(u64, *const u64), motion_joins;
+    motions(also): 0xd0ded0, fn(u64, u64) -> u64, motions;
+    state_made(also): 0x5a9080, fn(u64), state_made;
+    scripted_made(also): 0xe33250, fn(u64, u64, u64) -> u64, scripted_made;
+    scripted_made_other(also): 0xc06560, fn(u64, u64, u64) -> u64, scripted_made_other;
+    scripted_joins(also): 0xe40810, fn(u64, *const u64), scripted_joins;
+    scripted(also): 0xe3ae90, fn(u64, u64) -> u64, scripted;
 }
 
 struct New {

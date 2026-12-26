@@ -7,7 +7,7 @@ use super::patch::{base, own, rd, wr};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 own! {
-    switch(also): 0x8aac30 0x0, fn(u64), switch;
+    switch(also): 0x8aac30, fn(u64), switch;
 }
 
 /// The share of the distance that is measured, as f32 bits.

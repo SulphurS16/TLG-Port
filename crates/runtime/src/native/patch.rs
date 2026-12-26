@@ -2,30 +2,47 @@
 //! The game's functions follow the System V calling convention, so ours are `extern "sysv64"`.
 //!
 //! Everything that depends on x86 is here. What is replaced by what stands in tables (`own!`), which a recompiler for other
-//! processors can read as well. Each entry names the first bytes it expects: a game of another version is left alone, and said so.
+//! processors can read as well. Whether they fit the program at hand its own table of functions says (`know`): a game of another version is left alone, and said so. (No sum of the game's code
+//! stands here for that. After another port, its commit c132faf.)
 
 use std::cell::Cell;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::*};
+
+/// Where each of the game's functions begins and ends, in order, by the table its module holds for unwinding (`ehframe`).
+static FUNCTIONS: OnceLock<Vec<(u32, u32)>> = OnceLock::new();
+
+/// The table of the game's module, told as it is loaded, before anything else here.
+pub fn know(ranges: &[(u64, u64)]) {
+    let _ = FUNCTIONS.set(ranges.iter().map(|r| (r.0 as u32, r.1 as u32)).collect());
+}
+
+/// Whether one of the game's functions begins there. In a program built from other code they lie elsewhere.
+pub fn begins(at: u32) -> bool {
+    FUNCTIONS.get().is_some_and(|l| l.binary_search_by_key(&at, |f| f.0).is_ok())
+}
+
+/// Whether one of the instructions of the game's functions begins there.
+pub fn stands(p: &crate::patch::Patcher, at: u32) -> bool {
+    use iced_x86::{Decoder, DecoderOptions};
+    let Some(l) = FUNCTIONS.get() else { return false };
+    let Some(&(from, to)) = l.partition_point(|f| f.0 <= at).checked_sub(1).and_then(|i| l.get(i)).filter(|f| at < f.1) else { return false };
+    let Some(code) = p.image.get(from as usize..to as usize) else { return false };
+    let mut dec = Decoder::with_ip(64, code, from as u64, DecoderOptions::NONE);
+    while dec.ip() < at as u64 && dec.can_decode() {
+        let _ = dec.decode();
+    }
+    dec.ip() == at as u64
+}
 
 /// One of the game's functions and ours.
 pub struct Replace {
     /// Offset in the game's main module.
     pub at: u32,
     pub name: &'static str,
-    /// The sum of its first bytes (`sum`), and how many of them: fewer where the loader changes one of them (the way to a thread's own data).
-    pub sum: u32,
-    pub checked: usize,
     pub ours: usize,
     /// Where the game's own can be called from; None: it is replaced for good.
     pub own: Option<&'static AtomicU64>,
-}
-
-/// Bytes of a function that are checked.
-pub const CHECKED: usize = 48;
-
-/// A sum of a function's first bytes, so that tables needn't hold the game's code.
-pub fn sum(code: &[u8]) -> u32 {
-    code.iter().take(CHECKED).fold(0x811C_9DC5u32, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193))
 }
 
 /// Makes the code in [lo, hi) of the game's module use the word or pointer at `to` wherever it names `from`; how often it did. (From the owner's
@@ -50,15 +67,9 @@ pub fn redirect(p: &mut crate::patch::Patcher, lo: u32, hi: u32, from: u64, to: 
 /// Puts the tables' functions in, all or none: half a takeover is worse than none.
 pub fn install(p: &mut crate::patch::Patcher, tables: &[Vec<Replace>]) -> Result<usize, String> {
     let all = || tables.iter().flatten();
-    let wrong: Vec<String> = all()
-        .filter_map(|r| {
-            let o = r.at as usize;
-            let have = sum(p.image.get(o..o + r.checked)?);
-            (have != r.sum).then(|| format!("{} at +{:#x} is {have:#010x}", r.name, r.at))
-        })
-        .collect();
+    let wrong: Vec<String> = all().filter(|r| !begins(r.at)).map(|r| format!("{} at +{:#x}", r.name, r.at)).collect();
     if !wrong.is_empty() {
-        return Err(format!("not the functions expected: {}", wrong.join(", ")));
+        return Err(format!("no functions where these should be: {}", wrong.join(", ")));
     }
     for r in all() {
         one(p, r).map_err(|e| format!("{} (+{:#x}): {e}", r.name, r.at))?;
@@ -93,13 +104,12 @@ fn one(p: &mut crate::patch::Patcher, r: &Replace) -> Result<(), String> {
     Ok(())
 }
 
-/// Puts `ours` in place of the game's code from `at` up to `on`, where it goes on: `make` writes what is run there, with the address to go on at. `code` is the
-/// sum of the first bytes that are replaced, as many as `sum` takes. (Nothing may jump into the middle of the first five bytes.)
-pub fn instead(p: &mut crate::patch::Patcher, at: u32, code: u32, on: u32, make: impl FnOnce(&mut iced_x86::code_asm::CodeAssembler, u64) -> Result<(), iced_x86::IcedError>) -> Result<(), String> {
+/// Puts `ours` in place of the game's code from `at` up to `on`, where it goes on: `make` writes what is run there, with the address to go on at. (Nothing may jump into the middle of the first
+/// five bytes.)
+pub fn instead(p: &mut crate::patch::Patcher, at: u32, on: u32, make: impl FnOnce(&mut iced_x86::code_asm::CodeAssembler, u64) -> Result<(), iced_x86::IcedError>) -> Result<(), String> {
     let o = at as usize;
-    let have = p.image.get(o..o + CHECKED).map(sum).unwrap_or(0);
-    if have != code {
-        return Err(format!("other code at +{at:#x} ({have:#010x})"));
+    if !stands(p, at) || !stands(p, on) {
+        return Err(format!("other code at +{at:#x}"));
     }
     let to = p.next_trampoline();
     let mut a = iced_x86::code_asm::CodeAssembler::new(64).map_err(|e| e.to_string())?;
@@ -218,11 +228,10 @@ impl Drop for Within {
     }
 }
 
-/// A table of the game's functions that ours stand in for: name, offset in the main module, the sum of its first bytes, signature,
-/// ours. Makes `table()`, and `own::<name>()`, the game's own function, for those marked `also`: they do things the engine goes on
+/// A table of the game's functions that ours stand in for: name, offset in the main module, signature, ours. Makes `table()`, and `own::<name>()`, the game's own function, for those marked `also`: they do things the engine goes on
 /// with.
 macro_rules! own {
-    ($($name:ident $(($also:ident))?: $at:literal $sum:literal $(of $n:literal)?, fn($($t:ty),*) $(-> $r:ty)?, $ours:path;)*) => {
+    ($($name:ident $(($also:ident))?: $at:literal, fn($($t:ty),*) $(-> $r:ty)?, $ours:path;)*) => {
         #[allow(non_upper_case_globals, dead_code)]
         mod own {
             pub mod at {
@@ -234,8 +243,6 @@ macro_rules! own {
             vec![$($crate::native::patch::Replace {
                 at: $at,
                 name: stringify!($name),
-                sum: $sum,
-                checked: [$($n,)? $crate::native::patch::CHECKED][0],
                 ours: $ours as extern "sysv64" fn($($t),*) $(-> $r)? as usize,
                 own: $crate::native::patch::own_place!([$($also)?] $name),
             }),*]

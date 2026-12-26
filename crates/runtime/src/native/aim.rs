@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 own! {
-    aim(also): 0x498630 0x0, fn(u64), aim;
+    aim(also): 0x498630, fn(u64), aim;
 }
 
 /// Of the pointing: the step's length, its angles in degrees (up and down, to the sides), how far up and down, how long it takes no stick yet, the stick (up and down, to the sides), what it does (8, 16: aims by itself).
