@@ -97,7 +97,9 @@ pub struct Layer {
     /// Something recorded now is read by the processor.
     pub read_back: bool,
     words: [u32; 32],
+    /// Of the draw or dispatch at hand, with the numbers of their copies (`between::State::copied`).
     constants: Vec<Bound>,
+    copies: Vec<u32>,
     /// What programs' slots and draws' buffers came to (`known`).
     known: Table<Known>,
     inputs: Table<Input>,
@@ -149,13 +151,14 @@ struct Block {
     at: Bound,
     noted: u32,
     size: u32,
-    /// Where they were copied from.
+    /// Where they were copied from, and the number of the copy.
     from: u64,
+    copy: u32,
 }
 /// How far apart the engine's objects for them lie.
 const ROW: u64 = 0x320;
 impl Block {
-    const NONE: Block = Block { serial: 0, version: 0, number: 0, at: Bound::NONE, noted: 0, size: 0, from: 0 };
+    const NONE: Block = Block { serial: 0, version: 0, number: 0, at: Bound::NONE, noted: 0, size: 0, from: 0, copy: 0 };
 }
 
 /// The targets bound last.
@@ -214,6 +217,7 @@ pub fn begin(lane: usize, rec: Recorder) {
         read_back: false,
         words: [0; 32],
         constants: Vec::new(),
+        copies: Vec::new(),
         known: Table::new(if lane == 0 { 8192 } else { 512 }),
         inputs: Table::new(if lane == 0 { 8192 } else { 64 }),
         programs: Few::new(),
@@ -351,15 +355,15 @@ impl Layer {
     }
 
     /// The contents of a buffer of constants as they are now, copied once for each content and recording. `told`: with numbers in it that count by the frame. `knows`: it has something of the
-    /// camera or of places.
-    fn constant(&mut self, o: Obj, told: Option<&'static told::Block>, knows: Option<between::Knows>) -> Result<Bound, String> {
+    /// camera or of places. Returns the number of the copy too, 0: it is none.
+    fn constant(&mut self, o: Obj, told: Option<&'static told::Block>, knows: Option<between::Knows>) -> Result<(Bound, u32), String> {
         let serial = o.serial();
         let mut i = things::number(o) as usize;
         if self.blocks.get(i).is_none_or(|b| b.serial != serial) {
             let h = held(o)?;
             if let Some(r) = h.get().filter(|_| h.was_written()) {
                 self.uses.push(Uses { resource: r, mip: 0, mips: 1, writes: false, apart: false });
-                return Ok(Bound::new(r.raw_buffer().ok_or("an image as constants")?, 0, h.desc.width));
+                return Ok((Bound::new(r.raw_buffer().ok_or("an image as constants")?, 0, h.desc.width), 0));
             }
             i = things::number(o) as usize;
             if i >= self.blocks.len() {
@@ -394,17 +398,17 @@ impl Layer {
                 b.from = if mapped != 0 { mapped } else { js::contents(o) };
                 // SAFETY: as above.
                 b.at = unsafe { self.rec.constants(from, size) }.ok_or("no memory for constants")?;
-                (b.number, b.version, b.noted) = (self.number, version, 0);
+                (b.number, b.version, b.noted, b.copy) = (self.number, version, 0, self.between.copied());
             }
             if let Some(k) = knows {
                 // SAFETY: as above.
-                b.noted = unsafe { self.between.told(b.at, k, from, size as usize) };
+                b.noted = unsafe { self.between.told(b.copy, b.at, k, from, size as usize) };
             }
         }
         if knows.is_some() && self.between.writing() {
             self.between.uses(b.noted);
         }
-        Ok(b.at)
+        Ok((b.at, b.copy))
     }
     /// A buffer of constants gets its next contents from `at`, or has got others without another version.
     fn unkeep(&mut self, o: Obj, at: Option<u64>) {
@@ -479,11 +483,12 @@ impl Layer {
                 // SAFETY: a block of our own.
                 let at = unsafe { self.rec.constants(b.as_ptr() as *const u8, c.bytes) }.ok_or("no memory for constants")?;
                 self.constants.push(at);
+                self.copies.push(0);
                 continue;
             }
             let o = bound(s.constants, c.slot).ok_or_else(|| format!("{}: no constants in slot {}", p.name, c.slot))?;
             let (told, knows) = coded.blocks.get(n).copied().unwrap_or_default();
-            let at = self.constant(o, told, knows)?;
+            let (at, copy) = self.constant(o, told, knows)?;
             if self.trace.is_some() {
                 let h = held(o)?;
                 let m = self.mapped.get(&o.0).filter(|m| m.1 == js::version(o) && m.2 == o.serial()).map_or(0, |m| m.0);
@@ -497,6 +502,7 @@ impl Layer {
                 }
             }
             self.constants.push(at);
+            self.copies.push(copy);
         }
         Ok(p)
     }
@@ -704,6 +710,7 @@ impl Layer {
 
     fn fresh(&mut self) {
         self.constants.clear();
+        self.copies.clear();
         self.uses.clear();
         self.read.clear();
     }
@@ -828,6 +835,7 @@ impl Layer {
             topology,
             words: &self.words,
             constants: &self.constants,
+            told: &self.copies,
             uses: &self.uses,
             layout,
             vertex_buffers: &buffers[..n],
@@ -901,7 +909,9 @@ impl Layer {
         if self.finishing.holding() {
             let (words, constants, uses) = (self.words, std::mem::take(&mut self.constants), std::mem::take(&mut self.uses));
             let picture = coded.told.iter().any(|t| t.1.picture());
-            finishing::keep(self, picture, p, &words, &constants, &uses, groups, indirect);
+            let copies = std::mem::take(&mut self.copies);
+            finishing::keep(self, picture, p, &words, &constants, &copies, &uses, groups, indirect);
+            self.copies = copies;
             (self.constants, self.uses) = (constants, uses);
             return Ok(());
         }
@@ -909,7 +919,7 @@ impl Layer {
             between::shadows_now(self);
         }
         self.rec.beside_each_other(self.batch);
-        self.rec.dispatch(p, &self.words, &self.constants, &self.uses, groups, indirect);
+        self.rec.dispatch(p, &self.words, &self.constants, &self.copies, &self.uses, groups, indirect);
         if self.between.on() {
             if coded.part.feathers {
                 if let Ok(v) = shown(s.writable, 0) {
@@ -1110,7 +1120,7 @@ impl Layer {
                     Ok(())
                 }
                 None => {
-                    let c = self.constant(from, None, None)?;
+                    let (c, _) = self.constant(from, None, None)?;
                     self.rec.fill_buffer(x, 0, c);
                     Ok(())
                 }

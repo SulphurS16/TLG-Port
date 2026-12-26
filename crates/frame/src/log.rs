@@ -100,7 +100,9 @@ pub struct Log {
     pub dispatches: Vec<Dispatched>,
     targets: Vec<(u64, Targets)>,
     blends: Vec<(u64, ([Blend; 8], bool))>,
+    /// Constants, and the numbers their maker has for them.
     bounds: Vec<Bound>,
+    told: Vec<u32>,
     uses: Vec<Uses>,
     each: Vec<(Vec<(&'static Resource, Access)>, Each)>,
 }
@@ -110,6 +112,8 @@ pub struct Again<'a> {
     pub words: &'a mut [u32; 32],
     /// The vertex program's, then the pixel program's, each in the order of its file.
     pub constants: &'a mut [Bound],
+    /// The numbers their maker gave for them (`Draw::told`), 0: none.
+    pub told: &'a [u32],
     pub uses: &'a mut Vec<Uses>,
     /// Of a draw.
     pub viewport: &'a mut Viewport,
@@ -125,6 +129,7 @@ impl Log {
         self.targets.clear();
         self.blends.clear();
         self.bounds.clear();
+        self.told.clear();
         self.uses.clear();
         self.each.clear();
     }
@@ -143,7 +148,7 @@ impl Log {
         let mut vertex_buffers = [Bound::NONE; VERTICES];
         let n = d.vertex_buffers.len().min(VERTICES);
         vertex_buffers[..n].copy_from_slice(&d.vertex_buffers[..n]);
-        let (constants, uses) = (add(&mut self.bounds, d.constants), add(&mut self.uses, d.uses));
+        let (constants, uses) = (self.constants_of(d.constants, d.told), add(&mut self.uses, d.uses));
         self.calls.push(Call::Draw(self.draws.len() as u32));
         self.draws.push(Drew {
             vertex: d.vertex,
@@ -177,10 +182,21 @@ impl Log {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn dispatch(&mut self, program: &'static Arc<Program>, words: &[u32; 32], constants: &[Bound], uses: &[Uses], groups: [u32; 3], indirect: Option<(&'static Resource, u32)>, batch: u32) {
-        let (constants, uses) = (add(&mut self.bounds, constants), add(&mut self.uses, uses));
+    pub(crate) fn dispatch(&mut self, program: &'static Arc<Program>, words: &[u32; 32], constants: &[Bound], told: &[u32], uses: &[Uses], groups: [u32; 3], indirect: Option<(&'static Resource, u32)>, batch: u32) {
+        let (constants, uses) = (self.constants_of(constants, told), add(&mut self.uses, uses));
         self.calls.push(Call::Dispatch(self.dispatches.len() as u32));
         self.dispatches.push(Dispatched { program, words: *words, constants, uses, groups, indirect, batch });
+    }
+
+    fn constants_of(&mut self, l: &[Bound], told: &[u32]) -> Parts {
+        let p = add(&mut self.bounds, l);
+        self.told.extend_from_slice(&told[..told.len().min(l.len())]);
+        self.told.resize(self.bounds.len(), 0);
+        p
+    }
+    /// The numbers its maker has for its constants.
+    pub fn told(&self, d: &Drew) -> &[u32] {
+        &self.told[d.constants.start as usize..d.constants.end as usize]
     }
 
     /// The targets of a draw.
@@ -234,7 +250,7 @@ impl crate::Recorder {
                 constants.copy_from_slice(&from[..constants.len()]);
                 lists.clear();
                 lists.extend_from_slice(l.uses(d));
-                if !change(c, Again { words: &mut words, constants, uses: lists, viewport: &mut viewport, targets: &mut other }) {
+                if !change(c, Again { words: &mut words, constants, told: l.told(d), uses: lists, viewport: &mut viewport, targets: &mut other }) {
                     return;
                 }
                 self.draw(&Draw {
@@ -253,6 +269,7 @@ impl crate::Recorder {
                     topology: d.topology,
                     words: &words,
                     constants,
+                    told: &[],
                     uses: lists,
                     layout: d.layout.as_ref(),
                     vertex_buffers: &d.vertex_buffers[..d.vertices as usize],
@@ -274,7 +291,7 @@ impl crate::Recorder {
                 constants.copy_from_slice(&from[..constants.len()]);
                 lists.clear();
                 lists.extend_from_slice(&l.uses[d.uses.start as usize..d.uses.end as usize]);
-                if !change(c, Again { words: &mut words, constants, uses: lists, viewport: &mut Viewport::default(), targets: &mut None }) {
+                if !change(c, Again { words: &mut words, constants, told: &l.told[d.constants.start as usize..d.constants.end as usize], uses: lists, viewport: &mut Viewport::default(), targets: &mut None }) {
                     return;
                 }
                 // (Those of one number in the log are of one here, but of none that was recorded before.)
@@ -284,7 +301,7 @@ impl crate::Recorder {
                     }
                     self.beside_each_other(self.again.1);
                 }
-                self.dispatch(d.program, &words, constants, lists, d.groups, d.indirect);
+                self.dispatch(d.program, &words, constants, &[], lists, d.groups, d.indirect);
             }
             Call::Clear { target, color, depth, stencil } => self.clear(target, color, depth, stencil),
             Call::FillBuffer { to, offset, from } => self.fill_buffer(to, offset, from),

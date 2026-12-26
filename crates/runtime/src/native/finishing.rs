@@ -44,6 +44,8 @@ struct Step {
     program: &'static Arc<frame::Program>,
     words: [u32; 32],
     constants: Vec<Bound>,
+    /// The numbers of their copies (`between::State::copied`).
+    copies: Vec<u32>,
     uses: Vec<Uses>,
     groups: [u32; 3],
     indirect: Option<(&'static Resource, u32)>,
@@ -89,13 +91,14 @@ pub fn begins(l: &mut Layer, light: &'static Resource) -> bool {
 }
 
 /// A dispatch while they are held back. `picture`: it is told the numbers for the finished picture.
-pub fn keep(l: &mut Layer, picture: bool, program: &'static Arc<frame::Program>, words: &[u32; 32], constants: &[Bound], uses: &[Uses], groups: [u32; 3], indirect: Option<(&'static Resource, u32)>) {
+#[allow(clippy::too_many_arguments)]
+pub fn keep(l: &mut Layer, picture: bool, program: &'static Arc<frame::Program>, words: &[u32; 32], constants: &[Bound], copies: &[u32], uses: &[Uses], groups: [u32; 3], indirect: Option<(&'static Resource, u32)>) {
     let of_before = std::mem::take(&mut l.finishing.names);
     // (Focus is told them too, but works with memory its lanes share. The step after it is the last before the scene: tone.)
     if picture && program.shader().group_memory == 0 {
         l.finishing.holding = false;
     }
-    l.finishing.held.push(Step { program, words: *words, constants: constants.to_vec(), uses: uses.to_vec(), groups, indirect, of_before });
+    l.finishing.held.push(Step { program, words: *words, constants: constants.to_vec(), copies: copies.to_vec(), uses: uses.to_vec(), groups, indirect, of_before });
 }
 
 /// Something is drawn while they are held back: the frame's own scene has begun without a last step, or part of the finishing is drawn. That stays
@@ -144,6 +147,6 @@ pub fn give(l: &mut Layer) {
                 }
             }
         }
-        l.rec.dispatch(s.program, &s.words, &s.constants, &s.uses, s.groups, s.indirect);
+        l.rec.dispatch(s.program, &s.words, &s.constants, &s.copies, &s.uses, s.groups, s.indirect);
     }
 }

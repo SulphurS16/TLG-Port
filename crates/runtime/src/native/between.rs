@@ -25,11 +25,12 @@
 use super::js;
 use super::layer::Layer;
 use super::patch::{own, rd, wr};
+use super::known::mix;
 use super::things::Shown;
 use super::view::View;
 use super::{device, turn, upscaling};
 use between::{Camera, M4, between, inverse, mul, went, wide};
-use frame::{Again, Bound, BufferDesc, Call, Cpu, Keep, Log, Memory, Piece, Resource, Target, Targets, Uses, ViewKey, bind};
+use frame::{Plain, Again, Bound, BufferDesc, Call, Cpu, Keep, Log, Memory, Piece, Resource, Target, Targets, Uses, ViewKey, bind};
 use gpu::{Access, Format, Load, Pass, Pipeline, PipelineDesc, Region};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -193,6 +194,8 @@ struct Block {
     /// Its numbers, in `State::numbers`.
     from: usize,
     size: usize,
+    /// Of a thing: whether the scene's camera sees it by this (others are seen by another), once it was looked at.
+    by_scene: Option<bool>,
 }
 
 /// A mesh whose corners the card writes: those of the last frame are kept.
@@ -380,16 +383,20 @@ pub struct State {
     aside: bool,
     shade: Shade,
     /// What the shadow maps hold of what stands, by the engine's, and in which frame they were last used.
-    stands: HashMap<u64, (Arc<Resource>, u64)>,
+    stands: HashMap<u64, (Arc<Resource>, u64), Plain>,
     /// Rows that place feathers, this frame's.
-    feathers: HashSet<u64>,
+    feathers: HashSet<u64, Plain>,
     hold: Option<Memory>,
     blocks: Vec<Block>,
     numbers: Vec<f32>,
-    skins: HashMap<u64, Skin>,
-    /// Where the things of the last frame were, those the engine told as standing, by what was drawn; that frame's number.
-    places: HashMap<Mesh, Vec<Row>>,
+    /// By the numbers of the frame's copies of constants: the block each is, from 1 on; 0: it is none that knows anything.
+    copies: Vec<u32>,
+    skins: HashMap<u64, Skin, Plain>,
+    /// The things of the last frame that the engine told as standing, and that frame's number.
+    places: Places,
     placed: u64,
+    /// Room for this frame's.
+    room: Places,
     strays: Vec<M4>,
     /// Of the draw at hand, then of all.
     reading: Vec<Read>,
@@ -398,7 +405,7 @@ pub struct State {
     patches: Vec<Patch>,
     /// Numbers of dispatches in the log that go on from the last frame.
     history: Vec<u32>,
-    own: HashMap<(u64, Kind), Own>,
+    own: HashMap<(u64, Kind), Own, Plain>,
     told: Told,
     spare: Log,
     lists: Vec<Uses>,
@@ -406,6 +413,9 @@ pub struct State {
     last: Option<Instant>,
     each: f64,
 }
+
+/// Numbers of a frame that were told (`Many`), as room for a later one's: they come to a megabyte and more, which took new memory in every frame.
+static SPARE: Mutex<Vec<Vec<f32>>> = Mutex::new(Vec::new());
 
 /// A frame begins to be recorded.
 pub fn frame_begins(l: &mut Layer) {
@@ -421,7 +431,12 @@ pub fn frame_begins(l: &mut Layer) {
     b.shade.maps.clear();
     b.feathers.clear();
     b.blocks.clear();
+    if b.numbers.capacity() == 0 && n > 0 {
+        b.numbers = SPARE.lock().pop().unwrap_or_default();
+    }
     b.numbers.clear();
+    b.copies.clear();
+    b.copies.push(0);
     b.reading.clear();
     b.reads.clear();
     b.moved.clear();
@@ -450,11 +465,25 @@ impl State {
     pub fn ahead(&self) -> u64 {
         self.writing as u64
     }
-    /// A block of constants was copied for the card, its numbers `size` bytes at `from`. Returns its number, from 1 on.
+    /// Constants were copied for the card. Returns the number of the copy, from 1 on, by which the log names it: some programs read a block without its telling names, before or after one that has
+    /// them, and are told the same (the eyes of the armoured ones lost their glow while only the others were).
+    pub fn copied(&mut self) -> u32 {
+        if self.n == 0 {
+            return 0;
+        }
+        self.copies.push(0);
+        self.copies.len() as u32 - 1
+    }
+    /// The block a copy is, from 1 on; 0: none.
+    #[inline]
+    fn block(&self, copy: u32) -> usize {
+        self.copies.get(copy as usize).map_or(0, |n| *n as usize)
+    }
+    /// Copy `copy` is a block that knows something, its numbers `size` bytes at `from`. Returns the block's number, from 1 on.
     ///
     /// # Safety
     /// They can be read.
-    pub unsafe fn told(&mut self, at: Bound, knows: Knows, from: *const u8, size: usize) -> u32 {
+    pub unsafe fn told(&mut self, copy: u32, at: Bound, knows: Knows, from: *const u8, size: usize) -> u32 {
         let (n, first) = (size / 4, self.numbers.len());
         self.numbers.reserve(n);
         // SAFETY: the caller's promise, and room for as many.
@@ -462,8 +491,12 @@ impl State {
             std::ptr::copy_nonoverlapping(from, self.numbers.as_mut_ptr().add(first) as *mut u8, n * 4);
             self.numbers.set_len(first + n);
         }
-        self.blocks.push(Block { at, knows, used: false, stray: None, from: first, size: n });
-        self.blocks.len() as u32
+        self.blocks.push(Block { at, knows, used: false, stray: None, from: first, size: n, by_scene: None });
+        let block = self.blocks.len() as u32;
+        if let Some(c) = self.copies.get_mut(copy as usize).filter(|_| copy != 0) {
+            *c = block;
+        }
+        block
     }
     /// The scene is drawn with block `number`.
     pub fn uses(&mut self, number: u32) {
@@ -509,8 +542,8 @@ impl State {
     fn resolve(&mut self, frame: u64) {
         let reads = std::mem::take(&mut self.reads);
         // Who is who, by the draws that name both.
-        let mut rows: HashMap<u64, (Place, Place)> = HashMap::new();
-        let mut worlds: HashMap<u64, u64> = HashMap::new();
+        let mut rows: HashMap<u64, (Place, Place), Plain> = HashMap::default();
+        let mut worlds: HashMap<u64, u64, Plain> = HashMap::default();
         for l in reads.chunk_by(|a, b| a.draw == b.draw) {
             let find = |slot: u8| l.iter().find(|r| r.slot == slot).map(|r| Place::of(r.shown));
             if let (Some(now), Some(before)) = (find(ROWS), find(OLD_ROWS)) {
@@ -522,8 +555,8 @@ impl State {
                 worlds.insert(world.resource.serial, now.resource.serial);
             }
         }
-        let before_of: HashMap<u64, u64> = rows.iter().map(|(now, (b, _))| (b.resource.serial, *now)).collect();
-        let mut known: HashMap<(u64, Kind), u32> = HashMap::new();
+        let before_of: HashMap<u64, u64, Plain> = rows.iter().map(|(now, (b, _))| (b.resource.serial, *now)).collect();
+        let mut known: HashMap<(u64, Kind), u32, Plain> = HashMap::default();
         let shaded = std::mem::take(&mut self.shade.reads);
         self.shade.patches.clear();
         for (r, shade) in reads.iter().map(|r| (r, false)).chain(shaded.iter().map(|r| (r, true))) {
@@ -626,7 +659,13 @@ fn shadows_mark(l: &mut Layer, far: f64) {
     shade.moving.clear();
     shade.blocks.clear();
     // Which draws move: those that read something that moved, those of things that are elsewhere now.
-    let places: HashMap<(usize, u32), u32, frame::Plain> = b.blocks.iter().enumerate().filter(|(_, k)| k.knows == Knows::Primitive && k.size >= 0x120 / 4).filter(|(_, k)| b.numbers[k.from + 0x50 / 4..k.from + 0x90 / 4] != b.numbers[k.from + 0xe0 / 4..k.from + 0x120 / 4]).map(|(i, k)| (k.at.key(), i as u32)).collect();
+    #[derive(Clone, Copy, PartialEq)]
+    enum Thing {
+        Unknown,
+        Stands,
+        Moves,
+    }
+    let mut things = vec![Thing::Unknown; b.blocks.len() + 1];
     // (A map that is cleared again within the frame serves several lights: it can't be kept.)
     let mut cleared: Vec<*const gpu::View> = Vec::new();
     let mut twice = false;
@@ -643,15 +682,18 @@ fn shadows_mark(l: &mut Layer, far: f64) {
                 while patches.next_if(|p| p.draw <= *d).is_some() {
                     moves = true;
                 }
-                for k in shade.log.constants(&shade.log.draws[*d as usize]) {
-                    let Some(&i) = places.get(&k.key()) else { continue };
-                    let x = &b.numbers[b.blocks[i as usize].from..];
-                    if went(&m4(x, 0xe0), &m4(x, 0x50)) <= far {
-                        moves = true;
-                        if !shade.blocks.contains(&i) {
-                            shade.blocks.push(i);
+                for n in shade.log.told(&shade.log.draws[*d as usize]).iter().map(|c| b.block(*c)).filter(|n| *n != 0) {
+                    let t = &mut things[n];
+                    if *t == Thing::Unknown {
+                        let k = &b.blocks[n - 1];
+                        let x = &b.numbers[k.from..k.from + k.size];
+                        let moved = k.knows == Knows::Primitive && k.size >= 0x120 / 4 && x[0x50 / 4..0x90 / 4] != x[0xe0 / 4..0x120 / 4] && went(&m4(x, 0xe0), &m4(x, 0x50)) <= far;
+                        if moved {
+                            shade.blocks.push(n as u32 - 1);
                         }
+                        *t = if moved { Thing::Moves } else { Thing::Stands };
                     }
+                    moves |= *t == Thing::Moves;
                 }
                 if moves {
                     shade.moving.push(*d);
@@ -670,7 +712,8 @@ fn shadows_mark(l: &mut Layer, far: f64) {
 /// The shadow maps with what stands, kept for all pictures of the frame; what moves is drawn for each (`shadows`). A map with something in it that moves is drawn beside itself, in one of ours.
 fn shadows_stand(l: &mut Layer) {
     let (mut shade, frame) = (std::mem::take(&mut l.between.shade), l.frame);
-    let moving: HashSet<u32> = shade.moving.iter().copied().collect();
+    let mut moving = vec![false; shade.log.draws.len()];
+    shade.moving.iter().for_each(|d| moving[*d as usize] = true);
     shade.stencil = shade.log.draws.iter().any(|d| d.stencil());
     shade.maps.retain(|m| shade.moving.iter().any(|d| shade.log.targets(&shade.log.draws[*d as usize]).depth.is_some_and(|t| std::ptr::eq(t.resource, *m))));
     let mut wrong = None;
@@ -709,7 +752,7 @@ fn shadows_stand(l: &mut Layer) {
     let mut lists = std::mem::take(&mut l.between.lists);
     for c in &shade.log.calls {
         match c {
-            Call::Draw(d) if moving.contains(d) => {}
+            Call::Draw(d) if moving[*d as usize] => {}
             Call::Draw(d) => {
                 let other = shade.log.targets(&shade.log.draws[*d as usize]).depth.as_ref().and_then(&mut ours);
                 l.rec.again(&shade.log, c, &mut lists, &mut |_, a| {
@@ -1081,10 +1124,22 @@ fn check(l: &mut Layer, before: &Camera, now: &Camera) {
     crate::info!("between: {} blocks checked, {} rows off", l.between.blocks.len(), worst.values().filter(|w| !(w.0 <= 1e-3)).count());
 }
 
-/// What is drawn of what: the program, its corners' number in the table, the part of its indices.
-type Mesh = (u32, u32, u32, u32);
 /// A thing's place as the engine tells it.
 type Row = [u32; 16];
+/// Things that stand: a sum of what is drawn (the program, its corners' number in the table, the part of its indices), one of that and the place, the place; and all of the second kind.
+#[derive(Default)]
+struct Places {
+    list: Vec<(u64, u64, Row)>,
+    all: HashSet<u64, Plain>,
+}
+
+/// Whether the scene's camera (`whole`: from the world to its picture) sees the thing a block of constants tells of.
+fn by_scene(k: &mut Block, numbers: &[f32], whole: &M4) -> bool {
+    *k.by_scene.get_or_insert_with(|| {
+        let x = &numbers[k.from..k.from + k.size];
+        close(&m4(x, 0x10), &mul(&m4(x, 0x50), whole))
+    })
+}
 
 /// Finds out where things were that moved though the engine tells them as standing: it doesn't keep the last place of all (stones that break off and fall). A thing that
 /// stands is where one of the same mesh was in the last frame, bit for bit; one that isn't came from the nearest place that nothing has any more.
@@ -1092,43 +1147,54 @@ fn strays(l: &mut Layer, log: &Log, now: &Camera, far: f64) {
     let whole = now.whole();
     let b = &mut l.between;
     b.strays.clear();
-    let by: HashMap<(usize, u32), u32, frame::Plain> = b.blocks.iter().enumerate().filter(|(_, k)| k.knows == Knows::Primitive && k.size >= 0x120 / 4).map(|(i, k)| (k.at.key(), i as u32)).collect();
-    let mut here: HashMap<Mesh, Vec<(Row, u32)>> = HashMap::new();
+    let mut here = std::mem::take(&mut b.room);
+    here.list.clear();
+    here.all.clear();
+    let goes_on = b.placed + 1 == l.frame;
+    // Those that aren't where one was: their number in the list, their block.
+    let mut new: Vec<(u32, u32)> = Vec::new();
     for d in &log.draws {
-        let Some(&i) = log.constants(d).iter().find_map(|c| by.get(&c.key())) else { continue };
-        let k = &b.blocks[i as usize];
+        let thing = |n: &usize| *n != 0 && { let k = &b.blocks[*n - 1]; k.knows == Knows::Primitive && k.size >= 0x120 / 4 };
+        let Some(n) = log.told(d).iter().map(|c| b.block(*c)).find(thing) else { continue };
+        let k = &mut b.blocks[n - 1];
         let x = &b.numbers[k.from..k.from + k.size];
-        if x[0x50 / 4..0x90 / 4] != x[0xe0 / 4..0x120 / 4] || !close(&m4(x, 0x10), &mul(&m4(x, 0x50), &whole)) {
+        if x[0x50 / 4..0x90 / 4] != x[0xe0 / 4..0x120 / 4] || !by_scene(k, &b.numbers, &whole) {
             continue;
         }
         let row: Row = std::array::from_fn(|n| x[0x50 / 4 + n].to_bits());
         let of = d.part();
-        let l = here.entry((d.vertex.serial, d.words[0], of.0, of.1)).or_default();
-        if !l.iter().any(|x| x.1 == i) {
-            l.push((row, i));
+        let mesh = mix(mix(d.vertex.serial as u64, d.words[0] as u64), (of.0 as u64) << 32 | of.1 as u64);
+        let both = row.chunks_exact(2).fold(mesh, |h, r| mix(h, (r[0] as u64) << 32 | r[1] as u64));
+        if !here.all.insert(both) {
+            continue;
         }
+        if goes_on && !b.places.all.contains(&both) {
+            new.push((here.list.len() as u32, n as u32 - 1));
+        }
+        here.list.push((mesh, both, row));
     }
     let wide = |r: &Row| -> M4 { std::array::from_fn(|i| std::array::from_fn(|c| f32::from_bits(r[4 * i + c]) as f64)) };
-    if b.placed + 1 == l.frame {
-        for (mesh, list) in &here {
-            let Some(old) = b.places.get(mesh) else { continue };
-            // (Mostly all of them stand.)
-            let new: Vec<_> = list.iter().filter(|x| !old.contains(&x.0)).collect();
-            if new.is_empty() {
-                continue;
-            }
-            let mut gone: Vec<M4> = old.iter().filter(|o| !list.iter().any(|x| x.0 == **o)).map(wide).collect();
-            for (row, i) in new {
-                let at = wide(row);
-                let Some((n, d)) = gone.iter().map(|g| went(g, &at)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)) else { break };
+    // (Mostly all of them stand.)
+    if !new.is_empty() {
+        let old = &b.places.list;
+        let mut order: Vec<u32> = (0..old.len() as u32).collect();
+        order.sort_unstable_by_key(|i| old[*i as usize].0);
+        new.sort_by_key(|n| here.list[n.0 as usize].0);
+        for same in new.chunk_by(|x, y| here.list[x.0 as usize].0 == here.list[y.0 as usize].0) {
+            let mesh = here.list[same[0].0 as usize].0;
+            let from = order.partition_point(|i| old[*i as usize].0 < mesh);
+            let mut gone: Vec<M4> = order[from..].iter().map(|i| &old[*i as usize]).take_while(|o| o.0 == mesh).filter(|o| !here.all.contains(&o.1)).map(|o| wide(&o.2)).collect();
+            for &(n, i) in same {
+                let at = wide(&here.list[n as usize].2);
+                let Some((g, d)) = gone.iter().map(|g| went(g, &at)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)) else { break };
                 if d <= far {
-                    b.blocks[*i as usize].stray = Some(b.strays.len() as u32);
-                    b.strays.push(gone.swap_remove(n));
+                    b.blocks[i as usize].stray = Some(b.strays.len() as u32);
+                    b.strays.push(gone.swap_remove(g));
                 }
             }
         }
     }
-    b.places = here.into_iter().map(|(k, l)| (k, l.into_iter().map(|x| x.0).collect())).collect();
+    b.room = std::mem::replace(&mut b.places, here);
     b.placed = l.frame;
     COUNTS[6].fetch_add(b.strays.len() as u64, Relaxed);
 }
@@ -1200,23 +1266,21 @@ fn room(of: &mut Option<Arc<Resource>>, size: u32) -> Result<&'static Resource, 
     Ok(unsafe { &*Arc::as_ptr(of.as_ref().expect("just made")) })
 }
 
-/// Where programs find what stands for the engine's constants, by where those lie: for the scene (and for steps that go on from the last frame), for the light.
+/// Where programs find what stands for the engine's constants, by the numbers of their copies (`State::copied`): for the picture, and for steps that go on from the last frame, where that is something else.
 #[derive(Default)]
-struct Anew {
-    scene: HashMap<(usize, u32), (Bound, Option<Bound>), frame::Plain>,
-    light: HashMap<(usize, u32), Bound, frame::Plain>,
-}
+struct Anew(Vec<(Bound, Bound)>);
 impl Anew {
+    fn with(copies: usize) -> Anew {
+        Anew(vec![(Bound::NONE, Bound::NONE); copies])
+    }
     /// Has a call read what stands for its constants.
     fn put(&self, a: &mut Again, goes_on: bool, told: &'static Resource) {
         let mut any = false;
-        for k in a.constants.iter_mut() {
-            let n = match self.light.is_empty() {
-                true => self.scene.get(&k.key()).map(|n| if goes_on { n.1.unwrap_or(n.0) } else { n.0 }),
-                false => self.light.get(&k.key()).copied(),
-            };
-            if let Some(n) = n {
-                *k = n.sized(k.size.min(n.size));
+        for (k, &n) in a.constants.iter_mut().zip(a.told).filter(|x| *x.1 != 0) {
+            let Some(&(is, old)) = self.0.get(n as usize) else { continue };
+            let to = if goes_on && old != Bound::NONE { old } else { is };
+            if to != Bound::NONE {
+                *k = to.sized(k.size.min(to.size));
                 any = true;
             }
         }
@@ -1367,14 +1431,19 @@ fn layout(l: &mut Layer, now: &Camera, far: f64) -> Result<Laid, String> {
     programs()?;
     let align = device().gpu.caps.uniform_align.max(16) as u32;
     let whole = now.whole();
-    let (blocks, numbers) = (std::mem::take(&mut l.between.blocks), std::mem::take(&mut l.between.numbers));
+    let (mut blocks, numbers) = (std::mem::take(&mut l.between.blocks), std::mem::take(&mut l.between.numbers));
     let r = (|| {
-        let (mut scene, mut light) = (Anew::default(), Anew::default());
+        let copies = &l.between.copies;
+        let (mut scene, mut light) = (Anew::with(copies.len()), Anew::with(copies.len()));
+        // (The copy each block is.)
+        let mut copy_of = vec![0usize; blocks.len() + 1];
+        copies.iter().enumerate().filter(|(_, b)| **b != 0).for_each(|(c, b)| copy_of[*b as usize] = c);
         // First what the processor tells.
         let goes_on = !l.between.history.is_empty();
         let (mut mine, mut at) = (Vec::new(), 0u32);
-        let mut spots: Vec<((usize, u32), u32, u32, Option<u32>)> = Vec::new();
-        for k in blocks.iter().filter(|k| k.used && k.knows != Knows::Primitive) {
+        // (The block's number, where its numbers go, how many bytes, where those for steps that go on.)
+        let mut spots: Vec<(usize, u32, u32, Option<u32>)> = Vec::new();
+        for (i, k) in blocks.iter().enumerate().filter(|(_, k)| k.used && k.knows != Knows::Primitive) {
             let size = k.size as u32 * 4;
             let mut also = None;
             for old in [false, true] {
@@ -1384,7 +1453,7 @@ fn layout(l: &mut Layer, now: &Camera, far: f64) -> Result<Laid, String> {
                 if old {
                     also = Some(at);
                 } else {
-                    spots.push((k.at.key(), at, size, None));
+                    spots.push((i + 1, at, size, None));
                 }
                 mine.push(Teller { knows: k.knows, goes_on: old, from: k.from, size: k.size, at });
                 at += size.next_multiple_of(align);
@@ -1395,25 +1464,24 @@ fn layout(l: &mut Layer, now: &Camera, far: f64) -> Result<Laid, String> {
         // Then the things: those of the scene, those that move in the shadows.
         let step = (between::NUMBERS as u32 * 4).next_multiple_of(align);
         let mut things: Vec<(u32, u32, usize, Option<u32>)> = Vec::new();
-        for k in blocks.iter().filter(|k| k.used && k.knows == Knows::Primitive && k.size >= between::NUMBERS) {
-            let x = &numbers[k.from..k.from + between::NUMBERS];
-            let place = m4(x, 0x50);
+        for (i, k) in blocks.iter_mut().enumerate().filter(|(_, k)| k.used && k.knows == Knows::Primitive && k.size >= between::NUMBERS) {
             // (Others are seen by another camera than the scene's.)
-            if !close(&m4(x, 0x10), &mul(&place, &whole)) {
+            if !by_scene(k, &numbers, &whole) {
                 COUNTS[5].fetch_add(1, Relaxed);
                 continue;
             }
-            let was = m4(x, 0xe0);
-            let what = if k.stray.is_some() { between::STRAY } else if was == place || went(&was, &place) > far { between::STANDS } else { 0 };
+            let x = &numbers[k.from..k.from + between::NUMBERS];
+            let stands = x[0x50 / 4..0x90 / 4] == x[0xe0 / 4..0x120 / 4];
+            let what = if k.stray.is_some() { between::STRAY } else if stands || went(&m4(x, 0xe0), &m4(x, 0x50)) > far { between::STANDS } else { 0 };
             things.push((at, what, k.from, k.stray));
-            spots.push((k.at.key(), at, between::NUMBERS as u32 * 4, None));
+            spots.push((i + 1, at, between::NUMBERS as u32 * 4, None));
             at += step;
         }
         let of_scene = spots.len();
         for &i in &l.between.shade.blocks {
             let k = &blocks[i as usize];
             things.push((at, between::LIGHT, k.from, None));
-            spots.push((k.at.key(), at, between::NUMBERS as u32 * 4, None));
+            spots.push((i as usize + 1, at, between::NUMBERS as u32 * 4, None));
             at += step;
         }
         let words = between::THING;
@@ -1421,13 +1489,10 @@ fn layout(l: &mut Layer, now: &Camera, far: f64) -> Result<Laid, String> {
         let table = room(&mut l.between.told.table, (things.len().max(1) * words * 4) as u32)?;
         let moment = room(&mut l.between.told.moment, MOMENT)?;
         let there = told.raw_buffer().ok_or("no buffer")?;
-        for (i, (key, at, size, also)) in spots.into_iter().enumerate() {
+        for (i, (n, at, size, also)) in spots.into_iter().enumerate() {
             let b = |at: u32| Bound::new(there, at, size);
-            if i < of_scene {
-                scene.scene.insert(key, (b(at), also.map(b)));
-            } else {
-                light.light.insert(key, b(at));
-            }
+            let to = if i < of_scene { &mut scene } else { &mut light };
+            to.0[copy_of[n]] = (b(at), also.map_or(Bound::NONE, b));
         }
         if !things.is_empty() {
             let p = l.rec.memory((things.len() * words * 4) as u32, 16).ok_or("no memory for the frame's things")?;
@@ -1532,6 +1597,14 @@ impl Pictures {
     }
 }
 
+impl Drop for Many {
+    fn drop(&mut self) {
+        let mut g = SPARE.lock();
+        if g.len() < 4 {
+            g.push(std::mem::take(&mut self.numbers));
+        }
+    }
+}
 impl Many {
     /// Picture `i` (from 1 on) goes to the card next, to be shown at `at`, `apart` after the one before it where they come evenly: its numbers, and what brings them to where the programs
     /// read them.

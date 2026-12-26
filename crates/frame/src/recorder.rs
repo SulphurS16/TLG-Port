@@ -50,6 +50,8 @@ pub struct Draw<'a> {
     pub words: &'a [u32; 32],
     /// The vertex program's, then the pixel program's, each in the order of its file.
     pub constants: &'a [Bound],
+    /// Numbers its maker has for these, for the log (`Again::told`); 0, or fewer than there are constants: none.
+    pub told: &'a [u32],
     pub uses: &'a [Uses],
     pub layout: Option<&'a Arc<VertexLayout>>,
     pub vertex_buffers: &'a [Bound],
@@ -619,11 +621,12 @@ impl Recorder {
         self.batches
     }
 
-    /// A dispatch, of so many groups or of as many as a buffer says.
-    pub fn dispatch(&mut self, program: &'static Arc<Program>, words: &[u32; 32], constants: &[Bound], uses: &[Uses], groups: [u32; 3], indirect: Option<(&'static Resource, u32)>) {
+    /// A dispatch, of so many groups or of as many as a buffer says. (`told`: as in `Draw`.)
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch(&mut self, program: &'static Arc<Program>, words: &[u32; 32], constants: &[Bound], told: &[u32], uses: &[Uses], groups: [u32; 3], indirect: Option<(&'static Resource, u32)>) {
         let batch = std::mem::take(&mut self.batch);
         if let Some(k) = self.keep {
-            self.log.dispatch(program, words, constants, uses, groups, indirect, batch);
+            self.log.dispatch(program, words, constants, told, uses, groups, indirect, batch);
             if k == Keep::Only {
                 return;
             }
