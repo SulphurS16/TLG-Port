@@ -882,7 +882,9 @@ local function trophy_tick(dt)
   local a = math.min(1, q.t / 0.35, math.max(0, (5.6 - q.t) / 0.6))
   local A = floor(255 * a)
   local w, h = P.ttex.w, P.ttex.h
-  local x, y = 1920 - 64 - w, 52 - (1 - math.min(1, q.t / 0.35)) * 24
+  -- (Moved with the game's own boxes there, as the HUD's settings have it.)
+  local dx, dy = call("hud")
+  local x, y = 1920 - 64 - w + (tonumber(dx) or 0), 52 - (1 - math.min(1, q.t / 0.35)) * 24 + (tonumber(dy) or 0)
   draw_tex("tframe", x, y, w, h, A)
   GUI_SetTexture(P.tex.trophies:GetName())
   GUI_DrawSubTextureEx(x + 16, y + 16, h - 32, h - 32, q.uv[1], q.uv[2], q.uv[3], q.uv[4], A, 255, 255, 255)

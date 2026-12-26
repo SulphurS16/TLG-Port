@@ -328,6 +328,7 @@ fn apply(key: &str, value: &str) {
         "button_prompts" => crate::pc_prompts::changed(),
         "hud_size" => crate::sizes::set_ui_scale(value.parse().unwrap_or(100)),
         "field_of_view" | "camera_distance" => crate::native::lens::set(),
+        "hud_width" | "hud_margin" => crate::sizes::set_hud(),
         "upscaler" => crate::native::upscaling::choose(value),
         // (The mouse's.)
         k if def(k).is_some_and(|d| d.input) => {
@@ -458,6 +459,7 @@ pub fn init() {
     let _ = started();
     crate::pc_menu::know_language();
     crate::sizes::set_ui_scale(get("hud_size").parse().unwrap_or(100));
+    crate::sizes::set_hud();
     crate::pc_here::look();
 }
 

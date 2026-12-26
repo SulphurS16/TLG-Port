@@ -15,6 +15,7 @@ mod finishing;
 pub mod flow;
 pub mod frames;
 pub mod heap;
+pub mod hud;
 mod jobs;
 pub mod js;
 mod known;
@@ -213,7 +214,7 @@ pub fn install(p: &mut crate::patch::Patcher) {
     if let Err(e) = lens::patch(p) {
         log(1, &format!("the field of view stays the game's: {e}"));
     }
-    match patch::install(p, &[lens::table(), region::table(), layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
+    match patch::install(p, &[lens::table(), hud::table(), region::table(), layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
         Ok(n) => {
             log(0, &format!("{n} functions of the game's graphics layer taken over"));
             // (`TLG_JOBS=own`: the threads for jobs as they were, to compare with.)

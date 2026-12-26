@@ -158,7 +158,7 @@ pub const DEFS: &[Def] = &[
     d(Interface, "language", "Language", "The language of menus, subtitles and voices.", Text, "english").start(),
     d(Interface, "hud_size", "Menu and HUD Size", "The size of menus, prompts and subtitles.", Slider(60, 110, 5, " %"), "100"),
     d(Interface, "hud_width", "HUD Width", "Where the HUD sits on wide screens.", Choice(&[("frame", "Centred"), ("full", "Full Width")]), "frame").later(),
-    d(Interface, "hud_margin", "HUD Edge Distance", "How far the HUD stays from the screen's edges.", Slider(0, 10, 2, " %"), "0").later(),
+    d(Interface, "hud_margin", "HUD Edge Distance", "How far the HUD stays from the screen's edges.", Slider(0, 10, 2, " %"), "0"),
     d(Interface, "skip_intro", "Skip Intro Logos", "Starts at the title screen.", Toggle, "off").start(),
     d(Interface, "performance", "Performance Overlay", "Shows the frame rate and more in the corner.", Choice(&[("off", "Off"), ("small", "Small"), ("full", "Full")]), "off"),
 

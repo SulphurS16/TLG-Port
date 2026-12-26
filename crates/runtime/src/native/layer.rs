@@ -1224,6 +1224,9 @@ fn interface(v: gpu::Viewport, s: gpu::Rect, w: f32, h: f32) -> (gpu::Viewport, 
     let at = |x: i32, a: f32, k: f32| (a + x as f32 * k).round() as i32;
     let (x0, y0) = (at(s.x, ax, kx).max(0), at(s.y, ay, ky).max(0));
     let (x1, y1) = (at(s.x + s.width as i32, ax, kx).min(w as i32), at(s.y + s.height as i32, ay, ky).min(h as i32));
+    // (With a HUD as wide as the picture, only what the game cuts off within its own area is cut off at the sides.)
+    let wide = crate::sizes::hud_is_wide();
+    let (x0, x1) = (if wide && s.x <= 0 { 0 } else { x0 }, if wide && s.x + s.width as i32 >= w as i32 { w as i32 } else { x1 });
     (
         gpu::Viewport { x: ax + v.x * kx, y: ay + v.y * ky, width: v.width * kx, height: v.height * ky, ..v },
         gpu::Rect { x: x0, y: y0, width: (x1 - x0).max(0) as u32, height: (y1 - y0).max(0) as u32 },
