@@ -857,11 +857,27 @@ fn startup_failure(details: &str, code: u32) -> ! {
 /// The game's files aren't there or can't be used. Started by itself, the launcher takes over, where the player chooses the folders.
 fn no_files(details: &str) -> ! {
     error!("{details}");
-    let launcher = tlg_config::paths::program(&config::paths().exe_dir, tlg_config::paths::LAUNCHER);
-    if config::dialogs() && std::process::Command::new(&launcher).spawn().is_ok() {
-        fatal_exit(exit::FILES, "the launcher asks for the game's files");
-    }
+    to_launcher(None, "it asks for the game's files");
     startup_failure(details, exit::FILES)
+}
+
+/// Started past the launcher, and something is missing that only it can do: it takes over, and this program ends as one that had nothing to do. Comes back where the launcher started the game or can't be opened.
+fn to_launcher(more: Option<&str>, why: &str) {
+    if !config::dialogs() {
+        return;
+    }
+    let launcher = tlg_config::paths::program(&config::paths().exe_dir, tlg_config::paths::LAUNCHER);
+    // (Before the launcher looks how the last run ended: this one is neither running nor did it fail.)
+    config::note_run("ended");
+    if let Err(e) = std::process::Command::new(&launcher).args(more).spawn() {
+        warn!("{}: {e}", launcher.display());
+        return config::note_run(&format!("running {}", std::process::id()));
+    }
+    info!("the launcher takes over, {why}");
+    log::try_flush();
+    native::last(Duration::from_millis(700));
+    // SAFETY: this program.
+    unsafe { windows_sys::Win32::System::Threading::TerminateProcess(windows_sys::Win32::System::Threading::GetCurrentProcess(), exit::FINE) };
 }
 
 /// PGO training builds (`-Cprofile-generate`, tools/pgo.ps1, which exports
@@ -1091,10 +1107,7 @@ fn main() {
     }
     // (Started past the launcher, and not made ready for this card yet: the launcher does that first and then starts it. Where it can't be opened the game goes on as it is.)
     if config::dialogs() && !native::prepare::is_prepared() {
-        let launcher = tlg_config::paths::program(&config::paths().exe_dir, tlg_config::paths::LAUNCHER);
-        if std::process::Command::new(&launcher).arg("--play").spawn().is_ok() {
-            fatal_exit(exit::FINE, "the launcher prepares the game first");
-        }
+        to_launcher(Some("--play"), "it prepares the game first");
     }
     if !cfg.headless {
         if let Err(e) = native::screen::open(&title) {

@@ -18,7 +18,9 @@
 //! between some and none; a turn past the opened edge was cut off, so that some pictures in a row stood still and the next one jumped (457 of 819 pictures while the owner moved the mouse quickly); and a
 //! camera that moved a little by itself against the first count of the mouse was taken for one that something holds, which held the next pictures too. `tools/native/shake.py` measures it.
 //!
-//! Only the game's own camera is turned, and only while it takes the mouse: the drawn camera has to stand where that one stood after one of its last updates.
+//! Only the player's camera is turned, and only while it takes the mouse: the drawn camera has to stand where that one stood after one of its last updates, and has to be that one (`drawn`). Behind a
+//! scene's own camera it goes on and takes the mouse as well, which nobody sees. (Until 2026-12-27 the scene's was turned by that, up to fifteen degrees, and jumped back with the next frame: a tour's
+//! watch found it where the boy lies on the ground at the beginning of The Nest.)
 
 use super::patch::{own, rd, wr};
 use crate::title_patches;
@@ -51,6 +53,8 @@ pub struct Update {
     yaw: f64,
     /// How much of what the mouse asked for it last took: to the left and to the right, up and down.
     took: [[f64; 2]; 2],
+    /// How far it has come from another camera's place: so much of its turn is in the picture.
+    share: f64,
 }
 
 impl Update {
@@ -68,7 +72,7 @@ impl Update {
     }
     /// How much it is going to take: what its limits leave, and no more than something else that held it left last time.
     fn takes(&self, k: usize, v: f64) -> f64 {
-        self.slower(k, v) * self.took[k][(v < 0.0) as usize]
+        self.slower(k, v) * self.took[k][(v < 0.0) as usize] * self.share
     }
 }
 
@@ -79,6 +83,8 @@ struct Turns {
     asked: [[[f64; 2]; 2]; 2],
     /// Where the last picture had the mouse, and when it is shown.
     shown: Option<(Instant, [f64; 2])>,
+    /// How far the mouse went from the picture before that one to it.
+    went: f64,
     /// The same after each of the last movements.
     past: VecDeque<(Instant, [f64; 2])>,
     /// What the camera was last, by its object; written, but not followed yet.
@@ -89,7 +95,7 @@ struct Turns {
     margins: [[f64; 4]; 2],
     clock: Clock,
 }
-static TURNS: Mutex<Turns> = Mutex::new(Turns { total: [0.0; 2], asked: [[[0.0; 2]; 2]; 2], shown: None, past: VecDeque::new(), written: None, fresh: false, updates: VecDeque::new(), margins: [[0.0; 4]; 2], clock: Clock { ago: 0.0, waits: VecDeque::new(), last: None } });
+static TURNS: Mutex<Turns> = Mutex::new(Turns { total: [0.0; 2], asked: [[[0.0; 2]; 2]; 2], shown: None, went: 0.0, past: VecDeque::new(), written: None, fresh: false, updates: VecDeque::new(), margins: [[0.0; 4]; 2], clock: Clock { ago: 0.0, waits: VecDeque::new(), last: None } });
 
 impl Turns {
     /// All turning asked for until `t`. Of a moment that is still to come (`now` is it): as fast on as in the last fiftieth of a second.
@@ -229,6 +235,21 @@ pub fn asked(left: f32, up: f32, give: impl FnOnce()) {
     }
 }
 
+/// Which of the engine's cameras is drawn is said by who has them all (0: the player's, 3: the one that points with the mirror, 4: a scene's own), with a flag that keeps the player's from being used.
+///
+/// # Safety
+/// `all` is that object.
+unsafe fn drawn(all: u64) -> bool {
+    // SAFETY: the caller's.
+    all != 0 && unsafe { rd::<u32>(all + 0x18c) == 0 && rd::<u32>(all + 0x1138) & 0x400 == 0 }
+}
+
+/// A scene's own camera is drawn: nobody can turn that, on the console neither.
+static SCENE: AtomicBool = AtomicBool::new(false);
+pub fn a_scene() -> bool {
+    SCENE.load(Relaxed)
+}
+
 /// The game's camera has worked out where it stands and looks, and written it where the springs take it from.
 extern "sysv64" fn camera_written(camera: u64) -> u64 {
     let r = own::camera_written()(camera);
@@ -240,8 +261,12 @@ extern "sysv64" fn camera_written(camera: u64) -> u64 {
     // (As the game asks itself at 0x6a58cf before it takes a turn: how fast the player may turn it, a flag that stops him, a time to wait. By whether it took the last turn it was seen only once it had
     // taken one, and the first pictures of every first movement stood still.)
     // SAFETY: as above.
-    let free = p[2] != 0 && unsafe { rd::<f32>(p[2] + 4) != 0.0 && rd::<u32>(camera + 0x2430) & 0x80 == 0 && rd::<f32>(camera + 0x242c) <= 0.0 };
-    let mut u = Update { about: [f(0x23c0), f(0x23c4), f(0x23c8)], taken, free: free && !p.contains(&0), up: f(0x2240), yaw: f(0x2244), took: [[1.0; 2]; 2], ..Default::default() };
+    let (free, comes) = unsafe {
+        let flags = rd::<u32>(camera + 0x2430);
+        (p[2] != 0 && rd::<f32>(p[2] + 4) != 0.0 && flags & 0x80 == 0 && rd::<f32>(camera + 0x242c) <= 0.0 && drawn(to), flags & 8 != 0)
+    };
+    let share = if comes { f(0x2594).clamp(0.0, 1.0) } else { 1.0 };
+    let mut u = Update { about: [f(0x23c0), f(0x23c4), f(0x23c8)], taken, free: free && !p.contains(&0), up: f(0x2240), yaw: f(0x2244), took: [[1.0; 2]; 2], share, ..Default::default() };
     if !p.contains(&0) {
         // SAFETY: as above.
         let g = |p: u64, at: u64| unsafe { rd::<f32>(p + at) } as f64 * PI / 180.0;
@@ -270,8 +295,17 @@ extern "sysv64" fn camera_written(camera: u64) -> u64 {
         });
         if by != [0.0; 2] && to != 0 && ON.load(Relaxed) {
             // SAFETY: what the springs keep, which this thread works on next.
-            unsafe { turn_springs(to, u.about, by) };
+            unsafe { turn_springs(to, u.about, by.map(|b| b * u.share)) };
         }
+    }
+    if LOG.load(Relaxed) {
+        // SAFETY: as above.
+        let (n, which) = unsafe { (|at: u64| rd::<u32>(camera + at), if to != 0 { rd::<u32>(to + 0x18c) } else { 9 }) };
+        crate::info!(
+            "turn: the game's camera: yaw {:.3} up {:.3}, has {}, free {free}, takes {:.2?}, limits {:.2?} soft {:.2}; drawn {} flags {:x} {:x} {:x}, waits {:.3}, comes from another {:.3} ({:.3} of {:.3} s); stands at {:.3?}, about {:.3?}",
+            u.yaw.to_degrees(), u.up.to_degrees(), u.say(), u.took, u.limits.map(f64::to_degrees), u.soft.to_degrees(), which, n(0x2430), n(0x2440), n(0x2200), f(0x242c),
+            f(0x2594), f(0x2598), f(0x259c), [f(0x2370), f(0x2374), f(0x2378)], u.about
+        );
     }
     (t.written, t.fresh) = (Some((camera, u)), true);
     r
@@ -308,8 +342,12 @@ unsafe fn turn_springs(s: u64, about: [f64; 3], by: [f64; 2]) {
 extern "sysv64" fn camera_followed(s: u64) -> u64 {
     TURNS.lock().fresh = false;
     let r = own::camera_followed()(s);
+    // SAFETY: who has all cameras, as above.
+    SCENE.store(unsafe { rd::<u32>(s + 0x18c) } == 4, Relaxed);
     let mut t = TURNS.lock();
     if let Some((_, mut u)) = t.written.filter(|_| t.fresh) {
+        // SAFETY: the same.
+        u.free &= unsafe { drawn(s) };
         // SAFETY: the engine's camera that is drawn with; it has just been given its place.
         u.eye = unsafe { rd::<[f32; 3]>(rd::<u64>(s + 0x98) + 0xf0) }.map(|x| x as f64);
         if t.updates.len() == 16 {
@@ -381,6 +419,7 @@ pub fn late(before: &Update, now: &Update, part: f64, at: Instant, more: u32, ap
         let (least, most) = (now.taken[k] - [r, d][k], now.taken[k] + [l, u][k]);
         evenly(from.map_or(total[k], |f| f[k]), total[k], last[k], more, least, most)
     });
+    t.went = t.shown.map_or(0.0, |s| (has[0] - s.1[0]).hypot(has[1] - s.1[1]));
     t.shown = Some((at, has));
     drop(g);
     *HAD.lock() = Some((clock, has));
@@ -400,8 +439,10 @@ pub fn late(before: &Update, now: &Update, part: f64, at: Instant, more: u32, ap
 /// The engine's shutter is open for a part of a thirtieth of a second, which is right for a stick. A hand turns the view several times as fast, and the whole picture was smeared. So what the mouse turns is
 /// blurred for the time a picture is shown, and never far. (As in other ports, 2026-12-26.)
 pub fn blur(angle: f64, since: Duration, each: Duration, lens: f64) -> f32 {
-    let hand = TURNS.lock().speed().0;
-    blurred(angle / since.as_secs_f64().max(1e-4), hand[0].hypot(hand[1]), super::told::shutter() as f64, each.as_secs_f64(), lens)
+    // (By what it did from that picture to this one, not by how fast it is now: a hand that has just come to rest had the last picture's whole way blurred, until 2026-12-27.)
+    let hand = TURNS.lock().went;
+    let since = since.as_secs_f64().max(1e-4);
+    blurred(angle / since, hand / since, super::told::shutter() as f64, each.as_secs_f64(), lens)
 }
 /// The farthest the turning by mouse blurs, in parts of the picture's width.
 const FAR: f64 = 0.005;
@@ -438,7 +479,7 @@ mod tests {
     #[test]
     fn a_picture_gets_what_its_frames_have_not() {
         let d = PI / 180.0;
-        let u = |taken: f64| Update { taken: [taken, 0.0], free: true, limits: [-60.0 * d, 60.0 * d], soft: 5.0 * d, took: [[1.0; 2]; 2], ..Default::default() };
+        let u = |taken: f64| Update { taken: [taken, 0.0], free: true, limits: [-60.0 * d, 60.0 * d], soft: 5.0 * d, took: [[1.0; 2]; 2], share: 1.0, ..Default::default() };
         TURNS.lock().margins = [[10.0 * d; 4]; 2];
         TURNS.lock().total = [30.0 * d, 0.0];
         // The frame before had 10 degrees of the mouse in it, this one 20; the mouse is at 30.

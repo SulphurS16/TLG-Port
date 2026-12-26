@@ -583,6 +583,10 @@ pub fn add_camera_turn(yaw: f32, pitch: f32) -> bool {
     if yaw == 0.0 && pitch == 0.0 {
         return true;
     }
+    // (A scene has its own camera now, and the player's goes on behind it: turned meanwhile, it would look somewhere else as the scene ends.)
+    if crate::native::turn::a_scene() {
+        return false;
+    }
     // (One with the count of all turning: whoever holds the two against each other finds both changed or neither.)
     crate::native::turn::asked(yaw, pitch, || {
         for (o, v) in [(0, pitch), (4, yaw)] {
