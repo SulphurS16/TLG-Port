@@ -6,10 +6,10 @@
 use super::js::{Compute, Dimension, Graphics, Obj, Slots};
 use super::patch::{inside, own, rd, within, wr};
 use super::known::{self, Few, Input, Known, Table};
-use super::things::{self, Coded, Held, Shown, What};
+use super::things::{self, Coded, Held, Shown, Sums, What};
 use crate::hle::libs::videoout;
-use super::{between, finishing, flow, frames, js, look, told, upscaling, usable};
-use frame::{Bound, Draw, Keep, Program, Recorder, Resource, Targets, Uses, VERTICES, bind};
+use super::{between, device, finishing, flow, frames, js, look, told, upscaling, usable};
+use frame::{Bound, BufferDesc, Cpu, Draw, Keep, Program, Recorder, Resource, Targets, Uses, VERTICES, bind};
 use gpu::{Format, Region, View};
 use parking_lot::Mutex;
 use shaders::{EntryKind, FIXED_SAMPLERS, region};
@@ -120,8 +120,21 @@ pub struct Layer {
     pub upscaling: upscaling::State,
     pub finishing: finishing::State,
     pub between: between::State,
-    /// The dispatch at hand is one the engine waits for at once (only its line says so: ours come in order by what they touch).
+    /// The dispatch at hand is one the engine waits for at once.
     waits: bool,
+    /// The number of what it does without a wait in between: that needs no order for what it writes (`Recorder::beside_each_other`). What one writes and another reads is always in order by itself.
+    batch: u32,
+    sums: OwnSums,
+}
+
+/// Buffers of ours in place of the one the engine adds its cloth's normals up in (`Layer::own_sums`).
+#[derive(Default)]
+struct OwnSums {
+    /// By their size: all there are, and how many the frame has taken.
+    l: HashMap<u32, (Vec<Arc<Resource>>, usize)>,
+    frame: u64,
+    /// The engine's, and what stands for it now.
+    now: Option<(&'static Resource, &'static Resource)>,
 }
 
 /// A buffer of constants as it is now (`Layer::constant`), by the number of ours for it. The engine has one for nearly each thing it draws, some thousands in a frame.
@@ -218,6 +231,8 @@ pub fn begin(lane: usize, rec: Recorder) {
         finishing: Default::default(),
         between: Default::default(),
         waits: false,
+        batch: 1,
+        sums: Default::default(),
     });
 }
 
@@ -866,7 +881,10 @@ impl Layer {
             }
         }
         let p = self.gather(&s, coded)?;
-        if coded.part.apart {
+        if let Some(x) = coded.sums {
+            self.own_sums(&s, x, p, groups[0])?;
+        }
+        if coded.part.apart || coded.sums == Some(Sums::Adds) {
             self.uses.iter_mut().for_each(|u| u.apart = u.writes);
         }
         for u in self.uses.iter().filter(|u| u.writes) {
@@ -890,6 +908,7 @@ impl Layer {
         if self.between.on() && !self.between.writing() && self.between.shaded(&self.uses) {
             between::shadows_now(self);
         }
+        self.rec.beside_each_other(self.batch);
         self.rec.dispatch(p, &self.words, &self.constants, &self.uses, groups, indirect);
         if self.between.on() {
             if coded.part.feathers {
@@ -908,6 +927,39 @@ impl Layer {
                 self.between.goes_on(n);
             }
         }
+        Ok(())
+    }
+
+    /// The engine works out the normals of its cloth mesh by mesh: it clears one buffer, adds up in it, and writes what comes out. All meshes use the same one, so each had to wait for the last:
+    /// three steps for each of a dozen and more, 0.2 ms of the card's time in which it did next to nothing. Each gets a buffer of its own here, and they go side by side.
+    fn own_sums(&mut self, s: &Slots, what: Sums, p: &'static Arc<Program>, groups: u32) -> Result<(), String> {
+        let (at, slot) = if what == Sums::Ends { (s.resources, 0) } else { (s.writable, 0) };
+        let v = shown(at, slot)?;
+        let engine = v.resource();
+        if what == Sums::Begins {
+            if self.sums.frame != self.frame {
+                self.sums.l.values_mut().for_each(|l| l.1 = 0);
+                self.sums.frame = self.frame;
+            }
+            let size = (groups * 64 * 12).next_power_of_two().max(1 << 16);
+            let whole = engine.buffer.is_some_and(|b| v.bytes == (0, b.size)) && groups > 0;
+            let l = self.sums.l.entry(size).or_default();
+            if whole && l.1 == l.0.len() {
+                l.0.push(device().buffer(BufferDesc { size, bind: bind::UNORDERED | bind::SHADER, stride: 0, cpu: Cpu::Nothing }, None, None)?);
+            }
+            // SAFETY: they are never let go.
+            self.sums.now = whole.then(|| (engine, unsafe { &*Arc::as_ptr(&l.0[l.1]) }));
+            l.1 += whole as usize;
+        }
+        let Some((_, ours)) = self.sums.now.filter(|n| std::ptr::eq(n.0, engine)) else { return Ok(()) };
+        let kind = if what == Sums::Ends { EntryKind::Buffer } else { EntryKind::RwBuffer };
+        let shader = p.shader();
+        let i = shader.table.iter().position(|e| e.kind == kind && e.slot == slot).ok_or("a sum in no slot")?;
+        let n = ours.words(device().gpu, 0, ours.buffer.map_or(0, |b| b.size as u64))?;
+        let w = &mut self.words[region(shader.stage).word as usize + i / 2];
+        *w = if i % 2 == 0 { *w & 0xFFFF_0000 | n } else { *w & 0xFFFF | n << 16 };
+        self.uses.retain(|u| !std::ptr::eq(u.resource, engine));
+        self.uses.push(Uses { resource: ours, mip: 0, mips: 1, writes: what != Sums::Ends, apart: false });
         Ok(())
     }
 
@@ -1427,7 +1479,11 @@ fn dispatched(lane: usize, s: Slots, program: Option<Obj>, groups: [u32; 3], ind
     if indirect.is_some() || groups[0] != 0 {
         record_in(lane, "a dispatch", |l| {
             l.waits = waits;
-            l.dispatch(s, program, groups, indirect)
+            let r = l.dispatch(s, program, groups, indirect);
+            if waits {
+                l.batch = l.rec.new_batch();
+            }
+            r
         });
         noted(s, program);
     }
@@ -1723,14 +1779,36 @@ extern "sysv64" fn set_up_view(view: u64) -> u64 {
     r
 }
 
-// What only orders the PS4's work, or brings its targets out of their packed form: ours come in order by what they touch.
-extern "sysv64" fn decompress(_c: u64, _view: u64) {}
-extern "sysv64" fn flush(_c: u64, _what: u32) {}
-extern "sysv64" fn wait_work(_c: u64) {}
-extern "sysv64" fn async_wait_work(_c: u64) {}
-extern "sysv64" fn wait_resource(_c: u64, _o: u64) {}
-extern "sysv64" fn wait_fence(_c: u64, _fence: u64) {}
-extern "sysv64" fn async_wait_fence(_c: u64, _fence: u64) {}
+// What only orders the PS4's work, or brings its targets out of their packed form: ours come in order by what they touch, but for what is written by several without a wait in between (`Layer::batch`).
+/// The engine waits for the work it has started so far.
+fn waited(lane: usize, what: impl FnOnce() -> String) {
+    record_in(lane, "a wait", |l| {
+        l.batch = l.rec.new_batch();
+        l.note(|_| what());
+        Ok(())
+    });
+}
+extern "sysv64" fn decompress(_c: u64, view: u64) {
+    waited(0, || format!("waits: decompress {view:x}"));
+}
+extern "sysv64" fn flush(_c: u64, what: u32) {
+    waited(0, || format!("waits: flush {what:x}"));
+}
+extern "sysv64" fn wait_work(_c: u64) {
+    waited(0, || "waits: work".into());
+}
+extern "sysv64" fn async_wait_work(c: u64) {
+    waited(lane(c), || "waits: async work".into());
+}
+extern "sysv64" fn wait_resource(_c: u64, o: u64) {
+    waited(0, || format!("waits: resource {:x}", js::memory(Obj(o))));
+}
+extern "sysv64" fn wait_fence(_c: u64, fence: u64) {
+    waited(0, || format!("waits: fence {fence:x}"));
+}
+extern "sysv64" fn async_wait_fence(c: u64, fence: u64) {
+    waited(lane(c), || format!("waits: async fence {fence:x}"));
+}
 
 /// The engine hands its frame over.
 extern "sysv64" fn present(renderer: u64, scene: u64) {

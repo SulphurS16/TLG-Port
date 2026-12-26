@@ -198,10 +198,15 @@ fn compute(tr: &mut T) {
         tr.at_most(v, threads[k as usize] - 1);
         tr.set_v_anyway(k, v);
     }
-    let group = tr.built_in(BuiltIn::WorkgroupId);
     let mut s = rsrc2 >> 1 & 31;
     for k in (0..3).filter(|k| rsrc2 >> (7 + k) & 1 != 0) {
-        let v = tr.part(tr.t.u, group, k);
+        let v = match tr.memory.local {
+            Some(x) => if k == 0 { x } else { tr.u(0) },
+            None => {
+                let group = tr.built_in(BuiltIn::WorkgroupId);
+                tr.part(tr.t.u, group, k)
+            }
+        };
         tr.set_s(s, v);
         s += 1;
     }

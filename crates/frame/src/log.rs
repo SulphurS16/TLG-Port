@@ -59,6 +59,9 @@ impl Drew {
     pub fn part(&self) -> (u32, u32) {
         (self.first, self.count)
     }
+    pub fn stencil(&self) -> bool {
+        self.raster.stencil
+    }
 }
 
 pub struct Dispatched {
@@ -68,6 +71,7 @@ pub struct Dispatched {
     uses: Parts,
     groups: [u32; 3],
     indirect: Option<(&'static Resource, u32)>,
+    batch: u32,
 }
 
 pub enum Call {
@@ -109,6 +113,8 @@ pub struct Again<'a> {
     pub uses: &'a mut Vec<Uses>,
     /// Of a draw.
     pub viewport: &'a mut Viewport,
+    /// Of a draw: other targets than its own, with their name (`Draw::targets_name`).
+    pub targets: &'a mut Option<(Targets, u64)>,
 }
 
 impl Log {
@@ -170,10 +176,11 @@ impl Log {
         });
     }
 
-    pub(crate) fn dispatch(&mut self, program: &'static Arc<Program>, words: &[u32; 32], constants: &[Bound], uses: &[Uses], groups: [u32; 3], indirect: Option<(&'static Resource, u32)>) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dispatch(&mut self, program: &'static Arc<Program>, words: &[u32; 32], constants: &[Bound], uses: &[Uses], groups: [u32; 3], indirect: Option<(&'static Resource, u32)>, batch: u32) {
         let (constants, uses) = (add(&mut self.bounds, constants), add(&mut self.uses, uses));
         self.calls.push(Call::Dispatch(self.dispatches.len() as u32));
-        self.dispatches.push(Dispatched { program, words: *words, constants, uses, groups, indirect });
+        self.dispatches.push(Dispatched { program, words: *words, constants, uses, groups, indirect, batch });
     }
 
     /// The targets of a draw.
@@ -221,20 +228,20 @@ impl crate::Recorder {
         match *c {
             Call::Draw(n) => {
                 let d = &l.draws[n as usize];
-                let (mut words, mut viewport) = (d.words, d.viewport);
+                let (mut words, mut viewport, mut other) = (d.words, d.viewport, None);
                 let from = &l.bounds[d.constants.start as usize..d.constants.end as usize];
                 let constants = &mut constants[..from.len().min(CONSTANTS)];
                 constants.copy_from_slice(&from[..constants.len()]);
                 lists.clear();
                 lists.extend_from_slice(l.uses(d));
-                if !change(c, Again { words: &mut words, constants, uses: lists, viewport: &mut viewport }) {
+                if !change(c, Again { words: &mut words, constants, uses: lists, viewport: &mut viewport, targets: &mut other }) {
                     return;
                 }
                 self.draw(&Draw {
                     vertex: d.vertex,
                     pixel: d.pixel,
-                    targets: l.targets(d),
-                    targets_name: d.targets_name,
+                    targets: other.as_ref().map_or_else(|| l.targets(d), |t| &t.0),
+                    targets_name: other.as_ref().map_or(d.targets_name, |t| t.1),
                     blend_name: d.blend_name,
                     blend: &l.blends[d.blend as usize].1,
                     blend_constants: d.blend_constants,
@@ -267,8 +274,15 @@ impl crate::Recorder {
                 constants.copy_from_slice(&from[..constants.len()]);
                 lists.clear();
                 lists.extend_from_slice(&l.uses[d.uses.start as usize..d.uses.end as usize]);
-                if !change(c, Again { words: &mut words, constants, uses: lists, viewport: &mut Viewport::default() }) {
+                if !change(c, Again { words: &mut words, constants, uses: lists, viewport: &mut Viewport::default(), targets: &mut None }) {
                     return;
+                }
+                // (Those of one number in the log are of one here, but of none that was recorded before.)
+                if d.batch != 0 {
+                    if self.again.0 != d.batch {
+                        self.again = (d.batch, self.new_batch());
+                    }
+                    self.beside_each_other(self.again.1);
                 }
                 self.dispatch(d.program, &words, constants, lists, d.groups, d.indirect);
             }

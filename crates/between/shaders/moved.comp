@@ -1,0 +1,84 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+#include "moment.glsl"
+// What moved, for another moment: between where it was a frame before and where it is. All pieces of a frame are one run: a table says for each group of 64 elements whose they are,
+// and what is to be done with each piece. (Some hundred pieces, each started by itself, took the card 0.4 to 0.5 ms for each picture: mostly to begin and to end them.) Four kinds:
+// 0, corners of a mesh, eight words: where (three numbers), two directions packed in bytes with a sign (words 3 and 5, their last byte a hand), three words that go from one
+// thing to another (which picture of a leaf it shows): those of the frame before, up to this frame's own moment.
+// 1, rows of numbers, eight words: twice four, each on its way for itself (what leaves, grass and feathers are placed by).
+// 2, particles, 28 words: where each is, where it was a frame before (its streak: that stays as long as it is), the rest as it is. They know both themselves.
+// 3, eight words as they are: this frame's, kept for the next.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Constants {
+    uint moment;    // the buffer of the moment's numbers
+    uint table;     // that of the table: two groups' pieces in each word, then the pieces
+    uint pieces;    // the word its pieces begin at
+    uint first;     // the first group of this run
+};
+// A piece is eight words: the buffers with what was, what is and what is to be, how many elements and (from bit 30) their kind, PART for the picture itself or OLD for the one before it, its first
+// group, and for rows that are wanted for both the buffer of those for the picture before (else NONE). A group is one piece's: the numbers of its buffers are the same for all of it.
+const uint NONE = 0xFFFFFFFFu;
+layout(set = 0, binding = 3, std430) buffer Rows { uvec4 r[]; } rows[];
+
+uint direction(uint a, uint b, float part) {
+    vec3 v = mix(unpackSnorm4x8(a).xyz, unpackSnorm4x8(b).xyz, part);
+    float l = dot(v, v);
+    if (a == b || l < 1e-4) return b;
+    return packSnorm4x8(vec4(v * inversesqrt(l), 0.0)) & 0x00FFFFFFu | b & 0xFF000000u;
+}
+// No number, or too far: as it is now.
+vec4 on_the_way(vec4 a, vec4 b, float part, float most) {
+    vec4 d = b - a;
+    return dot(d, d) <= most ? a + d * part : b;
+}
+void main() {
+    uint group = first + gl_WorkGroupID.x;
+    uint piece = pieces + 8 * (buffers[table].w[group >> 1] >> 16 * (group & 1) & 0xFFFFu);
+    uint before = buffers[table].w[piece], now = buffers[table].w[piece + 1], to = buffers[table].w[piece + 2], count = buffers[table].w[piece + 3];
+    uint kind = count >> 30, i = (group - buffers[table].w[piece + 5]) * 64 + gl_LocalInvocationIndex;
+    if (i >= (count & 0x3FFFFFFFu)) return;
+    float part = kind == 3 ? 1.0 : uintBitsToFloat(buffers[moment].w[buffers[table].w[piece + 4]]), most = uintBitsToFloat(buffers[moment].w[FAR]);
+    if (kind == 2) {
+        i *= 7;
+        uvec4 x = rows[now].r[i], y = rows[now].r[i + 1];
+        vec3 b = uintBitsToFloat(x.xyz), a = uintBitsToFloat(uvec3(x.w, y.xy)), d = b - a;
+        if (part != 1.0 && dot(d, d) <= most) {
+            uvec3 is = floatBitsToUint(a + d * part), was = floatBitsToUint(a - d * (1.0 - part));
+            x = uvec4(is, was.x);
+            y.xy = was.yz;
+        }
+        rows[to].r[i] = x;
+        rows[to].r[i + 1] = y;
+        for (uint k = 2; k < 7; k++) rows[to].r[i + k] = rows[now].r[i + k];
+        return;
+    }
+    i *= 2;
+    uvec4 x = rows[now].r[i], y = rows[now].r[i + 1];
+    uint other = buffers[table].w[piece + 6];
+    if (other != NONE) {
+        // (Read once for both.)
+        vec4 a = uintBitsToFloat(rows[before].r[i]), c = uintBitsToFloat(rows[before].r[i + 1]), b = uintBitsToFloat(x), d = uintBitsToFloat(y);
+        float old = uintBitsToFloat(buffers[moment].w[OLD]);
+        rows[other].r[i] = floatBitsToUint(on_the_way(a, b, old, most));
+        rows[other].r[i + 1] = floatBitsToUint(on_the_way(c, d, old, most));
+        rows[to].r[i] = part == 1.0 ? x : floatBitsToUint(on_the_way(a, b, part, most));
+        rows[to].r[i + 1] = part == 1.0 ? y : floatBitsToUint(on_the_way(c, d, part, most));
+        return;
+    }
+    if (part != 1.0) {
+        uvec4 a = rows[before].r[i], c = rows[before].r[i + 1];
+        if (kind == 1) {
+            x = floatBitsToUint(on_the_way(uintBitsToFloat(a), uintBitsToFloat(x), part, most));
+            y = floatBitsToUint(on_the_way(uintBitsToFloat(c), uintBitsToFloat(y), part, most));
+        } else {
+            vec3 was = uintBitsToFloat(a.xyz), d = uintBitsToFloat(x.xyz) - was;
+            if (dot(d, d) <= most) {
+                x = uvec4(floatBitsToUint(was + d * part), direction(a.w, x.w, part));
+                y = uvec4(c.x, direction(c.y, y.y, part), c.zw);
+            }
+        }
+    }
+    rows[to].r[i] = x;
+    rows[to].r[i + 1] = y;
+}

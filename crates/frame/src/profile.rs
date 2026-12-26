@@ -120,6 +120,7 @@ impl Device {
             return None;
         }
         let rows = std::mem::take(&mut p.rows);
+        let most = if p.fine { 4000 } else { 60 };
         *p = Profile::default();
         drop(g);
         let mut out = Vec::new();
@@ -146,7 +147,7 @@ impl Device {
                 names.sort();
                 out.push(format!("  not in most runs: {}", names.iter().take(12).cloned().collect::<Vec<_>>().join("; ")));
             }
-            out.extend(l.iter().take(60).map(|x| format!("  {:.3} ({:.3}) {} draws: {}{}", x.2, x.3, x.5, x.1, if x.0 > 1 { format!(" #{}", x.0) } else { String::new() })));
+            out.extend(l.iter().take(most).map(|x| format!("  {:.3} ({:.3}) {} draws: {}{}", x.2, x.3, x.5, x.1, if x.0 > 1 { format!(" #{}", x.0) } else { String::new() })));
         }
         Some(out)
     }

@@ -55,11 +55,26 @@ type Lib = vk::GraphicsPipelineLibraryFlagsEXT;
 
 /// Uniform buffers pushed with each draw.
 pub(crate) const CONSTANTS: u32 = 32;
+/// The first of them and of the words are the vertex program's, the rest the pixel program's; a compute program has all.
+pub const VERTEX_CONSTANTS: u32 = 12;
+pub const VERTEX_WORDS: u32 = 10;
+pub(crate) const WORDS: u32 = 32;
 
-pub(crate) fn constants_layout(dev: &ash::Device) -> Result<vk::DescriptorSetLayout, String> {
-    let b: Vec<_> = (0..CONSTANTS).map(|i| vk::DescriptorSetLayoutBinding::default().binding(i).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::ALL)).collect();
+/// The layout of all pipelines that draw, or that compute: the table, the uniform buffers, the words. Each stage is given only what is its own: the device binds a buffer once for each stage that may
+/// read it, and there are thousands of draws in a picture.
+pub(crate) fn layout(dev: &ash::Device, table: vk::DescriptorSetLayout, compute: bool) -> Result<vk::PipelineLayout, String> {
+    use vk::ShaderStageFlags as S;
+    let of = |first: bool| if compute { S::COMPUTE } else if first { S::VERTEX } else { S::FRAGMENT };
+    let b: Vec<_> = (0..CONSTANTS).map(|i| vk::DescriptorSetLayoutBinding::default().binding(i).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).descriptor_count(1).stage_flags(of(i < VERTEX_CONSTANTS))).collect();
+    let words = [
+        vk::PushConstantRange::default().stage_flags(of(true)).size(if compute { WORDS * 4 } else { VERTEX_WORDS * 4 }),
+        vk::PushConstantRange::default().stage_flags(of(false)).offset(VERTEX_WORDS * 4).size((WORDS - VERTEX_WORDS) * 4),
+    ];
     // SAFETY: plain object creation.
-    err("constants layout", unsafe { dev.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR).bindings(&b), None) })
+    unsafe {
+        let set = err("constants layout", dev.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().flags(vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR).bindings(&b), None))?;
+        err("pipeline layout", dev.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&[table, set]).push_constant_ranges(&words[..2 - compute as usize]), None))
+    }
 }
 
 fn factor(f: u8) -> vk::BlendFactor {
@@ -136,7 +151,7 @@ impl Gpu {
         if lanes != 0 && self.caps.lanes.0 != self.caps.lanes.1 && (self.caps.lanes.0..=self.caps.lanes.1).contains(&lanes) {
             stage = stage.push_next(&mut size);
         }
-        let info = [vk::ComputePipelineCreateInfo::default().stage(stage).layout(self.layout)];
+        let info = [vk::ComputePipelineCreateInfo::default().stage(stage).layout(self.layouts[1])];
         // SAFETY: plain object creation.
         let p = unsafe { self.dev.create_compute_pipelines(self.cache, &info, None) }.map_err(|e| format!("compute pipeline: {}", e.1))?;
         Ok(Pipeline { gpu: self, raw: p[0], compute: true, parts: vec![] })
@@ -169,7 +184,7 @@ impl Gpu {
         let raw = parts.each_ref().map(|p| p.raw);
         let mut l = vk::PipelineLibraryCreateInfoKHR::default().libraries(&raw);
         let flags = if best { vk::PipelineCreateFlags::LINK_TIME_OPTIMIZATION_EXT } else { vk::PipelineCreateFlags::empty() };
-        let info = [vk::GraphicsPipelineCreateInfo::default().flags(flags).layout(self.layout).push_next(&mut l)];
+        let info = [vk::GraphicsPipelineCreateInfo::default().flags(flags).layout(self.layouts[0]).push_next(&mut l)];
         // SAFETY: plain object creation.
         let p = unsafe { self.dev.create_graphics_pipelines(self.cache, &info, None) }.map_err(|e| format!("joined pipeline: {}", e.1))?;
         Ok(Pipeline { gpu: self, raw: p[0], compute: false, parts: parts.into() })
@@ -253,7 +268,7 @@ impl Gpu {
             .depth_stencil_state(&ds)
             .color_blend_state(&cb)
             .dynamic_state(&dy)
-            .layout(self.layout)
+            .layout(self.layouts[0])
             .push_next(&mut ri);
         if part.is_some() {
             info = info.flags(vk::PipelineCreateFlags::LIBRARY_KHR | vk::PipelineCreateFlags::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT).push_next(&mut lib);

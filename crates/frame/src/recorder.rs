@@ -135,6 +135,10 @@ pub struct Recorder {
     said: HashMap<String, u32>,
     pub(crate) log: Log,
     pub(crate) keep: Option<Keep>,
+    /// Of the next dispatch, and the last one given out; that of the log's last dispatch that was recorded again, and what it is now.
+    batch: u32,
+    batches: u32,
+    pub(crate) again: (u32, u32),
     /// Names for whatever follows are wanted, for frame debuggers and traces.
     pub named: bool,
 }
@@ -165,6 +169,9 @@ impl Recorder {
             said: HashMap::new(),
             log: Log::default(),
             keep: None,
+            batch: 0,
+            batches: 0,
+            again: (0, 0),
             named: false,
         };
         r.tape.order.begin(1);
@@ -207,6 +214,9 @@ impl Recorder {
         self.flush_clears(None);
         self.end_pass();
         let base = self.tape.order.end();
+        if !self.ptr.is_null() {
+            self.tape.spare = (self.chunk, self.at, self.end);
+        }
         let t = std::mem::replace(&mut self.tape, self.dev.tape());
         self.tape.order.begin(base);
         (self.tape.order.lane, self.tape.beside) = (t.order.lane, t.beside);
@@ -357,7 +367,7 @@ impl Recorder {
                 done.depth = Some((x.view, dep, ste, depth));
                 depth
             };
-            self.tape.order.in_pass(&Touch { resource: x.resource, mip: x.mip, mips: 1, to: to.into() });
+            self.tape.order.in_pass(&Touch { resource: x.resource, mip: x.mip, mips: 1, to: to.into(), batch: 0 });
         }
         if w == u32::MAX {
             let v = viewport.copied().unwrap_or_default();
@@ -394,10 +404,10 @@ impl Recorder {
         l.clear();
         for u in d.uses {
             let to = if u.writes { Use::new(Access::Storage, stages::VERTEX | stages::PIXEL) } else { u.resource.read_access().into() };
-            l.push(Touch { resource: u.resource, mip: u.mip, mips: u.mips, to });
+            l.push(Touch { resource: u.resource, mip: u.mip, mips: u.mips, to, batch: 0 });
         }
         if let Some((b, _)) = d.indirect {
-            l.push(Touch { resource: b, mip: 0, mips: 1, to: Access::Indirect.into() });
+            l.push(Touch { resource: b, mip: 0, mips: 1, to: Access::Indirect.into(), batch: 0 });
         }
         let of_depth = |t: &Touch| d.targets.depth.is_some_and(|x| std::ptr::eq(x.resource, t.resource));
         // (Reading the depth whose stencil the pass writes is part of how that pass has it.)
@@ -598,10 +608,22 @@ impl Recorder {
         }
     }
 
+    /// The next dispatch needs no order with the others of this number (`batch`) where they write the same things: they write other places of it, or what they add up comes out the same in any
+    /// order. (An engine that puts its waits itself says so by not waiting between them.) What one writes and another reads stays in order.
+    pub fn beside_each_other(&mut self, batch: u32) {
+        self.batch = batch;
+    }
+    /// A number for that which nothing recorded so far has.
+    pub fn new_batch(&mut self) -> u32 {
+        self.batches = self.batches.wrapping_add(1).max(1);
+        self.batches
+    }
+
     /// A dispatch, of so many groups or of as many as a buffer says.
     pub fn dispatch(&mut self, program: &'static Arc<Program>, words: &[u32; 32], constants: &[Bound], uses: &[Uses], groups: [u32; 3], indirect: Option<(&'static Resource, u32)>) {
+        let batch = std::mem::take(&mut self.batch);
         if let Some(k) = self.keep {
-            self.log.dispatch(program, words, constants, uses, groups, indirect);
+            self.log.dispatch(program, words, constants, uses, groups, indirect, batch);
             if k == Keep::Only {
                 return;
             }
@@ -621,15 +643,15 @@ impl Recorder {
                 // (Read and written by one program: written.)
                 Some(t) if t.to != to => {
                     let (a, b) = (t.mip.min(u.mip), (t.mip + t.mips).max(u.mip + u.mips));
-                    *t = Touch { resource: u.resource, mip: a, mips: b - a, to: Use::new(Access::Storage, stages::COMPUTE) };
+                    *t = Touch { resource: u.resource, mip: a, mips: b - a, to: Use::new(Access::Storage, stages::COMPUTE), batch };
                 }
                 Some(_) => {}
-                None => l.push(Touch { resource: u.resource, mip: u.mip, mips: u.mips, to }),
+                None => l.push(Touch { resource: u.resource, mip: u.mip, mips: u.mips, to, batch: if u.writes { batch } else { 0 } }),
             }
         }
         let mut at = Bound::NONE;
         if let Some((b, o)) = indirect {
-            l.push(Touch { resource: b, mip: 0, mips: 1, to: Access::Indirect.into() });
+            l.push(Touch { resource: b, mip: 0, mips: 1, to: Access::Indirect.into(), batch: 0 });
             at = Bound::new(b.raw_buffer().expect("a buffer"), o, 12);
         }
         let (n, bounds) = (self.tape.dispatches.len() as u32, self.tape.bounds.len() as u32);
@@ -846,10 +868,10 @@ impl Recorder {
 }
 
 fn whole(r: &'static Resource, a: Access) -> Touch {
-    Touch { resource: r, mip: 0, mips: r.mips() as u16, to: a.into() }
+    Touch { resource: r, mip: 0, mips: r.mips() as u16, to: a.into(), batch: 0 }
 }
 fn level(r: &'static Resource, mip: u32, a: Access) -> Touch {
-    Touch { resource: r, mip: mip as u16, mips: 1, to: a.into() }
+    Touch { resource: r, mip: mip as u16, mips: 1, to: a.into(), batch: 0 }
 }
 
 /// The number of a thing in its list, where it is put if it is new.

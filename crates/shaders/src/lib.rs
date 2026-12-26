@@ -10,7 +10,7 @@
 //! * set 0, a table of descriptors shared by all programs, each binding an unbounded array: 0 sampled images, 1 samplers,
 //!   2 storage images, 3 storage buffers (plain words), 4 uniform texel buffers, 5 storage texel buffers;
 //! * push constants, 32 words: 16-bit indices into those arrays, two to a word, the first in the lower half; a stage's entries
-//!   start at its region's first word (`Region::word`) in the order of `Shader::table`;
+//!   start at its region's first word (`Region::word`) in the order of `Shader::table`, and it declares only that region;
 //! * set 1, pushed per draw: uniform buffers; a stage's constant buffers take consecutive bindings from its region's first
 //!   (`Region::constant`) in the order of `Shader::constants`.
 //!
@@ -119,6 +119,13 @@ pub struct Options {
     /// Numbers in the program's own instructions that are read from a block of the port's instead, which is then the last of
     /// `Shader::constants` (slot `NUMBERS`): four bytes each, in this order.
     pub numbers: &'static [Number],
+    /// Compute programs: one dispatch does many, each of some groups in x and one in y and z. The program finds which of them a
+    /// group belongs to in a table, a storage buffer of set 0; nothing is bound in set 1. The first three push constants say
+    /// where: the buffer, the row (four words) the pieces begin at, the word the groups begin at. A piece is a dispatch, in
+    /// `Shader::piece_rows` rows: its push constants, then for each of `Shader::constants` the storage buffer it lies in and
+    /// the row it begins at there (it has to be as large as the program takes it to be). A group is one word: its piece, and in
+    /// the upper half its number within that.
+    pub many: bool,
 }
 
 /// A number as a program's instructions hold it.
@@ -129,12 +136,22 @@ pub struct Number {
     pub only: &'static str,
 }
 
+impl Shader {
+    /// Rows of four words a dispatch takes in the table of `Options::many`.
+    pub fn piece_rows(&self) -> usize {
+        piece_rows(self.table.len(), self.constants.len())
+    }
+}
+pub(crate) fn piece_rows(table: usize, constants: usize) -> usize {
+    (table.div_ceil(2) + 2 * constants).div_ceil(4).max(1)
+}
+
 /// The slot of the block that `Options::numbers` are read from.
 pub const NUMBERS: u8 = 255;
 
 impl Default for Options {
     fn default() -> Self {
-        Options { flush_denormals: true, keep_nan: true, robust: true, texels: 0, rw_texels: 0, unfed: 0, numbers: &[] }
+        Options { flush_denormals: true, keep_nan: true, robust: true, texels: 0, rw_texels: 0, unfed: 0, numbers: &[], many: false }
     }
 }
 

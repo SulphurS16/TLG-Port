@@ -16,7 +16,7 @@ pub use anti_lag::Step as LagStep;
 pub use latency::{Latency, Mark, Sleep, Timing};
 pub use commands::{Barriers, Commands, Pass, Submission};
 pub use memory::{Census, MappedRange, Memory};
-pub use pipeline::{Module, Part, Pipeline};
+pub use pipeline::{Module, Part, Pipeline, VERTEX_CONSTANTS, VERTEX_WORDS};
 pub use query::Query;
 pub use rays::{Build, Tree, TreeBuild, TreeSize, Triangles};
 /// What one piece of work on the device signals and another waits for.
@@ -69,7 +69,8 @@ pub struct Gpu {
     pub caps: Caps,
     pub(crate) memory: memory::Allocator,
     pub(crate) table: resources::Table,
-    pub(crate) layout: vk::PipelineLayout,
+    /// Of pipelines that draw, and that compute.
+    pub(crate) layouts: [vk::PipelineLayout; 2],
     pub(crate) cache: vk::PipelineCache,
     pub(crate) queries: query::Queries,
     /// Counts submissions: its value is the last one the device finished.
@@ -616,10 +617,7 @@ impl Gpu {
             let timeline = err("timeline", dev.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut ty), None))?;
             let table = resources::Table::new(&dev, p_table.max_per_stage_descriptor_update_after_bind_samplers.min(p_table.max_descriptor_set_update_after_bind_samplers), f12.descriptor_binding_update_unused_while_pending != 0)?;
             let queries = query::Queries::new(&dev, caps.rays)?;
-            let set1 = pipeline::constants_layout(&dev)?;
-            let sets = [table.layout, set1];
-            let pc = [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::ALL).size(128)];
-            let layout = err("pipeline layout", dev.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&sets).push_constant_ranges(&pc), None))?;
+            let layouts = [pipeline::layout(&dev, table.layout, false)?, pipeline::layout(&dev, table.layout, true)?];
             let cache = match dev.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(cache), None) {
                 Ok(c) => c,
                 Err(_) => err("pipeline cache", dev.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None))?,
@@ -657,7 +655,7 @@ impl Gpu {
                 side,
                 caps,
                 table,
-                layout,
+                layouts,
                 cache,
                 queries,
                 timeline,

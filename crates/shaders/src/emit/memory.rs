@@ -22,6 +22,11 @@ pub struct Memory {
     own: Word,
     /// The table of buffers as the program reads them, and as it writes them: the variable and the type of its elements.
     buffers: [Option<(Word, Word)>; 2],
+    /// The same for buffers that are read in rows of four words.
+    rows: Word,
+    /// `Options::many`: the buffer each constant buffer lies in and the row it begins at, and the group's number within its dispatch.
+    placed: Vec<(Word, Word)>,
+    pub local: Option<Word>,
     texels: HashMap<EntryKind, (Word, Word)>,
     /// Whether it writes buffers.
     pub writes: bool,
@@ -54,10 +59,14 @@ impl T<'_> {
     }
     /// A structure with one member at its beginning, laid out for the device. Each call makes a type of its own.
     fn block(&mut self, member: Word) -> Word {
+        self.block_from(member, 0)
+    }
+    /// The same with the member at a later byte.
+    fn block_from(&mut self, member: Word, at: u32) -> Word {
         let id = self.b.id();
         self.b.module_mut().types_global_values.push(Instruction::new(Op::TypeStruct, None, Some(id), vec![Operand::IdRef(member)]));
         self.b.decorate(id, Decoration::Block, []);
-        self.b.member_decorate(id, 0, Decoration::Offset, [Operand::LiteralBit32(0)]);
+        self.b.member_decorate(id, 0, Decoration::Offset, [Operand::LiteralBit32(at)]);
         id
     }
     fn rows(&mut self, op: Op, element: Word, n: Option<u32>, stride: u32) -> Word {
@@ -74,21 +83,29 @@ impl T<'_> {
 /// registers.
 pub fn begin(tr: &mut T, code: &[Inst]) {
     tr.stage.absent = std::array::from_fn(|_| tr.b.id());
+    // Only compute programs write here, so only they can find their own writes in what they read.
+    let writes = tr.map.table.iter().any(|e| matches!(e.kind, EntryKind::RwBuffer | EntryKind::RwTexels(_) | EntryKind::Counter));
+    tr.memory.shared = tr.compute() && writes;
+    tr.memory.coherent = code.iter().any(|i| i.enc == Enc::Sopp && i.op == 10 || i.enc == Enc::Mubuf && (48..=61).contains(&i.op));
     let u = tr.t.u;
     let (region, n) = (region(tr.p.stage), tr.map.table.len() as u32);
-    if n > 0 {
-        let words = tr.rows(Op::TypeArray, u, Some(PUSH_WORDS), 4);
-        let block = tr.block(words);
+    if tr.o.many && tr.compute() {
+        many(tr);
+    } else if n > 0 {
+        // (Its own part of them: a stage isn't given the others'.)
+        let words = tr.rows(Op::TypeArray, u, Some(region.words), 4);
+        let block = tr.block_from(words, region.word * 4);
         let push = tr.global(block, StorageClass::PushConstant, None);
         for k in 0..n {
-            let (zero, at) = (tr.u(0), tr.u(region.word + k / 2));
+            let (zero, at) = (tr.u(0), tr.u(k / 2));
             let p = tr.at(u, StorageClass::PushConstant, push, &[zero, at]);
             let w = tr.load_once(u, p);
             let v = if k % 2 == 0 { tr.and_k(w, 0xFFFF) } else { tr.shr_k(w, 16) };
             tr.memory.entries.push(v);
         }
     }
-    for c in &tr.map.constants {
+    let bound = tr.memory.local.is_none();
+    for c in tr.map.constants.iter().filter(|_| bound) {
         let rows = tr.rows(Op::TypeArray, tr.t.v4u, Some(c.bytes.div_ceil(16).max(1)), 16);
         let block = tr.block(rows);
         let v = tr.bound(block, StorageClass::Uniform, SET_CONSTANTS, c.binding);
@@ -109,13 +126,65 @@ pub fn begin(tr: &mut T, code: &[Inst]) {
         let first = tr.b.constant_composite(array, words);
         tr.memory.own = tr.global(array, StorageClass::Private, Some(first));
     }
-    // Only compute programs write here, so only they can find their own writes in what they read.
-    let writes = tr.map.table.iter().any(|e| matches!(e.kind, EntryKind::RwBuffer | EntryKind::RwTexels(_) | EntryKind::Counter));
-    tr.memory.shared = tr.compute() && writes;
-    tr.memory.coherent = code.iter().any(|i| i.enc == Enc::Sopp && i.op == 10 || i.enc == Enc::Mubuf && (48..=61).contains(&i.op));
     for x in tr.p.usage.iter().filter(|x| x.register < 16 && matches!(x.kind, usage::RESOURCE | usage::RW_RESOURCE)) {
         descriptor(tr, x.register as u32, Some(Origin::Slot(x.kind, x.slot as u32)));
     }
+}
+
+/// One dispatch does many (`Options::many`): which of them this group belongs to, and what that is told.
+fn many(tr: &mut T) {
+    let (u, zero) = (tr.t.u, tr.u(0));
+    let words = tr.rows(Op::TypeArray, u, Some(PUSH_WORDS), 4);
+    let block = tr.block(words);
+    let push = tr.global(block, StorageClass::PushConstant, None);
+    let [table, pieces, groups]: [Word; 3] = std::array::from_fn(|k| {
+        let at = tr.u(k as u32);
+        let p = tr.at(u, StorageClass::PushConstant, push, &[zero, at]);
+        tr.load_once(u, p)
+    });
+    let group = tr.built_in(spirv::BuiltIn::WorkgroupId);
+    let group = tr.part(u, group, 0);
+    let at = tr.add(groups, group);
+    let (row, column) = (tr.shr_k(at, 2), tr.and_k(at, 3));
+    let v = row_of(tr, table, row);
+    let v = tr.make(u, Op::VectorExtractDynamic, &[v, column]);
+    let (piece, local) = (tr.and_k(v, 0xFFFF), tr.shr_k(v, 16));
+    tr.memory.local = Some(local);
+    let (entries, constants) = (tr.map.table.len(), tr.map.constants.len());
+    let first = tr.mul_k(piece, crate::piece_rows(entries, constants) as u32);
+    let first = tr.add(pieces, first);
+    let told = |tr: &mut T, k: usize| {
+        let row = tr.add_k(first, k as u32 / 4);
+        let v = row_of(tr, table, row);
+        tr.part(u, v, k as u32 % 4)
+    };
+    for k in 0..entries {
+        let w = told(tr, k / 2);
+        let v = if k % 2 == 0 { tr.and_k(w, 0xFFFF) } else { tr.shr_k(w, 16) };
+        tr.memory.entries.push(v);
+    }
+    let from = entries.div_ceil(2);
+    for k in 0..constants {
+        let placed = (told(tr, from + 2 * k), told(tr, from + 2 * k + 1));
+        tr.memory.placed.push(placed);
+    }
+}
+/// Row `row` of a storage buffer nobody writes.
+fn row_of(tr: &mut T, buffer: Word, row: Word) -> Word {
+    if tr.memory.rows == 0 {
+        let rows = tr.rows(Op::TypeRuntimeArray, tr.t.v4u, None, 16);
+        let block = tr.block(rows);
+        tr.need(Capability::StorageBufferArrayDynamicIndexing);
+        let v = tr.table(BUFFERS, block, StorageClass::StorageBuffer);
+        tr.b.decorate(v, Decoration::NonWritable, []);
+        if tr.memory.shared {
+            tr.b.decorate(v, Decoration::Aliased, []);
+        }
+        tr.memory.rows = v;
+    }
+    let (var, zero) = (tr.memory.rows, tr.u(0));
+    let p = tr.at(tr.t.v4u, StorageClass::StorageBuffer, var, &[buffer, zero, row]);
+    tr.load_once(tr.t.v4u, p)
 }
 
 /// A descriptor in registers from `d` on. Its words are never numbers but one: how many elements a buffer has, which programs
@@ -199,6 +268,27 @@ fn length(tr: &mut T, k: usize) -> Word {
 fn load(tr: &mut T, from: Reached, at: Word) -> Word {
     let (u, zero) = (tr.t.u, tr.u(0));
     match from {
+        Reached::Constants(k) if tr.memory.local.is_some() => {
+            let rows = tr.map.constants[k].bytes.div_ceil(16).max(1);
+            let (buffer, first) = tr.memory.placed[k];
+            let row = tr.shr_k(at, 4);
+            if tr.known(row).is_some_and(|r| r >= rows) {
+                return zero;
+            }
+            // (What lies behind it is something else's: the device doesn't stop there.)
+            let (held, inside) = within(tr, row, rows);
+            let row = tr.add(first, held);
+            let v = row_of(tr, buffer, row);
+            let v = match if tr.zeros(at) >= 4 { Some(0) } else { tr.known(at).map(|a| a >> 2 & 3) } {
+                Some(c) => tr.part(u, v, c),
+                None => {
+                    let c = tr.shr_k(at, 2);
+                    let c = tr.and_k(c, 3);
+                    tr.make(u, Op::VectorExtractDynamic, &[v, c])
+                }
+            };
+            tr.pick(inside, v, zero)
+        }
         Reached::Constants(k) => {
             let rows = tr.map.constants[k].bytes.div_ceil(16).max(1);
             let var = tr.memory.constants[k];
@@ -254,7 +344,13 @@ fn load(tr: &mut T, from: Reached, at: Word) -> Word {
 
 /// A row within a constant buffer, and whether it was: looked up where the device doesn't.
 fn hold(tr: &mut T, row: Word, rows: u32) -> (Word, Word) {
-    if tr.o.robust || tr.most(row) < rows {
+    if tr.o.robust {
+        return (row, tr.bool(true));
+    }
+    within(tr, row, rows)
+}
+fn within(tr: &mut T, row: Word, rows: u32) -> (Word, Word) {
+    if tr.most(row) < rows {
         return (row, tr.bool(true));
     }
     let (last, n) = (tr.u(rows - 1), tr.u(rows));

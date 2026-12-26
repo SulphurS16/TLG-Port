@@ -196,7 +196,7 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
             0,
             &format!(
                 "{:.1} frames a second; per frame {:.0} draws, {:.0} dispatches, {:.0} copies, {:.0} maps ({:.0} KiB); the last: {} draws in {} passes, {} pieces of work, {} steps; made in {:.2} ms, handed over in {:.2}, the device {:.2}; \
-                 {} of {} programs compiled, {} pipelines (slowest {:.1} ms), {} draws refused; objects met late {}; memory {} of {} MiB, frames' {} MiB; this program may have {} MiB; {} lists of commands; {:.1} % of {:.0} programs' slots remembered, {} times something went",
+                 {} of {} programs compiled, {} pipelines (slowest {:.1} ms), {} draws refused; objects met late {}; memory {} of {} MiB, frames' {} MiB; this program may have {} MiB; {} lists of commands; {:.1} % of {:.0} programs' slots remembered, {} times something went; {:.0} dispatches a frame went as {:.0}",
                 n / l.at.elapsed().as_secs_f64(),
                 (c.draws - l.counts.draws) as f64 / n,
                 (c.dispatches - l.counts.dispatches) as f64 / n,
@@ -224,6 +224,8 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
                 (c.looks.0 - l.counts.looks.0) as f64 * 100.0 / ((c.looks.0 + c.looks.1) - (l.counts.looks.0 + l.counts.looks.1)).max(1) as f64,
                 ((c.looks.0 + c.looks.1) - (l.counts.looks.0 + l.counts.looks.1)) as f64 / n,
                 super::known::gone(),
+                s.joined[0].swap(0, Relaxed) as f64 / n,
+                s.joined[1].swap(0, Relaxed) as f64 / n,
             ),
         );
         log(0, &super::newborn::told());

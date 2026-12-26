@@ -326,8 +326,8 @@ impl Gpu {
             let flags = if again { vk::CommandBufferUsageFlags::SIMULTANEOUS_USE } else { vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT };
             err("begin commands", self.dev.begin_command_buffer(r.raw, &vk::CommandBufferBeginInfo::default().flags(flags)))?;
             let cmd = r.raw;
-            for p in [vk::PipelineBindPoint::COMPUTE, vk::PipelineBindPoint::GRAPHICS].into_iter().take(if beside.is_some() { 1 } else { 2 }) {
-                self.dev.cmd_bind_descriptor_sets(cmd, p, self.layout, 0, &[self.table.set], &[]);
+            for (p, l) in [(vk::PipelineBindPoint::COMPUTE, self.layouts[1]), (vk::PipelineBindPoint::GRAPHICS, self.layouts[0])].into_iter().take(if beside.is_some() { 1 } else { 2 }) {
+                self.dev.cmd_bind_descriptor_sets(cmd, p, l, 0, &[self.table.set], &[]);
             }
             Ok(r)
         }
@@ -395,7 +395,7 @@ impl Commands {
     /// Runs a compute program of the port's own, with `words` as its constants.
     pub fn compute(&mut self, p: &Pipeline, words: &[u32], x: u32, y: u32, z: u32) {
         self.pipeline(p);
-        self.words(0, words);
+        self.words(true, 0, words);
         self.dispatch(x, y, z);
     }
 
@@ -404,9 +404,9 @@ impl Commands {
     pub fn lend(&mut self, f: impl FnOnce(vk::CommandBuffer)) {
         self.barriers();
         f(self.cmd);
-        for p in [vk::PipelineBindPoint::GRAPHICS, vk::PipelineBindPoint::COMPUTE] {
+        for (p, l) in [vk::PipelineBindPoint::GRAPHICS, vk::PipelineBindPoint::COMPUTE].into_iter().zip(self.gpu.layouts) {
             // SAFETY: as when the recording was begun.
-            unsafe { self.gpu.dev.cmd_bind_descriptor_sets(self.cmd, p, self.gpu.layout, 0, &[self.gpu.table.set], &[]) };
+            unsafe { self.gpu.dev.cmd_bind_descriptor_sets(self.cmd, p, l, 0, &[self.gpu.table.set], &[]) };
         }
     }
 
@@ -712,10 +712,20 @@ impl Commands {
 
     // --- Resources of draws and dispatches ----------------------------------------------------------------------------
 
-    /// Words of push constants from word `at` on.
-    pub fn words(&mut self, at: u32, w: &[u32]) {
-        // SAFETY: recording; the words are plain data.
-        unsafe { self.gpu.dev.cmd_push_constants(self.cmd, self.gpu.layout, vk::ShaderStageFlags::ALL, at * 4, std::slice::from_raw_parts(w.as_ptr() as *const u8, w.len() * 4)) };
+    /// Words of push constants from word `at` on, for draws or for dispatches (each kind has to be told again after the other).
+    pub fn words(&mut self, compute: bool, at: u32, w: &[u32]) {
+        let tell = |stage, at: u32, w: &[u32]| {
+            if !w.is_empty() {
+                // SAFETY: recording; the words are plain data.
+                unsafe { self.gpu.dev.cmd_push_constants(self.cmd, self.gpu.layouts[compute as usize], stage, at * 4, std::slice::from_raw_parts(w.as_ptr() as *const u8, w.len() * 4)) };
+            }
+        };
+        if compute {
+            return tell(vk::ShaderStageFlags::COMPUTE, at, w);
+        }
+        let (vertex, pixel) = w.split_at((super::pipeline::VERTEX_WORDS.saturating_sub(at) as usize).min(w.len()));
+        tell(vk::ShaderStageFlags::VERTEX, at, vertex);
+        tell(vk::ShaderStageFlags::FRAGMENT, at + vertex.len() as u32, pixel);
     }
 
     /// Uniform buffers: (binding, buffer, offset, bytes).
@@ -730,7 +740,7 @@ impl Commands {
         // SAFETY: recording; as many writes as were just made, and the infos they name outlive the call.
         unsafe {
             let w = std::slice::from_raw_parts(w.as_ptr() as *const vk::WriteDescriptorSet, l.len());
-            self.gpu.push.cmd_push_descriptor_set(self.cmd, if compute { vk::PipelineBindPoint::COMPUTE } else { vk::PipelineBindPoint::GRAPHICS }, self.gpu.layout, 1, w);
+            self.gpu.push.cmd_push_descriptor_set(self.cmd, if compute { vk::PipelineBindPoint::COMPUTE } else { vk::PipelineBindPoint::GRAPHICS }, self.gpu.layouts[compute as usize], 1, w);
         }
     }
 

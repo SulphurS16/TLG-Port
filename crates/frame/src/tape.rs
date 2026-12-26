@@ -135,10 +135,21 @@ pub(crate) struct Dispatched {
     pub constants: u8,
 }
 
+/// Small dispatches of one program as one (`Device::together`).
+pub(crate) struct Many {
+    /// The program's form for that.
+    pub program: &'static Arc<Program>,
+    /// Where its table is: the buffer's number, the row the pieces begin at, the word the groups do.
+    pub table: [u32; 3],
+    pub groups: u32,
+}
+
 /// A piece of work outside of drawing.
 pub(crate) enum Work {
     /// Its number in the tape's list.
     Dispatch(u32),
+    /// The same in the list of those.
+    Many(u32),
     CopyBuffer { from: Bound, to: Bound },
     /// Parts of a piece to places of a buffer: from where, to where, bytes.
     CopyParts { from: Bound, to: &'static Resource, parts: Vec<(u32, u32, u32)> },
@@ -168,6 +179,7 @@ pub struct Tape {
     pub(crate) order: Order,
     pub(crate) draws: Vec<Drawn>,
     pub(crate) dispatches: Vec<Dispatched>,
+    pub(crate) many: Vec<Many>,
     /// What draws and dispatches have bound, one after the other.
     pub(crate) bounds: Vec<Bound>,
     pub(crate) events: Vec<(u32, Event)>,
@@ -177,6 +189,8 @@ pub struct Tape {
     pub(crate) views: Vec<(Viewport, Rect)>,
     pub(crate) blends: Vec<[f32; 4]>,
     pub(crate) chunks: Vec<u32>,
+    /// What nobody asked for of the last piece of the frame's memory: which piece, from which byte to which.
+    pub(crate) spare: (u32, u32, u32),
     pub(crate) late: Vec<Late>,
     /// Compute work and copies between buffers, to be run beside the drawing.
     pub(crate) beside: bool,
@@ -225,6 +239,7 @@ impl Tape {
         self.order.steps.clear();
         self.draws.clear();
         self.dispatches.clear();
+        self.many.clear();
         self.bounds.clear();
         self.events.clear();
         self.passes.clear();
@@ -233,6 +248,7 @@ impl Tape {
         self.views.clear();
         self.blends.clear();
         self.chunks.clear();
+        self.spare = (0, 0, 0);
         self.late.clear();
         self.kind = 0;
     }

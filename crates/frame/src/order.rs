@@ -30,6 +30,8 @@ pub(crate) struct Stand {
     pub now: Use,
     pub since: Place,
     pub last: Place,
+    /// Of what writes it now: who that needs no order with (`Touch::batch`).
+    pub batch: u32,
 }
 
 /// One use of some levels of mip of a resource.
@@ -39,6 +41,8 @@ pub(crate) struct Touch {
     pub mip: u16,
     pub mips: u16,
     pub to: Use,
+    /// Programs of one number write without an order among themselves, as whoever recorded them says (`Recorder::beside_each_other`). 0: each comes after the one before.
+    pub batch: u32,
 }
 
 #[derive(Default)]
@@ -72,8 +76,8 @@ fn goes_on(from: Use, to: Use) -> bool {
 }
 /// The same for how a level stands. Programs that write places of their own go on from each other, but not from those of an earlier frame (`base`: this one's first step): they
 /// read what those wrote.
-fn joins(s: &Stand, to: Use, base: u64) -> bool {
-    goes_on(s.now, to) || to.access == Access::Apart && s.now == to && step_of(s.since) >= base
+fn joins(s: &Stand, t: &Touch, base: u64) -> bool {
+    goes_on(s.now, t.to) || s.now == t.to && (t.to.access == Access::Apart && step_of(s.since) >= base || t.batch != 0 && s.batch == t.batch)
 }
 
 /// How a level stands once it has been brought from one use to another: what could be read before can still be.
@@ -100,14 +104,14 @@ fn change(t: &Touch, lane: usize, at: Place, before: &mut Barriers, began: &mut 
     let mut i = 0;
     while i < s.len() {
         let from = s[i].now;
-        if joins(&s[i], t.to, base) {
+        if joins(&s[i], t, base) {
             s[i].last = s[i].last.max(at);
             i += 1;
             continue;
         }
         // (Neighbours that go the same way go together.)
         let mut n = i + 1;
-        while n < s.len() && s[n].now == from && !joins(&s[n], t.to, base) {
+        while n < s.len() && s[n].now == from && !joins(&s[n], t, base) {
             n += 1;
         }
         match t.resource.image() {
@@ -118,7 +122,7 @@ fn change(t: &Touch, lane: usize, at: Place, before: &mut Barriers, began: &mut 
             if step_of(x.since) < base {
                 began.push((t.resource, (first as usize + i + k) as u16, x.now));
             }
-            *x = Stand { now: stands(from, t.to), since: at, last: at };
+            *x = Stand { now: stands(from, t.to), since: at, last: at, batch: t.batch };
         }
         i = n;
     }
@@ -139,7 +143,7 @@ impl Order {
         let (lane, base, began) = (self.lane, self.base, std::mem::take(&mut self.began));
         let Some(Step::Run(l)) = self.steps.last_mut() else { unreachable!("a run") };
         for (resource, mip, to) in began {
-            change(&Touch { resource, mip, mips: 1, to }, lane, at, &mut l[0].before, &mut Vec::new(), base);
+            change(&Touch { resource, mip, mips: 1, to, batch: 0 }, lane, at, &mut l[0].before, &mut Vec::new(), base);
         }
     }
     /// The number the next frame's first step gets.
@@ -158,7 +162,7 @@ impl Order {
         r.follow();
         let id = self.base + self.steps.len() as u64 - 1;
         let level = if let Some(Step::Run(l)) = self.steps.last() { l.len().saturating_sub(1) } else { 0 };
-        for s in stand(&Touch { resource: r, mip: 0, mips: MIPS as u16, to: Use::NOTHING }, self.lane) {
+        for s in stand(&Touch { resource: r, mip: 0, mips: MIPS as u16, to: Use::NOTHING, batch: 0 }, self.lane) {
             s.last = s.last.max(place(id, level));
         }
     }
@@ -170,7 +174,7 @@ impl Order {
         let (lane, base) = (self.lane, self.base);
         for t in touches {
             for s in stand(t, lane) {
-                need = need.max(if joins(s, t.to, base) { s.since } else { s.last + 1 });
+                need = need.max(if joins(s, t, base) { s.since } else { s.last + 1 });
             }
         }
         let mut run = self.last_run();

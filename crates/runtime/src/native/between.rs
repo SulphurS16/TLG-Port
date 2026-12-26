@@ -10,7 +10,7 @@
 //!   goes to the card (`Many::tell`).
 //! - The places of things, by where they were and are (`PrevObjectToWorld`): the card works them out, a thousand at once (`crates/between`: `places.comp`).
 //! - What the card moved: skins and trees in the wind, by the corners of the last frame, of which copies are kept (`Skin`); leaves, grass and feathers, whose places the
-//!   engine keeps for two frames; particles, which know where they were (`Moved`, `corners.comp`).
+//!   engine keeps for two frames; particles, which know where they were (`Moved`). Some hundred pieces, all of them one run of `moved.comp` (`Pieces`).
 //! - Where something was before, for its motion: in the picture before this one. How long the motion blur is goes up by as much.
 //!
 //! What goes on once a frame (particles, wetness) is done in the engine's part, before all pictures. Steps that go on from the last frame's results (light in the air,
@@ -29,8 +29,8 @@ use super::things::Shown;
 use super::view::View;
 use super::{device, turn, upscaling};
 use between::{Camera, M4, between, inverse, mul, went, wide};
-use frame::{Again, Bound, BufferDesc, Call, Cpu, Keep, Log, Memory, Piece, Resource, Uses, bind};
-use gpu::{Access, Pipeline, Region};
+use frame::{Again, Bound, BufferDesc, Call, Cpu, Keep, Log, Memory, Piece, Resource, Target, Targets, Uses, ViewKey, bind};
+use gpu::{Access, Format, Load, Pass, Pipeline, PipelineDesc, Region};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -47,8 +47,8 @@ static CHECK: AtomicBool = AtomicBool::new(false);
 static ZERO: AtomicBool = AtomicBool::new(false);
 
 /// Frames with pictures between, frames without though there were to be, pictures, nanoseconds to record them (once a frame), places of things told anew, things drawn by another camera, things that moved
-/// untold.
-pub static COUNTS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+/// untold; pieces of what the card moved, and how many corners, rows and particles are in them.
+pub static COUNTS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
 
 pub fn wanted() -> u32 {
     let n = WANTED.load(Relaxed);
@@ -206,18 +206,90 @@ struct Skin {
     seen: u64,
 }
 
-/// How the elements of a buffer are read (`corners.comp`).
+/// How the elements of a buffer are read (`moved.comp`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Kind {
-    Corners = 0,
-    Rows = 1,
-    Particles = 2,
+    Corners,
+    Rows,
+    Particles,
     /// Corners as they lie in the world.
-    World = 3,
+    World,
 }
 impl Kind {
     fn bytes(self) -> u32 {
         if self == Kind::Particles { 112 } else { 32 }
+    }
+    fn number(self) -> u32 {
+        match self {
+            Kind::Corners | Kind::World => 0,
+            Kind::Rows => 1,
+            Kind::Particles => 2,
+        }
+    }
+}
+/// The same for elements that are kept as they are: eight words.
+const KEPT: u32 = 3;
+
+/// The table of `moved.comp`: whose piece each group of 64 elements is, and the pieces.
+#[derive(Default)]
+struct Pieces {
+    groups: Vec<u16>,
+    pieces: Vec<[u32; 8]>,
+}
+impl Pieces {
+    /// `buffers`: with what was, what is, what is to be. `which`: the share it is made for. `other`: where rows for the other share go as well, `NONE`.
+    fn add(&mut self, buffers: [u32; 3], count: u32, kind: u32, which: u32, other: u32) {
+        let (n, first) = (self.pieces.len(), self.groups.len());
+        self.groups.resize(first + count.div_ceil(64) as usize, n as u16);
+        self.pieces.push([buffers[0], buffers[1], buffers[2], count | kind << 30, which, first as u32, other, 0]);
+    }
+    fn words(&self) -> usize {
+        self.groups.len().div_ceil(2) + self.pieces.len() * 8
+    }
+    fn write(&self, out: &mut [u32]) {
+        let (groups, pieces) = out.split_at_mut(self.groups.len().div_ceil(2));
+        for (o, g) in groups.iter_mut().zip(self.groups.chunks(2)) {
+            *o = g[0] as u32 | (g.get(1).copied().unwrap_or(0) as u32) << 16;
+        }
+        for (o, p) in pieces.chunks_exact_mut(8).zip(&self.pieces) {
+            o.copy_from_slice(p);
+        }
+    }
+}
+
+/// A buffer that isn't there.
+const NONE: u32 = u32::MAX;
+
+/// One run over a part of that table: its groups, and what it touches.
+#[derive(Default)]
+struct Run {
+    first: u32,
+    groups: u32,
+    uses: Vec<(&'static Resource, Access)>,
+}
+/// What the card moved, for a frame's pictures, and what of it is kept for the next frame, with the table both are in.
+struct Moves {
+    table: &'static Resource,
+    pieces: u32,
+    pictures: Run,
+    kept: Run,
+}
+/// Groups the card is asked for at a time (any card takes 65535).
+const GROUPS: u32 = 32768;
+impl Moves {
+    fn run(&self, l: &mut Layer, r: &Run, moment: u32) -> Result<(), String> {
+        if r.groups == 0 {
+            return Ok(());
+        }
+        let [_, p] = programs()?;
+        let words = [moment, self.table.words(device().gpu, 0, self.table.buffer.map_or(0, |b| b.size as u64))?, self.pieces];
+        let (first, groups) = (r.first, r.groups);
+        l.rec.other(&r.uses, move |c| {
+            for at in (0..groups).step_by(GROUPS as usize) {
+                c.compute(p, &[words[0], words[1], words[2], first + at], (groups - at).min(GROUPS), 1, 1);
+            }
+        });
+        Ok(())
     }
 }
 
@@ -255,6 +327,7 @@ struct Told {
     moment: Option<Arc<Resource>>,
     table: Option<Arc<Resource>>,
     told: Option<Arc<Resource>>,
+    pieces: Option<Arc<Resource>>,
 }
 
 /// A number among a draw's words that names something that may have moved.
@@ -287,6 +360,8 @@ struct Shade {
     blocks: Vec<u32>,
     /// The maps they are drawn into.
     maps: Vec<&'static Resource>,
+    /// Something is drawn into them by its stencil.
+    stencil: bool,
 }
 
 /// Buffers of ours for one thing that moved, by the engine's.
@@ -592,19 +667,14 @@ fn shadows_mark(l: &mut Layer, far: f64) {
     l.between.shade = shade;
 }
 
-/// The shadow maps with what stands, kept for all pictures of the frame; what moves is drawn for each (`shadows`).
+/// The shadow maps with what stands, kept for all pictures of the frame; what moves is drawn for each (`shadows`). A map with something in it that moves is drawn beside itself, in one of ours.
 fn shadows_stand(l: &mut Layer) {
     let (mut shade, frame) = (std::mem::take(&mut l.between.shade), l.frame);
     let moving: HashSet<u32> = shade.moving.iter().copied().collect();
-    let mut lists = std::mem::take(&mut l.between.lists);
-    for c in &shade.log.calls {
-        if !matches!(c, Call::Draw(d) if moving.contains(d)) {
-            l.rec.again(&shade.log, c, &mut lists, &mut |_, _| true);
-        }
-    }
-    l.between.lists = lists;
+    shade.stencil = shade.log.draws.iter().any(|d| d.stencil());
     shade.maps.retain(|m| shade.moving.iter().any(|d| shade.log.targets(&shade.log.draws[*d as usize]).depth.is_some_and(|t| std::ptr::eq(t.resource, *m))));
     let mut wrong = None;
+    let mut aside: Vec<(&'static Resource, &'static Resource)> = Vec::new();
     for m in &shade.maps {
         let Some(d) = m.texture else { continue };
         let own = l.between.stands.get(&m.serial).filter(|s| s.0.texture == Some(d)).map(|s| s.0.clone());
@@ -616,15 +686,92 @@ fn shadows_stand(l: &mut Layer) {
             }
         };
         // SAFETY: buried before it goes.
-        let to: &'static Resource = unsafe { &*Arc::as_ptr(&own) };
+        aside.push((*m, unsafe { &*Arc::as_ptr(&own) }));
         device().bury(l.between.stands.insert(m.serial, (own, frame)));
-        let g = Region { mip: 0, layer: 0, layers: d.layers, offset: [0; 3], size: d.size(0) };
-        l.rec.copy_image(to, g, m, g);
     }
+    // (The same view of ours.)
+    let mut seen: Vec<(*const gpu::View, Option<Target>)> = Vec::new();
+    let mut ours = |t: &Target| -> Option<Target> {
+        let v = t.view as *const gpu::View;
+        if let Some(s) = seen.iter().find(|s| s.0 == v) {
+            return s.1;
+        }
+        let own = aside.iter().find(|a| std::ptr::eq(a.0, t.resource)).and_then(|a| {
+            let d = &t.view.desc;
+            let key = ViewKey { kind: d.kind, format: d.format, mip: d.mip as u16, mips: d.mips as u16, layer: d.layer as u16, layers: d.layers as u16, usage: d.usage as u8, swizzle: d.swizzle };
+            let view = a.1.view(device().gpu, &key).ok()?;
+            // SAFETY: the image keeps its views, and is kept itself.
+            Some(Target { resource: a.1, view: unsafe { &*Arc::as_ptr(&view) }, ..*t })
+        });
+        seen.push((v, own));
+        own
+    };
+    let mut lists = std::mem::take(&mut l.between.lists);
+    for c in &shade.log.calls {
+        match c {
+            Call::Draw(d) if moving.contains(d) => {}
+            Call::Draw(d) => {
+                let other = shade.log.targets(&shade.log.draws[*d as usize]).depth.as_ref().and_then(&mut ours);
+                l.rec.again(&shade.log, c, &mut lists, &mut |_, a| {
+                    if let Some(t) = other {
+                        *a.targets = Some((Targets { depth: Some(t), ..Default::default() }, t.view as *const gpu::View as u64));
+                    }
+                    true
+                });
+            }
+            Call::Clear { target, color, depth, stencil } => l.rec.clear(ours(target).unwrap_or(*target), *color, *depth, *stencil),
+            _ => l.rec.again(&shade.log, c, &mut lists, &mut |_, _| true),
+        }
+    }
+    l.between.lists = lists;
     if let Some(e) = wrong {
-        l.say(format!("no copy of a shadow map: {e}"));
+        l.say(format!("no shadow map for what stands: {e}"));
     }
     l.between.shade = shade;
+}
+
+/// The depth of one image into another of the same size and kind, whole. (A copy takes the card four times as long, and drawing on top of it takes longer too.)
+fn put_depth(l: &mut Layer, to: &'static Resource, from: &'static Resource) -> Result<(), String> {
+    static P: Mutex<Vec<(Format, &'static Pipeline)>> = Mutex::new(Vec::new());
+    let d = to.texture.ok_or("a shadow map that is a buffer")?;
+    let g = device().gpu;
+    let format = d.format.depth();
+    let p = {
+        let mut l = P.lock();
+        match l.iter().find(|p| p.0 == format) {
+            Some(p) => p.1,
+            None => {
+                let module = |b: &[u8]| g.module(&b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<u32>>());
+                let (vertex, pixel) = (module(between::WHOLE)?, module(between::DEPTH)?);
+                let p: &'static Pipeline = Box::leak(Box::new(g.graphics(&PipelineDesc { vertex: Some(&vertex), pixel: Some(&pixel), depth: format, samples: 1, ..Default::default() })?));
+                l.push((format, p));
+                p
+            }
+        }
+    };
+    let [width, height, _] = d.size(0);
+    let mut layers: Vec<(&'static gpu::View, u32)> = Vec::new();
+    for layer in 0..d.layers as u16 {
+        let key = |usage: u32, format| ViewKey { kind: gpu::ViewKind::D2, format, mip: 0, mips: 1, layer, layers: 1, usage: usage as u8, swizzle: gpu::IDENTITY };
+        let (into, of) = (to.view(g, &key(gpu::usage::DEPTH, format))?, from.view(g, &key(gpu::usage::SAMPLED, format))?);
+        // SAFETY: images keep their views, and are kept themselves.
+        layers.push((unsafe { &*Arc::as_ptr(&into) }, of.sampled));
+    }
+    l.rec.other(&[(from, from.read_access()), (to, Access::Depth)], move |c| {
+        for (into, of) in layers {
+            c.begin(&Pass { colors: [None; 8], depth: Some((into, Load::Discard, Load::Discard, Access::Depth)), width, height, layers: 1, resumes: false, suspends: false });
+            c.pipeline(p);
+            c.plain_state();
+            let s = gpu::RasterState { depth_test: true, depth_write: true, depth_compare: gpu::Compare::Always, ..super::things::plain() };
+            c.raster(&s, None);
+            c.topology(gpu::Topology::Triangles);
+            c.viewports(&[gpu::Viewport { x: 0.0, y: 0.0, width: width as f32, height: height as f32, min: 0.0, max: 1.0 }], &[gpu::Rect { x: 0, y: 0, width, height }]);
+            c.words(false, gpu::VERTEX_WORDS, &[of]);
+            c.draw(3, 1, 0, 0);
+            c.end();
+        }
+    });
+    Ok(())
 }
 
 /// What moves, into the shadow maps, on top of what stands there. `anew`: the places of these things, as the light sees them.
@@ -634,8 +781,10 @@ fn shadows(l: &mut Layer, anew: &Anew, told: &'static Resource) {
         let (Some(d), Some(own)) = (map.texture, l.between.stands.get(&map.serial)) else { continue };
         // SAFETY: buried before it goes.
         let from: &'static Resource = unsafe { &*Arc::as_ptr(&own.0) };
-        let g = Region { mip: 0, layer: 0, layers: d.layers, offset: [0; 3], size: d.size(0) };
-        l.rec.copy_image(map, g, from, g);
+        if shade.stencil || d.mips != 1 || put_depth(l, map, from).is_err() {
+            let g = Region { mip: 0, layer: 0, layers: d.layers, offset: [0; 3], size: d.size(0) };
+            l.rec.copy_image(map, g, from, g);
+        }
     }
     let (moved, mut lists) = (std::mem::take(&mut l.between.moved), std::mem::take(&mut l.between.lists));
     let mut said = None;
@@ -1035,7 +1184,7 @@ fn programs() -> Result<&'static [Pipeline; 2], String> {
             let w: Vec<u32> = b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
             g.compute(&g.module(&w)?, 0)
         };
-        Ok([make(between::PLACES)?, make(between::CORNERS)?])
+        Ok([make(between::PLACES)?, make(between::MOVED)?])
     })
     .as_ref()
     .map_err(|e| e.clone())
@@ -1104,6 +1253,7 @@ pub struct Pictures {
     moment: &'static Resource,
     table: &'static Resource,
     told: &'static Resource,
+    moves: Moves,
 }
 
 /// What is told of a frame's pictures one after another (`Pictures::record`), on the way to the card.
@@ -1162,10 +1312,10 @@ pub fn frame_ends(l: &mut Layer) -> Option<Pictures> {
         }
         shadows_mark(l, far);
         match layout(l, &now, far) {
-            Ok((scene, light, blocks, bytes, things, [moment, table, told])) => {
+            Ok((scene, light, blocks, bytes, things, [moment, table, told], moves)) => {
                 shadows_stand(l);
                 COUNTS[0].fetch_add(1, Relaxed);
-                return Some(Pictures { log, before, now, n, far, scene, light, blocks, bytes, things, moment, table, told });
+                return Some(Pictures { log, before, now, n, far, scene, light, blocks, bytes, things, moment, table, told, moves });
             }
             Err(e) => wrong = Some(e),
         }
@@ -1182,7 +1332,7 @@ pub fn frame_ends(l: &mut Layer) -> Option<Pictures> {
         l.rec.again(&log, c, &mut lists, &mut |c, mut a| shifted(c, &log, &mut a));
     }
     l.between.lists = lists;
-    copies(l);
+    copies(l, None);
     put_back(l, log);
     None
 }
@@ -1210,7 +1360,7 @@ fn put_back(l: &mut Layer, mut log: Log) {
     l.between.spare = log;
 }
 
-type Laid = (Anew, Anew, Vec<Teller>, u32, u32, [&'static Resource; 3]);
+type Laid = (Anew, Anew, Vec<Teller>, u32, u32, [&'static Resource; 3], Moves);
 
 /// Where what stands for the frame's constants goes, and the table of its things, which is filled in the engine's part.
 fn layout(l: &mut Layer, now: &Camera, far: f64) -> Result<Laid, String> {
@@ -1302,7 +1452,8 @@ fn layout(l: &mut Layer, now: &Camera, far: f64) -> Result<Laid, String> {
             l.rec.fill_buffer(table, 0, p.at);
         }
         COUNTS[4].fetch_add(things.len() as u64, Relaxed);
-        Ok((scene, light, mine, bytes, things.len() as u32, [moment, table, told]))
+        let moves = moves(l, true)?;
+        Ok((scene, light, mine, bytes, things.len() as u32, [moment, table, told], moves))
     })();
     (l.between.blocks, l.between.numbers) = (blocks, numbers);
     r
@@ -1322,7 +1473,7 @@ impl Pictures {
             let groups = self.things.div_ceil(64);
             l.rec.other(&[(table, table.read_access()), (told, Access::Storage)], move |c| c.compute(places, &w, groups, 1, 1));
         }
-        make_moved(l, words(moment)?);
+        self.moves.run(l, &self.moves.pictures, words(moment)?)?;
         shadows(l, &self.light, told);
         let b = &mut l.between;
         let (moved, patches, history, mut lists) = (std::mem::take(&mut b.moved), std::mem::take(&mut b.patches), std::mem::take(&mut b.history), std::mem::take(&mut b.lists));
@@ -1376,7 +1527,7 @@ impl Pictures {
 
     /// It has been recorded, and handed over: what the next frame needs of this one is kept.
     pub fn done(self, l: &mut Layer) {
-        copies(l);
+        copies(l, Some(self.moves));
         put_back(l, self.log);
     }
 }
@@ -1476,14 +1627,15 @@ fn seen(c: &Camera) -> Option<View> {
     Some(View { to_screen: f(&c.whole()), to_camera: f(&c.to_view), to_picture: f(&c.to_picture), at: row(3), direction: row(2) })
 }
 
-/// What the card moved, for the moment and for the picture before it. `moment`: the number of that buffer in the table.
-fn make_moved(l: &mut Layer, moment: u32) {
-    let Ok([_, p]) = programs() else { return };
-    let mut list = std::mem::take(&mut l.between.moved);
+/// The table of what the card moved, for the moment and for the picture before it (`pictures`), and of this frame's corners, which are kept for the next one.
+fn moves(l: &mut Layer, pictures: bool) -> Result<Moves, String> {
     let frame = l.frame;
-    for x in &mut list {
-        let mut make = |which: usize| -> Result<Place, String> {
-            let (count, kind) = (x.now.size / x.kind.bytes(), if x.kind == Kind::World { Kind::Corners } else { x.kind });
+    let (mut table, mut run, mut kept) = (Pieces::default(), Run::default(), Run::default());
+    let mut wrong = None;
+    let mut list = std::mem::take(&mut l.between.moved);
+    for x in list.iter_mut().filter(|_| pictures) {
+        let count = x.now.size / x.kind.bytes();
+        let mut make = |which: usize, run: &mut Run| -> Result<Place, String> {
             let key = (x.now.resource.serial, x.kind);
             let o = l.between.own.get(&key);
             if o.is_none_or(|o| o.buffers[0].buffer.is_none_or(|b| b.size < x.now.size)) {
@@ -1495,38 +1647,42 @@ fn make_moved(l: &mut Layer, moment: u32) {
             o.used = frame;
             // SAFETY: buried before it goes.
             let r: &'static Resource = unsafe { &*Arc::as_ptr(&o.buffers[which]) };
-            let s = Place { resource: r, offset: 0, size: x.now.size };
-            let words = [x.before.words()?, x.now.words()?, s.words()?, count | (kind as u32) << 30, moment, [between::PART, between::OLD][which]];
-            let mut uses = vec![(x.now.resource, x.now.resource.read_access()), (r, Access::Storage)];
-            if !std::ptr::eq(x.before.resource, x.now.resource) {
-                uses.push((x.before.resource, x.before.resource.read_access()));
-            }
-            l.rec.other(&uses, move |c| c.compute(p, &words, count.div_ceil(64), 1, 1));
-            Ok(s)
+            run.uses.push((r, Access::Storage));
+            Ok(Place { resource: r, offset: 0, size: x.now.size })
         };
-        let mut wrong = None;
         for which in 0..2 {
             x.stands[which] = None;
             if x.wants[which] {
-                match make(which) {
+                match make(which, &mut run) {
                     Ok(s) => x.stands[which] = Some(s),
                     Err(e) => wrong = Some(e),
                 }
             }
         }
-        if let Some(e) = wrong {
-            l.say(format!("something that moved stays as it is between: {e}"));
+        let (before, now) = (x.before.words()?, x.now.words()?);
+        COUNTS[8 + x.kind.number() as usize].fetch_add(count as u64 * x.stands.iter().flatten().count() as u64, Relaxed);
+        match x.stands {
+            // (Rows are read once for both.)
+            [Some(a), Some(b)] if x.kind == Kind::Rows => table.add([before, now, a.words()?], count, x.kind.number(), between::PART, b.words()?),
+            both => {
+                for (s, share) in both.iter().zip([between::PART, between::OLD]) {
+                    if let Some(s) = s {
+                        table.add([before, now, s.words()?], count, x.kind.number(), share, NONE);
+                    }
+                }
+            }
+        }
+        if x.stands.iter().any(|s| s.is_some()) {
+            run.uses.push((x.now.resource, x.now.resource.read_access()));
+            if !std::ptr::eq(x.before.resource, x.now.resource) {
+                run.uses.push((x.before.resource, x.before.resource.read_access()));
+            }
         }
     }
     l.between.moved = list;
-}
-
-/// Keeps this frame's corners of what the card moves, for the next one; what hasn't been seen for a while goes.
-fn copies(l: &mut Layer) {
-    let frame = l.frame;
-    let mut skins = std::mem::take(&mut l.between.skins);
-    let mut wrong = None;
-    for s in skins.values_mut().filter(|s| s.seen == frame) {
+    run.groups = table.groups.len() as u32;
+    kept.first = run.groups;
+    for s in l.between.skins.values_mut().filter(|s| s.seen == frame) {
         let Some(size) = s.now.buffer.map(|b| b.size) else { continue };
         if s.copy.is_none() {
             let d = BufferDesc { size, bind: bind::UNORDERED | bind::SHADER, stride: 4, cpu: Cpu::Nothing };
@@ -1540,7 +1696,50 @@ fn copies(l: &mut Layer) {
         }
         // SAFETY: buried before it goes.
         let c: &'static Resource = unsafe { &*Arc::as_ptr(s.copy.as_ref().expect("just made")) };
-        l.rec.copy_buffer(c, 0, s.now, 0, size);
+        // (Others are copied one by one.)
+        if size % 32 == 0 {
+            let (from, to) = (s.now.words(device().gpu, 0, size as u64)?, c.words(device().gpu, 0, size as u64)?);
+            table.add([from, from, to], size / 32, KEPT, 0, NONE);
+            kept.uses.push((s.now, s.now.read_access()));
+            kept.uses.push((c, Access::Storage));
+        }
+    }
+    kept.groups = table.groups.len() as u32 - kept.first;
+    COUNTS[7].fetch_add(table.pieces.len() as u64, Relaxed);
+    if let Some(e) = wrong {
+        l.say(format!("something that moved stays as it is between: {e}"));
+    }
+    if table.pieces.len() > u16::MAX as usize {
+        return Err(format!("{} pieces that moved", table.pieces.len()));
+    }
+    let bytes = (table.words().max(1) * 4) as u32;
+    let to = room(&mut l.between.told.pieces, bytes)?;
+    if !table.pieces.is_empty() {
+        let p = l.rec.memory(bytes, 16).ok_or("no memory for what moved")?;
+        // SAFETY: as many bytes as were just asked for.
+        table.write(unsafe { std::slice::from_raw_parts_mut(p.ptr as *mut u32, table.words()) });
+        l.rec.fill_buffer(to, 0, p.at);
+    }
+    run.uses.push((to, to.read_access()));
+    kept.uses.push((to, to.read_access()));
+    Ok(Moves { table: to, pieces: table.groups.len().div_ceil(2) as u32, pictures: run, kept })
+}
+
+/// Keeps this frame's corners of what the card moves, for the next one; what hasn't been seen for a while goes.
+fn copies(l: &mut Layer, laid: Option<Moves>) {
+    let frame = l.frame;
+    let done = laid.map_or_else(|| moves(l, false), Ok).and_then(|m| m.run(l, &m.kept, 0));
+    if let Err(e) = done {
+        l.say(format!("no copies of meshes for the pictures between: {e}"));
+        return;
+    }
+    let mut skins = std::mem::take(&mut l.between.skins);
+    for s in skins.values_mut().filter(|s| s.seen == frame) {
+        let (Some(size), Some(c)) = (s.now.buffer.map(|b| b.size), &s.copy) else { continue };
+        if size % 32 != 0 {
+            // SAFETY: buried before it goes.
+            l.rec.copy_buffer(unsafe { &*Arc::as_ptr(c) }, 0, s.now, 0, size);
+        }
         s.has = frame;
     }
     if frame % 64 == 0 {
@@ -1567,9 +1766,6 @@ fn copies(l: &mut Layer) {
         });
     }
     l.between.skins = skins;
-    if let Some(e) = wrong {
-        l.say(format!("no copy of a mesh for the pictures between: {e}"));
-    }
 }
 
 /// Milliseconds it takes to record a frame's pictures, smoothed (0: none was yet).
@@ -1581,7 +1777,7 @@ static RECORDING: AtomicU64 = AtomicU64::new(0);
 pub fn status() -> Option<String> {
     let c = COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
     let each = |x: u64| x as f64 / c[0].max(1) as f64;
-    (c[0] + c[1] > 0).then(|| format!("{} frames with pictures between, {} without, {} pictures, {:.2} ms to record a frame's, {:.0} places in it ({:.0} by other cameras), {} things moved untold; {}", c[0], c[1], c[2], each(c[3]) / 1e6, each(c[4]), each(c[5]), c[6], turn::status()))
+    (c[0] + c[1] > 0).then(|| format!("{} frames with pictures between, {} without, {} pictures, {:.2} ms to record a frame's, {:.0} places in it ({:.0} by other cameras), {} things moved untold, {:.0} pieces moved by the card with {:.0} thousand corners, {:.0} rows and {:.0} particles; {}", c[0], c[1], c[2], each(c[3]) / 1e6, each(c[4]), each(c[5]), c[6], each(c[7]), each(c[8]) / 1e3, each(c[9]) / 1e3, each(c[10]) / 1e3, turn::status()))
 }
 
 #[cfg(test)]
@@ -1600,6 +1796,24 @@ mod tests {
             v.map(|x| (x / l) as f32)
         });
         (m, p)
+    }
+
+    #[test]
+    fn each_group_finds_its_piece() {
+        let mut t = Pieces::default();
+        for (i, n) in [1u32, 64, 65, 200, 7].into_iter().enumerate() {
+            t.add([i as u32, 10, 20], n, i as u32 % 4, 1, NONE);
+        }
+        assert_eq!(t.groups, [0, 1, 2, 2, 3, 3, 3, 3, 4]);
+        let mut w = vec![0; t.words()];
+        t.write(&mut w);
+        // As the card reads it.
+        let pieces = t.groups.len().div_ceil(2);
+        let l: Vec<(u32, u32, u32)> = (0..t.groups.len()).map(|g| {
+            let p = pieces + 8 * (w[g >> 1] >> (16 * (g & 1)) & 0xFFFF) as usize;
+            (w[p], w[p + 3] & 0x3FFF_FFFF, (g as u32 - w[p + 5]) * 64)
+        }).collect();
+        assert_eq!(l, [(0, 1, 0), (1, 64, 0), (2, 65, 0), (2, 65, 64), (3, 200, 0), (3, 200, 64), (3, 200, 128), (3, 200, 192), (4, 7, 0)]);
     }
 
     #[test]

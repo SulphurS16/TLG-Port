@@ -65,6 +65,8 @@ pub struct Program {
     made: OnceLock<Option<Shader>>,
     part: Mutex<Compiled>,
     compute: OnceLock<Option<Pipeline>>,
+    /// Its form that does many dispatches as one.
+    many: OnceLock<&'static Arc<Program>>,
 }
 
 /// A program's part of pipelines: there while any pipeline uses it, for good only where the cache doesn't bring it back quickly.
@@ -280,6 +282,7 @@ impl Device {
             made: OnceLock::new(),
             part: Mutex::new(Compiled::default()),
             compute: OnceLock::new(),
+            many: OnceLock::new(),
         })));
         g.insert(k, p);
         drop(g);
@@ -497,6 +500,12 @@ impl Device {
             }
         }
         k.get()
+    }
+
+    /// The form of a compute program that does many dispatches as one, once a helper has it ready (from when it is first wanted).
+    pub(crate) fn many(&self, p: &Program) -> Option<&'static Arc<Program>> {
+        let m = p.many.get_or_init(|| self.program_as(p, |o| o.many = true));
+        m.compute.get()?.as_ref().map(|_| *m)
     }
 
     /// The pipeline of a compute program.

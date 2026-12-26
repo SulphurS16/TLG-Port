@@ -139,7 +139,7 @@ impl Resource {
             texels: Mutex::new(Vec::new()),
             parts: Mutex::new(Vec::new()),
             // (It was made with contents, or cleared: its first use is to find them.)
-            stand: [const { () }; 2].map(|_| UnsafeCell::new([Stand { now: read.into(), since: 0, last: 0 }; MIPS])),
+            stand: [const { () }; 2].map(|_| UnsafeCell::new([Stand { now: read.into(), since: 0, last: 0, batch: 0 }; MIPS])),
         }
     }
 

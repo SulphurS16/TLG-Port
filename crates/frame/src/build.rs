@@ -3,15 +3,25 @@
 use crate::device::Device;
 use crate::order::Step;
 use crate::profile::Marks;
-use crate::tape::{Amount, Bound, CONSTANTS, Drawn, Each, Event, PassDone, Start, Tape, Work};
+use crate::tape::{Amount, Bound, CONSTANTS, Dispatched, Drawn, Each, Event, Many, PassDone, Start, Tape, Work};
 use gpu::{Barriers, Buffer, Commands, Load, Pass, Pipeline, Submission};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::*};
 
+// Each stage has its own part of the words and of the uniform buffers, and the device is told so.
+const _: () = {
+    let r = shaders::region(shaders::Stage::Pixel);
+    assert!(r.word == gpu::VERTEX_WORDS && r.constant == gpu::VERTEX_CONSTANTS);
+};
+
 /// Draws a share has about; a piece of other work counts as `WORK` of them.
 const SHARE: u32 = 400;
 const WORK: u32 = 2;
+
+/// So many dispatches of one program are worth to be joined, and a dispatch of more groups than this isn't.
+const FEW: usize = 3;
+const SMALL: u32 = 512;
 
 /// Part of a share.
 enum Part {
@@ -43,8 +53,85 @@ struct Set<'a> {
 }
 
 impl Device {
+    /// An engine starts many small dispatches of a few programs, each of which costs the device half a microsecond to begin and end, whatever it does, and its commands as much as a large one.
+    /// Those on one level of a run need no order among themselves: the ones of a program go as one, and the program looks up which of them each group belongs to (`shaders::Options::many`; the
+    /// way is another port's, `gnm::tape`).
+    fn together(&'static self, t: &mut Tape) {
+        if !self.joins.load(Relaxed) {
+            return;
+        }
+        let Tape { order, work, dispatches, many, bounds, chunks, spare, .. } = t;
+        // Its groups are few and in a row, and its constants lie where programs can read them, all of them.
+        let fits = |d: &Dispatched| {
+            let of = &bounds[d.bounds as usize..][..d.constants as usize];
+            d.indirect.buffer.is_null() && d.groups[1] == 1 && d.groups[2] == 1 && d.groups[0] <= SMALL && d.program.shader().constants.iter().zip(of).all(|(k, b)| b.size >= k.bytes && b.offset % 16 == 0 && b.get().is_some_and(|x| x.index != u32::MAX))
+        };
+        // (The program, the number of the work, that of the dispatch.)
+        let mut list: Vec<(u32, u32, u32)> = Vec::new();
+        for l in order.steps.iter().filter_map(|s| if let Step::Run(l) = s { Some(l) } else { None }).flatten().filter(|l| l.work.len() >= FEW) {
+            list.clear();
+            list.extend(l.work.iter().filter_map(|&n| match &work[n as usize] {
+                Some(Work::Dispatch(d)) if fits(&dispatches[*d as usize]) => Some((dispatches[*d as usize].program.serial, n, *d)),
+                _ => None,
+            }));
+            list.sort_unstable();
+            for same in list.chunk_by(|a, b| a.0 == b.0).filter(|s| s.len() >= FEW) {
+                let of = |x: &(u32, u32, u32)| &dispatches[x.2 as usize];
+                let Some(program) = self.many(of(&same[0]).program) else { continue };
+                // (As many groups as any device takes, and as many pieces as their numbers can say.)
+                let mut from = 0;
+                while same.len() - from >= FEW {
+                    let (mut n, mut groups) = (0, 0);
+                    while from + n < same.len() && groups + of(&same[from + n]).groups[0] <= 0xFFFF {
+                        groups += of(&same[from + n]).groups[0];
+                        n += 1;
+                    }
+                    let some = &same[from..from + n];
+                    from += n;
+                    let rows = program.shader().piece_rows();
+                    let words = n * rows * 4 + groups as usize;
+                    let (id, at) = {
+                        let at = spare.1.next_multiple_of(16);
+                        if at as usize + words * 4 <= spare.2 as usize {
+                            spare.1 = at + words as u32 * 4;
+                            (spare.0, at)
+                        } else {
+                            let Ok(c) = self.take_chunk(words as u64 * 4) else { return };
+                            chunks.push(c);
+                            *spare = (c, words as u32 * 4, self.chunk(c).buffer.size as u32);
+                            (c, 0)
+                        }
+                    };
+                    let b = &self.chunk(id).buffer;
+                    // SAFETY: this part of the piece is nobody else's.
+                    let out = unsafe { std::slice::from_raw_parts_mut(b.ptr().add(at as usize) as *mut u32, words) };
+                    let (pieces, of_groups) = out.split_at_mut(n * rows * 4);
+                    let mut k = 0;
+                    for (i, (p, x)) in pieces.chunks_exact_mut(rows * 4).zip(some).enumerate() {
+                        let d = of(x);
+                        let told = d.program.shader().table.len().div_ceil(2);
+                        p[..told].copy_from_slice(&d.words[..told]);
+                        for (o, c) in p[told..].chunks_exact_mut(2).zip(&bounds[d.bounds as usize..][..d.constants as usize]) {
+                            (o[0], o[1]) = (c.get().map_or(0, |b| b.index), c.offset / 16);
+                        }
+                        for g in 0..d.groups[0] {
+                            of_groups[k] = i as u32 | g << 16;
+                            k += 1;
+                        }
+                    }
+                    self.stats.joined[0].fetch_add(n as u64, Relaxed);
+                    self.stats.joined[1].fetch_add(1, Relaxed);
+                    some.iter().for_each(|x| work[x.1 as usize] = None);
+                    work[some[0].1 as usize] = Some(Work::Many(many.len() as u32));
+                    many.push(Many { program, table: [b.index, at / 16, (at + (n * rows * 16) as u32) / 4], groups });
+                }
+            }
+        }
+    }
+
     /// Makes the commands of a tape, after what `subs` holds; `again`: to be run more than once. Returns how many stops there are in them.
     pub(crate) fn build(&'static self, t: &mut Tape, out: &mut Vec<Piece>, again: bool, marks: Option<&Marks>) -> Result<usize, String> {
+        self.together(t);
         let mut shares: Vec<Vec<Part>> = vec![Vec::new()];
         let (mut held, mut stops) = (0u32, 0usize);
         // What is recorded for each run stands in a run of its own (`Recorder::each`): before the share of this number.
@@ -73,7 +160,7 @@ impl Device {
                 Step::Run(l) => {
                     stops += l.iter().filter(|l| !l.before.is_empty()).count();
                     shares.last_mut().unwrap().push(Part::Run(i));
-                    held += l.iter().map(|l| l.work.len() as u32).sum::<u32>() * WORK;
+                    held += l.iter().flat_map(|l| &l.work).filter(|n| t.work[**n as usize].is_some()).count() as u32 * WORK;
                 }
                 Step::Pass(b, n) => {
                     stops += !b.is_empty() as usize;
@@ -165,6 +252,7 @@ impl Device {
 
     /// Makes the commands of a tape that draws nothing.
     pub(crate) fn build_beside(&'static self, t: &mut Tape, c: &mut Commands) {
+        self.together(t);
         let work: Vec<Mutex<Option<Work>>> = t.work.drain(..).map(Mutex::new).collect();
         let mut set = Set::default();
         for i in 0..t.order.steps.len() {
@@ -207,7 +295,7 @@ impl Device {
                 // (Both kinds of work share the words.)
                 let n = s.table.len().div_ceil(2);
                 if n != 0 {
-                    c.words(0, &d.words[..n]);
+                    c.words(true, 0, &d.words[..n]);
                 }
                 set.words = None;
                 if !s.constants.is_empty() {
@@ -218,6 +306,20 @@ impl Device {
                     Some(b) => c.dispatch_indirect(b, d.indirect.offset as u64),
                     None => c.dispatch(d.groups[0], d.groups[1], d.groups[2]),
                 }
+                if c.labels() {
+                    c.label_end();
+                }
+            }
+            Work::Many(k) => {
+                let m = &t.many[k as usize];
+                let Some(p) = self.compute(m.program) else { return };
+                if c.labels() {
+                    c.label(&format!("{}, many", m.program.name));
+                }
+                c.pipeline(p);
+                c.words(true, 0, &m.table);
+                set.words = None;
+                c.dispatch(m.groups, 1, 1);
                 if c.labels() {
                     c.label_end();
                 }
@@ -354,7 +456,7 @@ impl Device {
             }
         }
         if a < b {
-            c.words(a as u32, &now[a..b]);
+            c.words(false, a as u32, &now[a..b]);
             set.words = Some(now);
         }
         // Constants.

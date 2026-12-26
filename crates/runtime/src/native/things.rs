@@ -359,6 +359,26 @@ impl Laid {
     }
 }
 
+/// What a program does with the buffer the engine adds the normals of its cloth up in, one mesh after the other in the same one (`Layer::own_sums`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sums {
+    /// Makes room for a mesh: all it will write is zero. (12 bytes for each corner, 64 corners a group.)
+    Begins,
+    Adds,
+    /// Reads what they came to.
+    Ends,
+}
+impl Sums {
+    fn of(p: &shaders::Program) -> Option<Sums> {
+        let has = |name: &str| p.resources.iter().any(|r| r.name == name);
+        match (p.stage == Stage::Compute && p.resources.len() <= 4, has("DstNormalBuf"), has("NormalBuf")) {
+            (true, true, _) => Some(if p.resources.len() == 1 { Sums::Begins } else { Sums::Adds }),
+            (true, false, true) if has("DstBuf") => Some(Sums::Ends),
+            _ => None,
+        }
+    }
+}
+
 /// A program, and its forms for slots whose bound format has to convert.
 pub struct Coded {
     pub program: &'static Arc<Program>,
@@ -369,6 +389,7 @@ pub struct Coded {
     pub numbers: &'static [shaders::Number],
     /// What it is to the pictures between two frames.
     pub part: super::between::Part,
+    pub sums: Option<Sums>,
     /// For each of its blocks of constants, in the order of its file: what of that is in `told`, and in `part`.
     pub blocks: Vec<(Option<&'static super::told::Block>, Option<super::between::Knows>)>,
     forms: Mutex<Vec<((u128, u16), &'static Arc<Program>)>>,
@@ -790,7 +811,9 @@ fn program(o: Obj) -> Result<Coded, String> {
     let file = unsafe { std::slice::from_raw_parts(at as *const u8, 1 << 20) };
     let size = shaders::Program::size(file).ok_or("a program whose length isn't known")?;
     let file = &file[..size];
-    let stage = match shaders::Program::parse(file)?.stage {
+    let parsed = shaders::Program::parse(file)?;
+    let sums = Sums::of(&parsed);
+    let stage = match parsed.stage {
         Stage::Vertex => "vs",
         Stage::Pixel => "ps",
         Stage::Compute => "cs",
@@ -815,7 +838,7 @@ fn program(o: Obj) -> Result<Coded, String> {
         }
     }
     let counters = program.shader().table.iter().filter(|e| e.kind == EntryKind::Counter).map(|e| e.slot).collect();
-    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, part, blocks, forms: Mutex::new(Vec::new()), samplers: OnceLock::new(), slots, counters })
+    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, part, sums, blocks, forms: Mutex::new(Vec::new()), samplers: OnceLock::new(), slots, counters })
 }
 
 /// What a program's file is called in notes; tools find its real name by it (`re/names.py`).

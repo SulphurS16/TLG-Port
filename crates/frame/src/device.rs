@@ -9,9 +9,9 @@ use crate::tape::{Bound, KINDS, Tape};
 use gpu::{Access, Buffer, Commands, Due, Gpu, Region, Rest, Submission};
 use parking_lot::Mutex;
 use std::any::Any;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
 
 /// Bytes of a piece of frames' memory.
 pub(crate) const CHUNK: u64 = 4 << 20;
@@ -30,6 +30,8 @@ struct Uploads {
     /// Images written so far, to become readable when this is run.
     images: Vec<Arc<Resource>>,
     buffers: bool,
+    /// The buffers written so far, by their serials: who writes one again comes after that.
+    written: HashSet<u64>,
 }
 
 #[derive(Default)]
@@ -44,6 +46,8 @@ pub struct Stats {
     pub build_ns: AtomicU64,
     pub submit_ns: AtomicU64,
     pub refused: AtomicU64,
+    /// Dispatches that went as one with others, and as how many.
+    pub joined: [AtomicU64; 2],
     /// Nanoseconds the device worked on frames it has said the time of.
     pub device_ns: AtomicU64,
     pub device_frames: AtomicU64,
@@ -102,6 +106,8 @@ pub struct Device {
     uploading: AtomicU64,
     pub stats: Stats,
     pub(crate) profile: Mutex<Profile>,
+    /// Small dispatches of one program go to the device as one.
+    pub joins: AtomicBool,
 }
 
 impl Device {
@@ -114,7 +120,7 @@ impl Device {
             free_chunks: Mutex::new(Vec::new()),
             free_big: Mutex::new(Vec::new()),
             busy: Mutex::new(Vec::new()),
-            uploads: Mutex::new(Uploads { cmd: None, staging: None, full: Vec::new(), images: Vec::new(), buffers: false }),
+            uploads: Mutex::new(Uploads { cmd: None, staging: None, full: Vec::new(), images: Vec::new(), buffers: false, written: HashSet::new() }),
             programs: Programs::new(),
             graveyard: Rest::default(),
             frame: AtomicU64::new(1),
@@ -128,6 +134,7 @@ impl Device {
             uploading: AtomicU64::new(0),
             stats: Stats::default(),
             profile: Mutex::default(),
+            joins: AtomicBool::new(true),
         };
         let d: &'static Device = Box::leak(Box::new(d));
         let mut c = gpu.commands()?;
@@ -177,6 +184,7 @@ impl Device {
             // (Video memory holds what was there before; a program that reads what nobody wrote is to find zeros, every time.)
             None if d.cpu != Cpu::Reads => self.clean(|u| {
                 u.buffers = true;
+                u.written.insert(r.serial);
                 u.cmd.as_mut().unwrap().fill_buffer(r.raw_buffer().unwrap(), 0, (d.size as u64).next_multiple_of(4).min(r.raw_buffer().unwrap().size), 0);
             })?,
             // SAFETY: new memory the processor sees, as large as asked for.
@@ -250,12 +258,16 @@ impl Device {
         Ok(())
     }
 
-    /// An image of this batch of uploads, made ready to be written once; `new`: nothing in it counts yet.
+    /// An image of this batch of uploads, made ready to be written; `new`: nothing in it counts yet, and each part is written once.
     fn writable(u: &mut Uploads, r: &Arc<Resource>, new: bool) {
-        if !u.images.iter().any(|x| Arc::ptr_eq(x, r)) {
+        let first = !u.images.iter().any(|x| Arc::ptr_eq(x, r));
+        // (One that was made empty in this batch is written again: without an order between the two it could stay empty. Found by the validation layer on 2026-12-26.)
+        if first || !new {
             let c = u.cmd.as_mut().unwrap();
-            c.image(r.image().unwrap(), if new { Access::Nothing } else { r.read_access() }, Access::CopyTo);
+            c.image(r.image().unwrap(), if !first { Access::CopyTo } else if new { Access::Nothing } else { r.read_access() }, Access::CopyTo);
             c.barriers();
+        }
+        if first {
             u.images.push(r.clone());
         }
     }
@@ -287,6 +299,11 @@ impl Device {
         self.staging(data.len() as u64, |u, b, at, out| {
             out.copy_from_slice(data);
             u.buffers = true;
+            if !u.written.insert(r.serial) {
+                let c = u.cmd.as_mut().unwrap();
+                c.buffers(Access::CopyTo, Access::CopyTo);
+                c.barriers();
+            }
             u.cmd.as_mut().unwrap().copy_buffer(b, at, r.raw_buffer().unwrap(), offset, data.len() as u64);
         })
     }
@@ -302,6 +319,7 @@ impl Device {
             let to = r.read_access();
             c.image(r.image().unwrap(), Access::CopyTo, to);
         }
+        u.written.clear();
         let buffers = std::mem::take(&mut u.buffers);
         if buffers {
             c.buffers(Access::CopyTo, Access::Arguments);

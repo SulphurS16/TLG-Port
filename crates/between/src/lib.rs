@@ -4,9 +4,12 @@
 //! is the place. So `mul(a, b)` does a first, then b. They are worked with in twice the precision a game keeps them in: far from the world's middle the places of a thing
 //! and of the camera are large numbers that nearly cancel out.
 
-/// The card's programs, compiled: corners, rows and particles for another moment; the places of things.
-pub const CORNERS: &[u8] = include_bytes!("../shaders/corners.comp.spv");
+/// The card's programs, compiled: corners, rows and particles for another moment, all as one; the places of things.
+pub const MOVED: &[u8] = include_bytes!("../shaders/moved.comp.spv");
 pub const PLACES: &[u8] = include_bytes!("../shaders/places.comp.spv");
+/// A pass over a whole depth image, and one that gives it another's depth.
+pub const WHOLE: &[u8] = include_bytes!("../shaders/depth.vert.spv");
+pub const DEPTH: &[u8] = include_bytes!("../shaders/depth.frag.spv");
 /// What a thing in the table of `places.comp` is: where it was, told as standing though it moves, seen by a light.
 pub const STANDS: u32 = 1;
 pub const STRAY: u32 = 2;
@@ -14,7 +17,7 @@ pub const LIGHT: u32 = 4;
 /// Words of a thing in that table, and how many of them are its numbers (the last ones).
 pub const THING: usize = 80;
 pub const NUMBERS: usize = 76;
-/// Where `corners.comp` finds the share for the picture itself and for the one before it.
+/// Where `moved.comp` finds the share for the picture itself and for the one before it.
 pub const PART: u32 = 0;
 pub const OLD: u32 = 1;
 

@@ -244,6 +244,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["watch", v @ ("on" | "off")] => watching::set(*v == "on"),
         ["finish", v] => finishing::switch(v)?,
         ["between", v] => between::switch(v)?,
+        ["join", v @ ("on" | "off")] => device().joins.store(*v == "on", Relaxed),
         ["gpu", n] => device().profile(n.parse().map_err(|_| "how many runs")?, false),
         ["gpu", n, "fine"] => device().profile(n.parse().map_err(|_| "how many runs")?, true),
         ["turn", v] => turn::command(v)?,
@@ -254,7 +255,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["follow", text] => *look::FOLLOW.lock() = (*text != "off").then(|| (text.to_string(), Vec::new())),
         ["made"] => drop(look::MADE.fetch_xor(true, Relaxed)),
         ["words", a, rest @ ..] => look::words(a, rest.first().and_then(|v| v.parse().ok()).unwrap_or(4))?,
-        _ => return Err("native dump <name> [frames] | trace [frames] | report | memory | stale | thing <address> | made | watch on|off | watch rest on|off | watch busy <ms> | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
+        _ => return Err("native dump <name> [frames] | trace [frames] | report | join on|off | memory | stale | thing <address> | made | watch on|off | watch rest on|off | watch busy <ms> | follow <text>|off | words <address, +offset, [pointer]+offset> [count]".into()),
     }
     Ok(())
 }

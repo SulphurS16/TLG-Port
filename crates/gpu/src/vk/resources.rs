@@ -469,9 +469,9 @@ impl Gpu {
     pub fn buffer(&'static self, size: u64, storage: bool) -> Result<Buffer, String> {
         self.buffer_in(size, Kind::Device, storage)
     }
-    /// Memory the processor fills in order and the device reads.
+    /// Memory the processor fills in order and the device reads, with a place in the table.
     pub fn upload_buffer(&'static self, size: u64) -> Result<Buffer, String> {
-        self.buffer_in(size, Kind::Upload, false)
+        self.buffer_in(size, Kind::Upload, true)
     }
     /// The same for what is only copied from.
     pub fn staging_buffer(&'static self, size: u64) -> Result<Buffer, String> {
