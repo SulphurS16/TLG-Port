@@ -96,6 +96,7 @@ const SIZES: &[&str] = &["1280x720", "1600x900", "1920x1080", "2560x1440", "3200
 const WHITES: Names = &[("0", "Same as Desktop"), ("150", "150"), ("200", "200"), ("250", "250"), ("300", "300 (PS4)"), ("400", "400"), ("500", "500")];
 const CAPS: Names = &[("game", "PS4 (30)"), ("60", "60"), ("90", "90"), ("120", "120"), ("144", "144"), ("165", "165"), ("240", "240"), ("display", "Display"), ("off", "Unlimited")];
 const SCALES: Names = &[("200", "200 % (Supersampling)"), ("150", "150 %"), ("125", "125 %"), ("100", "100 % (Native)"), ("77", "77 % (Ultra Quality)"), ("67", "67 % (Quality)"), ("58", "58 % (Balanced)"), ("50", "50 % (Performance)"), ("33", "33 % (Ultra Performance)")];
+const DETAILS: Names = &[("50", "50 %"), ("75", "75 %"), ("100", "100 % (PS4)"), ("150", "150 %"), ("200", "200 %"), ("300", "300 %")];
 const PROMPTS: Names = &[("auto", "Automatic"), ("keyboard", "Keyboard & Mouse"), ("xbox", "Xbox"), ("playstation", "PlayStation"), ("off", "Off")];
 const SPEAKERS: Names = &[("auto", "Automatic"), ("stereo", "Stereo"), ("5.1", "5.1 Surround"), ("7.1", "7.1 Surround"), ("headphones", "Headphones")];
 
@@ -124,6 +125,7 @@ pub const DEFS: &[Def] = &[
     d(Graphics, "sharpening", "Sharpening", "Makes the picture crisper.", Slider(0, 200, 10, " %"), "100"),
     d(Graphics, "shadows", "Shadow Quality", "How sharp shadows are. High needs more video memory.", Choice(&[("low", "Low"), ("ps4", "PS4"), ("high", "High")]), "ps4").start(),
     d(Graphics, "texture_filtering", "Texture Filtering", "Keeps textures sharp at an angle.", Choice(&[("2x", "2x"), ("4x", "4x (PS4)"), ("8x", "8x"), ("16x", "16x")]), "4x"),
+    d(Graphics, "detail_distance", "Detail Distance", "How far away models keep their detail.", Number(DETAILS, 50, 400), "100"),
     d(Graphics, "ambient_occlusion", "Ambient Occlusion", "Soft shading in corners.", Choice(&[("off", "Off"), ("half", "Half Resolution"), ("full", "Full Resolution")]), "half"),
     d(Graphics, "ray_traced_ao", "Ray-Traced AO", "Truer shading in corners. Half Resolution is faster.", Choice(&[("off", "Off"), ("half", "Half Resolution"), ("on", "Full Resolution")]), "off").later(),
     d(Graphics, "ray_traced_shadows", "Ray-Traced Shadows", "Truer shadows of the sun.", Toggle, "off").later(),
@@ -156,8 +158,9 @@ pub const DEFS: &[Def] = &[
     d(Controls, "vibration", "Vibration", "How strongly the controller vibrates.", Slider(0, 100, 10, " %"), "100"),
 
     d(Interface, "language", "Language", "The language of menus, subtitles and voices.", Text, "english").start(),
-    d(Interface, "hud_size", "Menu and HUD Size", "The size of menus, prompts and subtitles.", Slider(60, 110, 5, " %"), "100"),
-    d(Interface, "hud_width", "HUD Width", "Where the HUD sits on wide screens.", Choice(&[("frame", "Centred"), ("full", "Full Width")]), "frame").later(),
+    d(Interface, "menu_size", "Menu Size", "The size of menus and subtitles.", Slider(60, 110, 5, " %"), "100"),
+    d(Interface, "hud_scale", "HUD Size", "The size of the hints in play.", Slider(50, 150, 5, " %"), "100"),
+    d(Interface, "hud_width", "HUD Width", "Where the HUD sits on wide screens.", Choice(&[("frame", "Centred"), ("full", "Full Width")]), "frame"),
     d(Interface, "hud_margin", "HUD Edge Distance", "How far the HUD stays from the screen's edges.", Slider(0, 10, 2, " %"), "0"),
     d(Interface, "skip_intro", "Skip Intro Logos", "Starts at the title screen.", Toggle, "off").start(),
     d(Interface, "performance", "Performance Overlay", "Shows the frame rate and more in the corner.", Choice(&[("off", "Off"), ("small", "Small"), ("full", "Full")]), "off"),
@@ -182,8 +185,9 @@ pub const DEFS: &[Def] = &[
 /// Values prepared here that the game can't do yet (`*`: a number of the player's own).
 pub const LATER: &[(&str, &str)] = &[];
 
-/// Settings of versions before that do nothing any more: their lines stay in the player's file as they are. (`upscaling`: `render_scale` says it now, `values::UPSCALING`.)
-pub const GONE: &[&str] = &["new_shaders", "close_launcher", "upscaling"];
+/// Settings of versions before that do nothing any more: their lines stay in the player's file as they are. (`upscaling`: `render_scale` says it now; `hud_size`: `menu_size` and `hud_scale`,
+/// `values`.)
+pub const GONE: &[&str] = &["new_shaders", "close_launcher", "upscaling", "hud_size"];
 
 /// How versions before, or players by hand, wrote a value: key, that, what it is now.
 const OLD: &[(&str, &str, &str)] = &[
@@ -251,10 +255,10 @@ pub fn picture_keys() -> impl Iterator<Item = &'static str> {
 pub const PRESET: &str = "preset";
 /// What each preset sets. The size of the picture, the anti-aliasing and the effects stay the player's: what the screen and the eye want, not what the card can.
 pub const PRESETS: &[(&str, &[(&str, &str)])] = &[
-    ("low", &[("texture_filtering", "4x"), ("shadows", "low"), ("ambient_occlusion", "off"), ("reflections", "off")]),
-    ("ps4", &[("texture_filtering", "4x"), ("shadows", "ps4"), ("ambient_occlusion", "half"), ("reflections", "on")]),
-    ("high", &[("texture_filtering", "16x"), ("shadows", "ps4"), ("ambient_occlusion", "half"), ("reflections", "on")]),
-    ("max", &[("texture_filtering", "16x"), ("shadows", "high"), ("ambient_occlusion", "full"), ("reflections", "on")]),
+    ("low", &[("texture_filtering", "4x"), ("shadows", "low"), ("detail_distance", "75"), ("ambient_occlusion", "off"), ("reflections", "off")]),
+    ("ps4", &[("texture_filtering", "4x"), ("shadows", "ps4"), ("detail_distance", "100"), ("ambient_occlusion", "half"), ("reflections", "on")]),
+    ("high", &[("texture_filtering", "16x"), ("shadows", "ps4"), ("detail_distance", "150"), ("ambient_occlusion", "half"), ("reflections", "on")]),
+    ("max", &[("texture_filtering", "16x"), ("shadows", "high"), ("detail_distance", "300"), ("ambient_occlusion", "full"), ("reflections", "on")]),
 ];
 
 // ---- What this PC offers ---------------------------------------------------------------------------------------------------------------------------------
@@ -445,6 +449,7 @@ pub fn values(key: &str, here: &Here, v: &Values) -> Vec<(String, String)> {
         }
         "hdr_white" => numbers(&[0, 80, 100, 150, 200, 250, 300, 400], " nits", &[("0", "Same as Desktop")]),
         "field_of_view" => numbers(&[0, 5, 10, 15, 20, 25, 30], "", &[("0", "Default"), ("5", "+ 5"), ("10", "+ 10"), ("15", "+ 15"), ("20", "+ 20"), ("25", "+ 25"), ("30", "+ 30")]),
+        "detail_distance" => numbers(&[50, 75, 100, 150, 200, 300], " %", &[("100", "100 % (PS4)")]),
         "camera_distance" => numbers(&[70, 80, 90, 100, 110, 120, 130, 140, 150, 175, 200], " %", &[("100", "Default")]),
         "save_backups" => numbers(&[0, 1, 3, 5, 10, 20, 50], "", &[("0", "Off")]),
         "sharpening" => numbers(&(0..=20).map(|k| k * 10).collect::<Vec<_>>(), " %", &[("100", "100 % (PS4)")]),
@@ -532,7 +537,7 @@ pub fn normalize(d: &Def, value: &str) -> Result<String, String> {
         Choice(l) => word(l).map_or_else(|| no(format!("one of {}", words(l))), Ok),
         Slider(lo, hi, ..) => {
             // (The size of menus and HUD was offered in less steps than the file took.)
-            let (lo, hi) = if d.key == "hud_size" { (50, 150) } else { (lo, hi) };
+            let (lo, hi) = if matches!(d.key, "menu_size" | "hud_scale") { (50, 150) } else { (lo, hi) };
             match low.trim_end_matches('%').trim().parse::<i32>() {
                 Ok(n) if (lo..=hi).contains(&n) => Ok(n.to_string()),
                 _ => no(format!("a number from {lo} to {hi}")),
@@ -673,7 +678,7 @@ pub mod tests {
         };
         assert_eq!(now("mouse_sensitivity_x", "0.37").1, "37 %");
         assert_eq!(now("mouse_sensitivity_x", "1.255"), ("1.255".into(), "126 %".into()));
-        assert_eq!(now("hud_size", "130").1, "130 %");
+        assert_eq!(now("menu_size", "130").1, "130 %");
         assert_eq!(now("audio_device", "Gone").1, "Gone");
         assert_eq!(now("render_resolution", "3440x1440").1, "3440 x 1440");
         assert_eq!(now("window_size", "1000x700").1, "1000 x 700");

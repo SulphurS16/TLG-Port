@@ -73,8 +73,6 @@ const SET: &[(&str, &str, &str)] = &[
     ("bloom", "off", "off"),
     ("aspect_ratio", "32:9", "32:9"),
     ("button_prompts", "playstation", "playstation"),
-    ("hud_size", "150", "150"),
-    ("hud_size", "50", "50"),
     ("skip_intro", "on", "on"),
     ("speakers", "7.1", "7.1"),
     ("audio_device", "Speakers (Realtek #2)", "Speakers (Realtek #2)"),
@@ -134,6 +132,13 @@ fn everything_a_player_could_set_counts() {
             let old = text.replace(&format!("{line}\n"), "upscaling = performance # faster\n");
             assert_eq!(Values::parse(&old, "").0.get("render_scale"), "50", "{version}");
             assert_eq!(Values::parse(&format!("{old}render_scale = 100\n"), "").0.get("render_scale"), "100", "{version}");
+        }
+        // (And the one size of menus and hints is that of each, until its own is set.)
+        if let Some(line) = line_of(text, "hud_size") {
+            let old = text.replace(&format!("{line}\n"), "hud_size = 80 # smaller\n");
+            let both = |t: &str| ["menu_size", "hud_scale"].map(|k| Values::parse(t, "").0.get(k));
+            assert_eq!(both(&old), ["80", "80"], "{version}");
+            assert_eq!(both(&format!("{old}hud_scale = 120\n")), ["80", "120"], "{version}");
         }
     }
     let text = SETTINGS[8].1.replace("window_width = 0", "window_width = 1600").replace("window_height = 0", "window_height = 900").replace("frame_cap = game", "frame_cap = 60").replace("display_mode = windowed", "display_mode = fullscreen");

@@ -321,7 +321,11 @@ impl Dlss {
         let mut c = g.commands()?;
         let mut r = 0;
         c.lend(|cb| r = unsafe { (n.create_feature)(cb, FEATURE_SUPER_SAMPLING, params, &mut d.handle) });
-        let done = g.submit(vec![c.finish()], &[], None)?;
+        let made = c.finish();
+        if made.broken() {
+            return Err("no memory for the recording that makes it".into());
+        }
+        let done = g.submit(vec![made], &[], None)?;
         if !ok(r) || d.handle.is_null() {
             d.handle = std::ptr::null_mut();
             return Err(format!("DLSS feature not created ({r:#x})"));

@@ -77,6 +77,8 @@ Field of View	Synsfelt
 How much you see at once.	Hvor meget du kan se på én gang.
 Camera Distance	Kameraafstand
 How far the camera stays behind the boy.	Hvor langt kameraet holdes bag drengen.
+Detail Distance	Detaljeafstand
+How far away models keep their detail.	Hvor langt væk modeller beholder detaljer.
 Motion Blur	Bevægelsessløring
 Blurs the picture when the camera turns quickly.	Slører billedet, når kameraet drejer hurtigt.
 Depth of Field	Dybdeskarphed
@@ -123,8 +125,10 @@ Vibration	Vibration
 How strongly the controller vibrates.	Hvor kraftigt controlleren vibrerer.
 Language	Sprog
 The language of menus, subtitles and voices.	Sproget i menuer, undertekster og stemmer.
-Menu and HUD Size	Menu- og HUD-størrelse
-The size of menus, prompts and subtitles.	Størrelsen på menuer, symboler og undertekster.
+Menu Size	Menustørrelse
+The size of menus and subtitles.	Størrelsen på menuer og undertekster.
+HUD Size	HUD-størrelse
+The size of the hints in play.	Størrelsen på tip i spillet.
 HUD Width	HUD-bredde
 Where the HUD sits on wide screens.	Hvor HUD'en sidder på brede skærme.
 HUD Edge Distance	HUD-kantafstand

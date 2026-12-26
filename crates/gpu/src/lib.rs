@@ -6,6 +6,7 @@
 //! feature and never by maker, and can be switched off (`GPU_WITHOUT`) to try its fallback.
 
 mod format;
+pub mod guard;
 mod rest;
 mod vk;
 

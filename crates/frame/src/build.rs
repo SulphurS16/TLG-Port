@@ -185,16 +185,17 @@ impl Device {
                 held = 0;
             }
         }
-        let mut work: Vec<Mutex<Option<Work>>> = t.work.drain(..).map(Mutex::new).collect();
-        let done: Vec<Mutex<Option<Result<Submission, String>>>> = shares.iter().map(|_| Mutex::new(None)).collect();
+        let done: Vec<Mutex<Option<Submission>>> = shares.iter().map(|_| Mutex::new(None)).collect();
         let first = shares.iter().position(|s| !s.is_empty());
-        let (t, w) = (&*t, &work);
+        let t = &*t;
         let refused = AtomicU64::new(0);
         self.crew.run(shares.len(), &|i| {
             if shares[i].is_empty() {
                 return;
             }
-            let r = if again { self.gpu.commands_again() } else { self.gpu.commands_large() }.map(|mut c| {
+            // (Again where the driver had no memory for it: nothing of the tape is used up by being recorded.)
+            let r = self.gpu.patiently(|| {
+                let mut c = if again { self.gpu.commands_again() } else { self.gpu.commands_large() }?;
                 let mut set = Set::default();
                 if let Some(m) = marks.filter(|_| Some(i) == first) {
                     m.begin(&mut c);
@@ -202,7 +203,7 @@ impl Device {
                 for p in &shares[i] {
                     let over = match p {
                         Part::Run(s) => {
-                            self.run_work(t, *s, w, &mut c, &mut set, marks);
+                            self.run_work(t, *s, &mut c, &mut set, marks);
                             None
                         }
                         Part::Draws(s, n, r, first, last) => {
@@ -214,7 +215,7 @@ impl Device {
                         m.end(s, 0, &mut c);
                     }
                 }
-                c.finish()
+                Ok(c.finish())
             });
             *done[i].lock() = Some(r);
         });
@@ -224,43 +225,74 @@ impl Device {
                 out.push(Piece::Each(b, f));
             }
             if !shares[i].is_empty() {
-                out.push(Piece::Made(d.into_inner().unwrap_or(Err("a share of the frame was left out".into()))?));
+                out.push(Piece::Made(d.into_inner().unwrap_or_else(|| Submission::missing(self.gpu))));
             }
         }
-        work.clear();
         self.stats.refused.fetch_add(refused.load(Relaxed), Relaxed);
         Ok(stops)
     }
 
-    /// The recordings of run `run` of a tape's pieces, behind what `subs` holds.
-    pub(crate) fn pieces(&'static self, l: &[Piece], run: u32, subs: &mut Vec<Submission>) -> Result<(), String> {
+    /// The recordings of run `run` of a tape's pieces, behind what `subs` holds. False: one of them couldn't be made, and none of them will be sent.
+    pub(crate) fn pieces(&'static self, l: &[Piece], run: u32, subs: &mut Vec<Submission>) -> bool {
+        let mut whole = true;
         for p in l {
-            subs.push(match p {
+            let s = match p {
                 Piece::Made(s) => s.clone(),
-                Piece::Each(b, f) => {
+                Piece::Each(b, f) => self.gpu.patiently(|| {
                     let mut c = self.gpu.commands()?;
                     if !b.is_empty() {
                         c.all(b);
                     }
                     f(run, &mut c);
-                    c.finish()
+                    Ok(c.finish())
+                }),
+            };
+            whole &= !s.broken();
+            subs.push(s);
+        }
+        whole
+    }
+
+    /// Nothing of a tape that can't be sent but what brings all it touches to where its end leaves it: the next one goes on from there.
+    pub(crate) fn only_order(&'static self, t: &Tape) -> Submission {
+        self.gpu
+            .patiently(|| {
+                let mut c = self.gpu.commands()?;
+                for s in &t.order.steps {
+                    match s {
+                        Step::Run(l) => l.iter().filter(|l| !l.before.is_empty()).for_each(|l| c.all(&l.before)),
+                        Step::Pass(b, _) if !b.is_empty() => c.all(b),
+                        Step::Pass(..) => {}
+                    }
                 }
-            });
-        }
-        Ok(())
+                Ok(c.finish())
+            })
+            .apart()
     }
 
-    /// Makes the commands of a tape that draws nothing.
-    pub(crate) fn build_beside(&'static self, t: &mut Tape, c: &mut Commands) {
+    /// Makes the commands of a tape that draws nothing: before and after everything of it a stop, where `whole`. (It is never left out: the engine's processor side goes by what it finds, and ended the game
+    /// with a node that wasn't there when some was missing. So this waits long for memory, and gives up with an error.)
+    pub(crate) fn build_beside(&'static self, t: &mut Tape, whole: bool) -> Result<Submission, String> {
         self.together(t);
-        let work: Vec<Mutex<Option<Work>>> = t.work.drain(..).map(Mutex::new).collect();
-        let mut set = Set::default();
-        for i in 0..t.order.steps.len() {
-            self.run_work(t, i, &work, c, &mut set, None);
-        }
+        let t = &*t;
+        let s = self.gpu.patiently_for(std::time::Duration::from_secs(30), || {
+            let mut c = self.gpu.commands_beside()?;
+            if whole {
+                c.everything();
+            }
+            let mut set = Set::default();
+            for i in 0..t.order.steps.len() {
+                self.run_work(t, i, &mut c, &mut set, None);
+            }
+            if whole {
+                c.everything();
+            }
+            Ok(c.finish())
+        });
+        if s.broken() { Err("the driver has had no memory for half a minute".into()) } else { Ok(s) }
     }
 
-    fn run_work(&'static self, t: &Tape, step: usize, work: &[Mutex<Option<Work>>], c: &mut Commands, set: &mut Set, marks: Option<&Marks>) {
+    fn run_work(&'static self, t: &Tape, step: usize, c: &mut Commands, set: &mut Set, marks: Option<&Marks>) {
         let Step::Run(levels) = &t.order.steps[step] else { return };
         let mut at = 0;
         for (i, l) in levels.iter().enumerate() {
@@ -268,7 +300,7 @@ impl Device {
                 c.all(&l.before);
             }
             for &n in &l.work {
-                if let Some(w) = work[n as usize].lock().take() {
+                if let Some(w) = &t.work[n as usize] {
                     self.one(t, w, c, set);
                 }
                 if let Some(m) = marks.filter(|m| m.fine()) {
@@ -282,8 +314,8 @@ impl Device {
         }
     }
 
-    fn one(&'static self, t: &Tape, w: Work, c: &mut Commands, set: &mut Set) {
-        match w {
+    fn one(&'static self, t: &Tape, w: &Work, c: &mut Commands, set: &mut Set) {
+        match *w {
             Work::Dispatch(d) => {
                 let d = &t.dispatches[d as usize];
                 let Some(p) = self.compute(d.program) else { return };
@@ -324,31 +356,31 @@ impl Device {
                     c.label_end();
                 }
             }
-            Work::CopyBuffer { from, to } => {
+            Work::CopyBuffer { ref from, ref to } => {
                 if let (Some(a), Some(b)) = (from.get(), to.get()) {
                     c.copy_buffer(a, from.offset as u64, b, to.offset as u64, from.size.min(to.size) as u64);
                 }
             }
-            Work::CopyParts { from, to, parts } => {
+            Work::CopyParts { ref from, to, ref parts } => {
                 if let (Some(a), Some(b)) = (from.get(), to.raw_buffer()) {
                     let l: Vec<(u64, u64, u64)> = parts.iter().map(|p| (from.offset as u64 + p.0 as u64, p.1 as u64, p.2 as u64)).collect();
                     c.copy_parts(a, b, &l);
                 }
             }
-            Work::ToImage { from, row, rows, to, region, stencil } => {
+            Work::ToImage { ref from, row, rows, to, ref region, stencil } => {
                 if let (Some(a), Some(i)) = (from.get(), to.image()) {
-                    c.copy_to_image(a, from.offset as u64, row, rows, i, &region, stencil);
+                    c.copy_to_image(a, from.offset as u64, row, rows, i, region, stencil);
                 }
             }
-            Work::FromImage { from, region, to, stencil } => {
+            Work::FromImage { from, ref region, ref to, stencil } => {
                 if let (Some(b), Some(i)) = (to.get(), from.image()) {
-                    c.copy_from_image(i, &region, b, to.offset as u64, stencil);
+                    c.copy_from_image(i, region, b, to.offset as u64, stencil);
                 }
             }
-            Work::CopyImage { from, a, to, b } => {
+            Work::CopyImage { from, ref a, to, ref b } => {
                 if let (Some(x), Some(y)) = (from.image(), to.image()) {
                     let alike = from.texture.zip(to.texture).is_some_and(|(p, q)| p.format.bytes() == q.format.bytes());
-                    if alike && a.size == b.size { c.copy_image(x, &a, y, &b) } else { c.blit(x, &a, y, &b, !from.is_depth()) }
+                    if alike && a.size == b.size { c.copy_image(x, a, y, b) } else { c.blit(x, a, y, b, !from.is_depth()) }
                 }
             }
             Work::ClearColor { to, mip, layer, layers, color } => {
@@ -361,16 +393,16 @@ impl Device {
                     c.clear_depth(i, mip, layer, layers, depth, stencil);
                 }
             }
-            Work::Fill { to, word } => {
+            Work::Fill { ref to, word } => {
                 if let Some(b) = to.get() {
                     c.fill_buffer(b, to.offset as u64, to.size as u64, word);
                 }
             }
-            Work::Other(f) => {
+            Work::Other(ref f) => {
                 f(c);
                 *set = Set::default();
             }
-            Work::Each(f) => {
+            Work::Each(ref f) => {
                 f(1, c);
                 *set = Set::default();
             }

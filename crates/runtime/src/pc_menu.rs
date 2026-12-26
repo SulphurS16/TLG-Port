@@ -166,10 +166,10 @@ pub fn call(args: &[String]) -> Vec<String> {
         "now" => vec![format!("{:.4}", crate::log::elapsed_ms() / 1000.0)],
         // cap -> "game" while the frame-rate limit is the game's 30 fps
         "cap" => vec![if crate::pacing::frame_cap() == crate::config::FrameCap::Game { "game".into() } else { "above".into() }],
-        // hud -> how far the hint boxes are moved right and down
+        // hud on|off: what is drawn from here on is the HUD's (`native::hud`), or not
         "hud" => {
-            let (x, y) = crate::sizes::hud_shift();
-            vec![x.to_string(), y.to_string()]
+            crate::native::hud::draws(a(1) == "on");
+            vec![]
         }
         // (The atlas texture's name, for the script's Load.)
         "atlas" => vec![crate::pc_files::ATLAS_NAME.into(), crate::pc_files::ATLAS_W.to_string(), crate::pc_files::ATLAS_H.to_string()],

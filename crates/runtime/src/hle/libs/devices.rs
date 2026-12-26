@@ -172,6 +172,7 @@ sysv! {
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| crate::info!("scePadReadState: first call (handle {h})"));
         crate::native::latency::read();
+        crate::exception::fault_if_asked();
         std::ptr::write_unaligned(data, read_pad());
         0
     }
@@ -183,6 +184,7 @@ sysv! {
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| crate::info!("scePadRead: first call (handle {h}, up to {num} states)"));
         crate::native::latency::read();
+        crate::exception::fault_if_asked();
         std::ptr::write_unaligned(data, read_pad());
         1
     }

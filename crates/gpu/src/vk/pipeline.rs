@@ -13,6 +13,8 @@ pub struct Module(Arc<Raw>);
 struct Raw {
     gpu: &'static Gpu,
     raw: vk::ShaderModule,
+    /// The sum of its words.
+    sum: u64,
 }
 
 impl Drop for Raw {
@@ -139,9 +141,31 @@ impl Gpu {
             }
             _ => spirv,
         };
+        let sum = spirv.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, w| (h ^ *w as u64).wrapping_mul(0x100_0000_01B3));
         // SAFETY: the words come from this port's own translators, checked by the validator in development.
         let raw = err("program", unsafe { self.dev.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(spirv), None) })?;
-        Ok(Module(Arc::new(Raw { gpu: self, raw })))
+        Ok(Module(Arc::new(Raw { gpu: self, raw, sum })))
+    }
+
+    /// `ask` has the driver compile the pipeline the port knows by `key`. One it crashes in is left out, now and from the next start on (`guard`).
+    fn asked(&self, key: u64, ask: impl FnOnce() -> Result<vk::Pipeline, vk::Result>) -> Result<vk::Pipeline, String> {
+        let r = match self.guard.get() {
+            Some(g) => g.run(key, ask),
+            None => crate::guard::call(ask).unwrap_or(Err(vk::Result::ERROR_UNKNOWN)).map_err(crate::guard::Broken::Refused),
+        };
+        r.map_err(|b| match b {
+            crate::guard::Broken::Refused(e) => e.to_string(),
+            crate::guard::Broken::Crashed => "the driver crashes in it".into(),
+        })
+    }
+    /// From now on what the driver crashes in is noted in this folder, and left out at the next starts.
+    pub fn guard_in(&self, folder: &std::path::Path) {
+        let driver: String = format!("{} {}", self.caps.name, self.caps.driver).chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '-' }).collect();
+        _ = self.guard.set(crate::guard::Guard::new(Some(folder.join("driver")), &driver));
+    }
+    /// The program ends: what is being compiled now is no sign of a crash.
+    pub fn ended(&self) {
+        self.guard.get().into_iter().for_each(|g| g.ended());
     }
 
     /// `lanes`: how many have to run together (0: whatever the device likes).
@@ -153,8 +177,9 @@ impl Gpu {
         }
         let info = [vk::ComputePipelineCreateInfo::default().stage(stage).layout(self.layouts[1])];
         // SAFETY: plain object creation.
-        let p = unsafe { self.dev.create_compute_pipelines(self.cache, &info, None) }.map_err(|e| format!("compute pipeline: {}", e.1))?;
-        Ok(Pipeline { gpu: self, raw: p[0], compute: true, parts: vec![] })
+        let ask = || unsafe { self.dev.create_compute_pipelines(self.cache, &info, None) }.map(|p| p[0]).map_err(|e| e.1);
+        let raw = self.asked(m.0.sum.rotate_left(7) ^ lanes as u64, ask).map_err(|e| format!("compute pipeline: {e}"))?;
+        Ok(Pipeline { gpu: self, raw, compute: true, parts: vec![] })
     }
 
     /// A whole pipeline, made in one piece.
@@ -185,8 +210,13 @@ impl Gpu {
         let mut l = vk::PipelineLibraryCreateInfoKHR::default().libraries(&raw);
         let flags = if best { vk::PipelineCreateFlags::LINK_TIME_OPTIMIZATION_EXT } else { vk::PipelineCreateFlags::empty() };
         let info = [vk::GraphicsPipelineCreateInfo::default().flags(flags).layout(self.layouts[0]).push_next(&mut l)];
-        // SAFETY: plain object creation.
-        let p = unsafe { self.dev.create_graphics_pipelines(self.cache, &info, None) }.map_err(|e| format!("joined pipeline: {}", e.1))?;
+        // (Little or nothing is compiled here, but a driver can crash in it all the same: NVIDIA's 621.40 did in another port, 2026-12-26.)
+        let made = crate::guard::call(|| {
+            crate::guard::may_break();
+            // SAFETY: plain object creation.
+            unsafe { self.dev.create_graphics_pipelines(self.cache, &info, None) }
+        });
+        let p = made.ok_or("joined pipeline: the driver crashes in it")?.map_err(|e| format!("joined pipeline: {}", e.1))?;
         Ok(Pipeline { gpu: self, raw: p[0], compute: false, parts: parts.into() })
     }
 
@@ -274,9 +304,28 @@ impl Gpu {
             info = info.flags(vk::PipelineCreateFlags::LIBRARY_KHR | vk::PipelineCreateFlags::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT).push_next(&mut lib);
         }
         // SAFETY: plain object creation.
-        let p = unsafe { self.dev.create_graphics_pipelines(self.cache, &[info], None) }.map_err(|e| format!("{}: {}", if part.is_some() { "part of a pipeline" } else { "pipeline" }, e.1))?;
-        Ok(p[0])
+        let ask = || unsafe { self.dev.create_graphics_pipelines(self.cache, &[info], None) }.map(|p| p[0]).map_err(|e| e.1);
+        let what = if part.is_some() { "part of a pipeline" } else { "pipeline" };
+        // (Parts without a program are nothing to compile.)
+        if stages.is_empty() {
+            return ask().map_err(|e| format!("{what}: {e}"));
+        }
+        self.asked(key(d, part), ask).map_err(|e| format!("{what}: {e}"))
     }
+}
+
+/// What a pipeline is known by from one start to the next: its programs, the part of it, and what else the driver may compile it by.
+fn key(d: &PipelineDesc, part: Option<Lib>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    for m in [d.vertex, d.control, d.evaluation, d.geometry, d.pixel] {
+        m.map_or(0, |m| m.0.sum).hash(&mut h);
+    }
+    (part.map_or(0, |p| p.as_raw()), d.samples, d.wireframe, d.clamp_depth, d.alpha_to_coverage, d.undrawn).hash(&mut h);
+    if part.is_none() {
+        (d.colors, d.depth, d.blend).hash(&mut h);
+    }
+    h.finish()
 }
 
 pub(crate) fn stencil_op(o: u8) -> vk::StencilOp {

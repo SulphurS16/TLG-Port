@@ -77,6 +77,8 @@ Field of View	Näkökenttä
 How much you see at once.	Kuinka paljon näet kerralla.
 Camera Distance	Kameran etäisyys
 How far the camera stays behind the boy.	Kuinka kaukana kamera pysyy pojan takana.
+Detail Distance	Yksityiskohtien etäisyys
+How far away models keep their detail.	Kuinka kaukana mallit pysyvät tarkkoina.
 Motion Blur	Liike-epäterävyys
 Blurs the picture when the camera turns quickly.	Sumentaa kuvan, kun kamera kääntyy nopeasti.
 Depth of Field	Syväterävyys
@@ -123,8 +125,10 @@ Vibration	Värinä
 How strongly the controller vibrates.	Kuinka voimakkaasti ohjain värisee.
 Language	Kieli
 The language of menus, subtitles and voices.	Valikoiden, tekstitysten ja puheen kieli.
-Menu and HUD Size	Valikoiden ja HUDin koko
-The size of menus, prompts and subtitles.	Valikoiden, merkkien ja tekstitysten koko.
+Menu Size	Valikoiden koko
+The size of menus and subtitles.	Valikoiden ja tekstitysten koko.
+HUD Size	HUDin koko
+The size of the hints in play.	Pelin aikana näkyvien vihjeiden koko.
 HUD Width	HUD-leveys
 Where the HUD sits on wide screens.	Missä HUD on leveillä näytöillä.
 HUD Edge Distance	HUD-reunaväli

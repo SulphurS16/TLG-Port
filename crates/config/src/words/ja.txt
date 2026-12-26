@@ -77,6 +77,8 @@ Field of View	視野角
 How much you see at once.	一度に見える範囲
 Camera Distance	カメラ距離
 How far the camera stays behind the boy.	カメラが少年の後ろに離れる距離
+Detail Distance	ディテール距離
+How far away models keep their detail.	モデルが細部を保つ距離
 Motion Blur	モーションブラー
 Blurs the picture when the camera turns quickly.	カメラが速く回ると映像がぼけます
 Depth of Field	被写界深度
@@ -123,8 +125,10 @@ Vibration	振動
 How strongly the controller vibrates.	コントローラーの振動の強さ
 Language	言語
 The language of menus, subtitles and voices.	メニュー、字幕、音声の言語
-Menu and HUD Size	メニューとHUDの大きさ
-The size of menus, prompts and subtitles.	メニュー、ボタン表示、字幕の大きさ
+Menu Size	メニューの大きさ
+The size of menus and subtitles.	メニューと字幕の大きさです。
+HUD Size	HUDの大きさ
+The size of the hints in play.	プレイ中のヒントの大きさです。
 HUD Width	HUDの幅
 Where the HUD sits on wide screens.	横長の画面でのHUDの位置
 HUD Edge Distance	HUDの端からの距離

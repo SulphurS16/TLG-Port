@@ -552,11 +552,11 @@ mod tests {
 
     #[test]
     fn every_setting_is_there_as_text() {
-        let (s, errs) = parse("sharpening = 150\nshadows = High # sharper\naudio_device = Speakers (Realtek #2)\nhud_size = 300\nspeakers = 9.1\n");
+        let (s, errs) = parse("sharpening = 150\nshadows = High # sharper\naudio_device = Speakers (Realtek #2)\nmenu_size = 300\nspeakers = 9.1\n");
         assert_eq!((s.pc["sharpening"].as_str(), s.pc["shadows"].as_str()), ("150", "high"));
         assert_eq!(parse("shadows = Ultra").0.pc["shadows"], "high");
         assert_eq!(s.pc["audio_device"], "Speakers (Realtek #2)");
-        assert_eq!((s.pc["hud_size"].as_str(), s.pc["speakers"].as_str()), ("100", "auto"));
+        assert_eq!((s.pc["menu_size"].as_str(), s.pc["speakers"].as_str()), ("100", "auto"));
         assert_eq!(errs.len(), 2, "{errs:?}");
         assert_eq!(s.pc.len(), crate::table::DEFS.len());
     }

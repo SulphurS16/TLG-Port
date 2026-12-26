@@ -798,7 +798,9 @@ impl Layer {
         let topology = c.topology().ok_or("a topology nobody knows")?;
         if crate::sizes::ui_area_active() && topology == gpu::Topology::Triangles && targets.depth.is_none() && targets.colors[0].is_some_and(|t| videoout::is_display_buffer(t.resource.name.load(Relaxed))) {
             let size = targets.colors[0].map_or([1; 3], |t| t.resource.texture.map_or([1; 3], |x| x.size(0)));
-            (viewport, scissor) = interface(viewport, scissor, size[0] as f32, size[1] as f32);
+            let (w, h) = (size[0] as f32, size[1] as f32);
+            let area = if super::hud::mine() { crate::sizes::hud_area(w, h) } else { crate::sizes::ui_area(w, h) };
+            (viewport, scissor) = interface(viewport, scissor, w, h, area);
         }
         if role == upscaling::Role::Sprite && targets.depth.is_none() {
             if let (Some(t), Some(p)) = (targets.colors[0], upscaling::first_texture(c.slots(1).resources, 0)) {
@@ -1216,17 +1218,13 @@ fn surfaces(c: &Graphics) -> Option<(&'static Resource, &'static Resource)> {
     Some((motion, target(c.depth_target()?)?))
 }
 
-/// The game's interface (menus, prompts, subtitles) is lists of triangles drawn over the finished picture. It goes into an area of its
-/// own there: the size chosen for it, and 16:9 on wider pictures.
-fn interface(v: gpu::Viewport, s: gpu::Rect, w: f32, h: f32) -> (gpu::Viewport, gpu::Rect) {
-    let (ax, ay, aw, ah) = crate::sizes::ui_area(w, h);
+/// The game's interface (menus, hints, subtitles) is lists of triangles drawn over the finished picture. It goes into an area of its
+/// own there: the size chosen for it, and 16:9 on wider pictures. The hints have another.
+fn interface(v: gpu::Viewport, s: gpu::Rect, w: f32, h: f32, (ax, ay, aw, ah): (f32, f32, f32, f32)) -> (gpu::Viewport, gpu::Rect) {
     let (kx, ky) = (aw / w, ah / h);
     let at = |x: i32, a: f32, k: f32| (a + x as f32 * k).round() as i32;
     let (x0, y0) = (at(s.x, ax, kx).max(0), at(s.y, ay, ky).max(0));
     let (x1, y1) = (at(s.x + s.width as i32, ax, kx).min(w as i32), at(s.y + s.height as i32, ay, ky).min(h as i32));
-    // (With a HUD as wide as the picture, only what the game cuts off within its own area is cut off at the sides.)
-    let wide = crate::sizes::hud_is_wide();
-    let (x0, x1) = (if wide && s.x <= 0 { 0 } else { x0 }, if wide && s.x + s.width as i32 >= w as i32 { w as i32 } else { x1 });
     (
         gpu::Viewport { x: ax + v.x * kx, y: ay + v.y * ky, width: v.width * kx, height: v.height * ky, ..v },
         gpu::Rect { x: x0, y: y0, width: (x1 - x0).max(0) as u32, height: (y1 - y0).max(0) as u32 },

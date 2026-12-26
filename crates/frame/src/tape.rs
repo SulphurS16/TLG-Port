@@ -160,7 +160,7 @@ pub(crate) enum Work {
     ClearColor { to: &'static Resource, mip: u32, layer: u32, layers: u32, color: [u32; 4] },
     ClearDepth { to: &'static Resource, mip: u32, layer: u32, layers: u32, depth: Option<f32>, stencil: Option<u8> },
     Fill { to: Bound, word: u32 },
-    Other(Box<dyn FnOnce(&mut Commands) + Send>),
+    Other(Box<dyn Fn(&mut Commands) + Send + Sync>),
     /// Recorded anew each time the tape runs, in a run of its own.
     Each(Each),
 }

@@ -77,6 +77,8 @@ Field of View	視野角度
 How much you see at once.	一次可見的範圍
 Camera Distance	視角距離
 How far the camera stays behind the boy.	鏡頭位於少年後方的距離
+Detail Distance	細節距離
+How far away models keep their detail.	模型維持細節的距離
 Motion Blur	動態模糊
 Blurs the picture when the camera turns quickly.	視角快速轉動時畫面變模糊
 Depth of Field	景深
@@ -123,8 +125,10 @@ Vibration	震動
 How strongly the controller vibrates.	控制器震動的強度
 Language	語言
 The language of menus, subtitles and voices.	選單、字幕與語音的語言
-Menu and HUD Size	選單與 HUD 大小
-The size of menus, prompts and subtitles.	選單、按鈕提示與字幕的大小
+Menu Size	選單大小
+The size of menus and subtitles.	選單和字幕的大小。
+HUD Size	HUD 大小
+The size of the hints in play.	遊戲中提示的大小。
 HUD Width	抬頭顯示器寬度
 Where the HUD sits on wide screens.	寬螢幕上 HUD 的位置
 HUD Edge Distance	抬頭顯示器邊距

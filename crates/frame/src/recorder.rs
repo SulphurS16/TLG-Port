@@ -820,8 +820,8 @@ impl Recorder {
         self.work(Work::ClearDepth { to, mip, layer, layers, depth, stencil }, &[level(to, mip, Access::CopyTo)]);
     }
 
-    /// Work of the caller's own: what it uses is brought into the accesses named first, whole, and is to be left in them.
-    pub fn other(&mut self, uses: &[(&'static Resource, Access)], f: impl FnOnce(&mut gpu::Commands) + Send + 'static) {
+    /// Work of the caller's own: what it uses is brought into the accesses named first, whole, and is to be left in them. (It is recorded again where the driver had no memory for it the first time.)
+    pub fn other(&mut self, uses: &[(&'static Resource, Access)], f: impl Fn(&mut gpu::Commands) + Send + Sync + 'static) {
         let l: Vec<Touch> = uses.iter().map(|u| whole(u.0, u.1)).collect();
         self.work(Work::Other(Box::new(f)), &l);
     }

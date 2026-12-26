@@ -78,6 +78,8 @@ Field of View
 How much you see at once.
 Camera Distance
 How far the camera stays behind the boy.
+Detail Distance
+How far away models keep their detail.
 Motion Blur
 Blurs the picture when the camera turns quickly.
 Depth of Field
@@ -124,8 +126,10 @@ Vibration
 How strongly the controller vibrates.
 Language
 The language of menus, subtitles and voices.
-Menu and HUD Size
-The size of menus, prompts and subtitles.
+Menu Size
+The size of menus and subtitles.
+HUD Size
+The size of the hints in play.
 HUD Width
 Where the HUD sits on wide screens.
 HUD Edge Distance

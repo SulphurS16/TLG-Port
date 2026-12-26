@@ -22,6 +22,10 @@ fn scale_of(upscaling: &str) -> Option<&'static str> {
     [("quality", "67"), ("balanced", "58"), ("performance", "50"), ("ultra_performance", "33")].iter().find(|x| x.0 == upscaling.trim().to_ascii_lowercase()).map(|x| x.1)
 }
 
+/// The size of menus and hints together, as versions before had it: each has its own now.
+const BOTH_SIZES: &str = "hud_size";
+const SIZES: [&str; 2] = ["menu_size", "hud_scale"];
+
 #[derive(Clone, Debug, Default)]
 pub struct Values {
     set: BTreeMap<&'static str, String>,
@@ -54,10 +58,13 @@ impl Values {
     fn of(settings: &KvFile, input: &KvFile) -> (Values, Vec<String>) {
         let (mut v, mut errors) = (Values::default(), Vec::new());
         let mut window = [0u32; 2];
-        let mut before = None;
+        let (mut before, mut size) = (None, None);
         for (_, k, raw) in settings.entries() {
             if k == UPSCALING {
                 before = scale_of(strip_comment(raw));
+            }
+            if k == BOTH_SIZES {
+                size = Some(strip_comment(raw).to_string());
             }
             if let Some(i) = WINDOW.iter().position(|w| *w == k) {
                 match strip_comment(raw).parse() {
@@ -77,6 +84,11 @@ impl Values {
         }
         if let Some(s) = before.filter(|_| !v.says(SCALE)) {
             v.set.insert(SCALE, s.to_string());
+        }
+        for d in SIZES.into_iter().filter_map(def) {
+            if let Some(value) = size.as_ref().filter(|_| !v.says(d.key)).and_then(|s| normalize(d, s).ok()) {
+                v.set.insert(d.key, value);
+            }
         }
         if window[0] >= 320 && window[1] >= 180 {
             v.set.insert("window_size", format!("{}x{}", window[0], window[1]));
@@ -192,6 +204,10 @@ impl Values {
         if key == SCALE && f.get(UPSCALING).is_some() {
             f.remove(UPSCALING);
             f.set(SCALE, &value);
+        }
+        if SIZES.contains(&key) && f.get(BOTH_SIZES).is_some() {
+            f.remove(BOTH_SIZES);
+            SIZES.iter().for_each(|k| f.set(k, &self.get(k)));
         }
         // (The one line of versions before says it for both ways: each gets its own instead.)
         if WAYS.contains(&key) && f.get(BOTH_WAYS).is_some() {

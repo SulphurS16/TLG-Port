@@ -25,6 +25,8 @@ pub(crate) struct Chunk {
 
 struct Uploads {
     cmd: Option<Commands>,
+    /// All of it once more, should the driver have no memory for the recording in the end.
+    again: Vec<Copying>,
     /// Memory for contents on their way, and how much of it is given out.
     staging: Option<(Arc<Buffer>, u64)>,
     /// Images written so far, to become readable when this is run.
@@ -32,6 +34,16 @@ struct Uploads {
     buffers: bool,
     /// The buffers written so far, by their serials: who writes one again comes after that.
     written: HashSet<u64>,
+}
+
+type Copying = Box<dyn Fn(&mut Commands) + Send>;
+
+impl Uploads {
+    /// Records something, and remembers it.
+    fn copy(&mut self, f: impl Fn(&mut Commands) + Send + 'static) {
+        f(self.cmd.as_mut().expect("a batch begun"));
+        self.again.push(Box::new(f));
+    }
 }
 
 /// A piece of the memory for contents. Whoever asked for it fills it in its own time, and nobody waits for that: large ones take milliseconds.
@@ -94,8 +106,14 @@ pub struct Timed {
 }
 /// Told of each.
 pub static TIMED: std::sync::OnceLock<fn(&Timed)> = std::sync::OnceLock::new();
-/// One the card hasn't said the times of yet: the two questions, and what is known of it.
-struct Asked(u32, u32, Timed);
+/// One the card hasn't said the times of yet: the two questions, its submission, and what is known of it.
+struct Asked(u32, u32, u64, Timed);
+
+/// What is copied from here on comes after what was copied before.
+fn after_copies(c: &mut Commands) {
+    c.buffers(Access::CopyTo, Access::CopyTo);
+    c.barriers();
+}
 
 /// Lets a mean go on.
 fn mean(m: &AtomicU64, ns: u64) {
@@ -161,7 +179,7 @@ impl Device {
             free_chunks: Mutex::new(Vec::new()),
             free_big: Mutex::new(Vec::new()),
             busy: Mutex::new(Vec::new()),
-            uploads: Mutex::new(Uploads { cmd: None, staging: None, images: Vec::new(), buffers: false, written: HashSet::new() }),
+            uploads: Mutex::new(Uploads { cmd: None, again: Vec::new(), staging: None, images: Vec::new(), buffers: false, written: HashSet::new() }),
             programs: Programs::new(),
             graveyard: Rest::default(),
             frame: AtomicU64::new(1),
@@ -178,10 +196,16 @@ impl Device {
             joins: AtomicBool::new(true),
         };
         let d: &'static Device = Box::leak(Box::new(d));
-        let mut c = gpu.commands()?;
-        c.fill_buffer(&d.zeros, 0, 65536, 0);
-        c.buffers(Access::CopyTo, Access::Arguments);
-        gpu.submit(vec![c.finish()], &[], None)?;
+        let zeros = gpu.patiently(|| {
+            let mut c = gpu.commands()?;
+            c.fill_buffer(&d.zeros, 0, 65536, 0);
+            c.buffers(Access::CopyTo, Access::Arguments);
+            Ok(c.finish())
+        });
+        if zeros.broken() {
+            return Err("no memory for the first recording".into());
+        }
+        gpu.submit(vec![zeros], &[], None)?;
         d.start_helpers(helpers);
         Ok(d)
     }
@@ -210,25 +234,28 @@ impl Device {
         let table = d.bind & (bind::SHADER | bind::UNORDERED | bind::STREAM) != 0;
         let b = if d.cpu == Cpu::Reads { self.gpu.readback_buffer(d.size as u64)? } else { self.gpu.buffer(d.size as u64, table)? };
         let mut r = Resource::new(Store::Buffer(b), Some(d), None);
+        if count.is_some() {
+            r.counter = Some(self.gpu.buffer(16, true)?);
+        }
+        let r = Arc::new(r);
         if let Some(n) = count {
-            let c = self.gpu.buffer(16, true)?;
             let mut p = self.place(16)?;
             p.out().fill(0);
             p.out()[..4].copy_from_slice(&n.to_le_bytes());
             self.copy_from(p, |u, b, at| {
                 Self::to_buffers(u);
-                u.cmd.as_mut().unwrap().copy_buffer(b, at, &c, 0, 16);
+                let (b, r) = (b.clone(), r.clone());
+                u.copy(move |c| c.copy_buffer(&b, at, r.counter.as_ref().expect("a count"), 0, 16));
             })?;
-            r.counter = Some(c);
         }
-        let r = Arc::new(r);
         match fill {
             Some(f) => self.upload_buffer(&r, d.size, f)?,
             // (Video memory holds what was there before; a program that reads what nobody wrote is to find zeros, every time.)
             None if d.cpu != Cpu::Reads => self.clean(|u| {
                 Self::to_buffers(u);
                 u.written.insert(r.serial);
-                u.cmd.as_mut().unwrap().fill_buffer(r.raw_buffer().unwrap(), 0, (d.size as u64).next_multiple_of(4).min(r.raw_buffer().unwrap().size), 0);
+                let r = r.clone();
+                u.copy(move |c| c.fill_buffer(r.raw_buffer().unwrap(), 0, (d.size as u64).next_multiple_of(4).min(r.raw_buffer().unwrap().size), 0));
             })?,
             // SAFETY: new memory the processor sees, as large as asked for.
             None => unsafe { r.raw_buffer().unwrap().ptr().write_bytes(0, d.size as usize) },
@@ -253,8 +280,8 @@ impl Device {
                         f(mip, layer, p.out());
                         self.copy_from(p, |u, b, at| {
                             Self::writable(u, &r, part);
-                            let c = u.cmd.as_mut().unwrap();
-                            c.copy_to_image(b, at, 0, 0, r.image().unwrap(), &Region { mip, layer, layers: 1, offset: [0; 3], size }, false);
+                            let (b, r) = (b.clone(), r.clone());
+                            u.copy(move |c| c.copy_to_image(&b, at, 0, 0, r.image().unwrap(), &Region { mip, layer, layers: 1, offset: [0; 3], size }, false));
                         })?;
                         part = Part::Next;
                     }
@@ -262,15 +289,17 @@ impl Device {
             }
             _ => self.clean(|u| {
                 Self::writable(u, &r, Part::First);
-                let c = u.cmd.as_mut().unwrap();
-                let i = r.image().unwrap();
-                for m in 0..d.mips {
-                    if r.is_depth() {
-                        c.clear_depth(i, m, 0, d.layers, Some(0.0), Some(0));
-                    } else if d.format.class() == gpu::FormatClass::Color {
-                        c.clear_image(i, m, 0, d.layers, [0; 4]);
+                let r = r.clone();
+                u.copy(move |c| {
+                    let i = r.image().unwrap();
+                    for m in 0..d.mips {
+                        if r.is_depth() {
+                            c.clear_depth(i, m, 0, d.layers, Some(0.0), Some(0));
+                        } else if d.format.class() == gpu::FormatClass::Color {
+                            c.clear_image(i, m, 0, d.layers, [0; 4]);
+                        }
                     }
-                }
+                });
             })?,
         }
         Ok(r)
@@ -286,8 +315,8 @@ impl Device {
         f(p.out());
         self.copy_from(p, |u, b, at| {
             Self::writable(u, r, Part::Again);
-            let c = u.cmd.as_mut().unwrap();
-            c.copy_to_image(b, at, 0, 0, r.image().unwrap(), &Region { mip, layer, layers: 1, offset: [0; 3], size }, false);
+            let (b, r) = (b.clone(), r.clone());
+            u.copy(move |c| c.copy_to_image(&b, at, 0, 0, r.image().unwrap(), &Region { mip, layer, layers: 1, offset: [0; 3], size }, false));
         })
     }
 
@@ -308,9 +337,7 @@ impl Device {
     /// This batch writes buffers. (One that was emptied by the last batch may get its contents by this one: after that.)
     fn to_buffers(u: &mut Uploads) {
         if !std::mem::replace(&mut u.buffers, true) {
-            let c = u.cmd.as_mut().unwrap();
-            c.buffers(Access::CopyTo, Access::CopyTo);
-            c.barriers();
+            u.copy(after_copies);
         }
     }
 
@@ -320,9 +347,11 @@ impl Device {
         // (One that was made empty in this batch is written again: without an order between the two it could stay empty. Found by the validation layer on 2026-12-26. And a new image's parts may be
         // spread over two batches: the second begins with what the first has left in it.)
         if first || part == Part::Again {
-            let c = u.cmd.as_mut().unwrap();
-            c.image(r.image().unwrap(), if !first { Access::CopyTo } else if part == Part::First { Access::Nothing } else { r.read_access() }, Access::CopyTo);
-            c.barriers();
+            let r = r.clone();
+            u.copy(move |c| {
+                c.image(r.image().unwrap(), if !first { Access::CopyTo } else if part == Part::First { Access::Nothing } else { r.read_access() }, Access::CopyTo);
+                c.barriers();
+            });
         }
         if first {
             u.images.push(r.clone());
@@ -350,7 +379,7 @@ impl Device {
         Ok(Place { buffer: u.staging.as_ref().unwrap().0.clone(), at: 0, bytes })
     }
     /// What was written there goes where `f` has the next batch of uploads copy it.
-    fn copy_from(&self, p: Place, f: impl FnOnce(&mut Uploads, &Buffer, u64)) -> Result<(), String> {
+    fn copy_from(&self, p: Place, f: impl FnOnce(&mut Uploads, &Arc<Buffer>, u64)) -> Result<(), String> {
         self.clean(|u| f(u, &p.buffer, p.at))
     }
 
@@ -364,31 +393,53 @@ impl Device {
         self.copy_from(p, |u, b, at| {
             Self::to_buffers(u);
             if !u.written.insert(r.serial) {
-                let c = u.cmd.as_mut().unwrap();
-                c.buffers(Access::CopyTo, Access::CopyTo);
-                c.barriers();
+                u.copy(after_copies);
             }
-            u.cmd.as_mut().unwrap().copy_buffer(b, at, r.raw_buffer().unwrap(), 0, bytes as u64);
+            let (b, r) = (b.clone(), r.clone());
+            u.copy(move |c| c.copy_buffer(&b, at, r.raw_buffer().unwrap(), 0, bytes as u64));
         })
     }
 
     /// What was given to resources outside of recordings, to be submitted next, and whether buffers are among them: whoever takes those says when they have been (`handed_over`).
-    fn take_uploads(&self) -> Option<(Submission, bool)> {
+    fn take_uploads(&'static self) -> Option<(Submission, bool)> {
         let mut u = self.uploads.lock();
         let mut c = u.cmd.take()?;
         if u.buffers {
             self.uploading.fetch_add(1, AcqRel);
         }
-        for r in std::mem::take(&mut u.images) {
-            let to = r.read_access();
-            c.image(r.image().unwrap(), Access::CopyTo, to);
-        }
+        let images = std::mem::take(&mut u.images);
         u.written.clear();
         let buffers = std::mem::take(&mut u.buffers);
-        if buffers {
-            c.buffers(Access::CopyTo, Access::Arguments);
+        let again = std::mem::take(&mut u.again);
+        drop(u);
+        let end = |c: &mut Commands| {
+            for r in &images {
+                c.image(r.image().unwrap(), Access::CopyTo, r.read_access());
+            }
+            if buffers {
+                c.buffers(Access::CopyTo, Access::Arguments);
+            }
+        };
+        end(&mut c);
+        let mut s = c.finish();
+        if s.broken() {
+            crate::say(1, &format!("contents for the card, {} pieces, are recorded again", again.len()));
+            s = self.gpu.patiently(|| {
+                let mut c = self.gpu.commands()?;
+                again.iter().for_each(|f| f(&mut c));
+                end(&mut c);
+                Ok(c.finish())
+            });
         }
-        Some((c.finish(), buffers))
+        // (They need nothing of what is sent with them.)
+        Some((s.apart(), buffers))
+    }
+
+    /// A recording that only notes the time.
+    fn note_time(&'static self, q: u32) -> Result<Submission, String> {
+        let mut c = self.gpu.commands()?;
+        c.note_time(q);
+        Ok(c.finish().apart())
     }
 
     /// The first contents of buffers are part of submission `n`.
@@ -475,9 +526,7 @@ impl Device {
         let mut subs = Vec::new();
         let begun = self.gpu.query(gpu::Query::Time);
         if let Some(q) = begun {
-            let mut c = self.gpu.commands()?;
-            c.note_time(q);
-            subs.push(c.finish());
+            subs.push(self.note_time(q)?);
         }
         let mut first = false;
         if let Some((s, buffers)) = self.take_uploads() {
@@ -488,25 +537,25 @@ impl Device {
         let marks = self.marks(t);
         let mut l = Vec::new();
         let stops = self.build(t, &mut l, false, marks.as_ref())?;
-        self.pieces(&l, 1, &mut subs)?;
+        if !self.pieces(&l, 1, &mut subs) {
+            subs.push(self.only_order(t));
+        }
         drop(l);
         let mut asked = None;
         if let Some(a) = begun {
-            let mut c = self.gpu.commands()?;
             match self.gpu.query(gpu::Query::Time) {
                 Some(b) => {
-                    c.note_time(b);
+                    subs.push(self.note_time(b)?);
                     asked = Some((a, b));
                 }
                 None => self.gpu.forget(gpu::Query::Time, a),
             }
-            subs.push(c.finish());
         }
         let t1 = std::time::Instant::now();
-        if let Some((a, b)) = asked {
-            self.times.lock().push_back(Asked(a, b, Timed { kind: t.kind, frame: t.frame, lay, handed: t1, begun: 0, over: 0 }));
-        }
         let n = self.gpu.submit(subs, &[], None)?;
+        if let Some((a, b)) = asked {
+            self.times.lock().push_back(Asked(a, b, n, Timed { kind: t.kind, frame: t.frame, lay, handed: t1, begun: 0, over: 0 }));
+        }
         if first {
             self.handed_over(n);
         }
@@ -559,7 +608,7 @@ impl Device {
     }
 
     /// Runs it, after what `before` records for this time. Returns the submission's number.
-    pub fn run_made(&'static self, m: &mut Made, before: impl FnOnce(&mut Commands)) -> Result<u64, String> {
+    pub fn run_made(&'static self, m: &mut Made, mut before: impl FnMut(&mut Commands)) -> Result<u64, String> {
         let _one = self.running.lock();
         let t0 = std::time::Instant::now();
         let mut subs = Vec::with_capacity(m.pieces.len() + 3);
@@ -569,26 +618,31 @@ impl Device {
             first = buffers;
         }
         let begun = self.gpu.query(gpu::Query::Time);
-        let mut c = self.gpu.commands()?;
         if let Some(q) = begun {
-            c.note_time(q);
+            subs.push(self.note_time(q)?);
         }
-        before(&mut c);
-        subs.push(c.finish());
+        subs.push(self.gpu.patiently(|| {
+            let mut c = self.gpu.commands()?;
+            before(&mut c);
+            Ok(c.finish())
+        }));
         m.runs += 1;
-        self.pieces(&m.pieces, m.runs, &mut subs)?;
+        // (A run that can't be sent leaves everything as it found it, as one that is sent does: `Recorder::close`.)
+        self.pieces(&m.pieces, m.runs, &mut subs);
+        let mut asked = None;
         if let Some(a) = begun {
             match self.gpu.query(gpu::Query::Time) {
                 Some(b) => {
-                    let mut c = self.gpu.commands()?;
-                    c.note_time(b);
-                    subs.push(c.finish());
-                    self.times.lock().push_back(Asked(a, b, Timed { kind: m.kind, frame: m.frame, lay: m.lay, handed: std::time::Instant::now(), begun: 0, over: 0 }));
+                    subs.push(self.note_time(b)?);
+                    asked = Some((a, b, std::time::Instant::now()));
                 }
                 None => self.gpu.forget(gpu::Query::Time, a),
             }
         }
         let n = self.gpu.submit(subs, &[], None)?;
+        if let Some((a, b, handed)) = asked {
+            self.times.lock().push_back(Asked(a, b, n, Timed { kind: m.kind, frame: m.frame, lay: m.lay, handed, begun: 0, over: 0 }));
+        }
         if first {
             self.handed_over(n);
         }
@@ -626,23 +680,15 @@ impl Device {
                 }
             }
         }
-        let whole = !self.gpu.caps.beside;
-        let mut c = self.gpu.commands_beside()?;
-        if whole {
-            c.everything();
-        }
-        self.build_beside(t, &mut c);
-        if whole {
-            c.everything();
-        }
-        let n = self.gpu.submit_beside(vec![c.finish()], self.uploaded.load(Acquire))?;
+        let s = self.build_beside(t, !self.gpu.caps.beside)?;
+        let n = self.gpu.submit_beside(vec![s], self.uploaded.load(Acquire))?;
         self.busy.lock().extend(t.chunks.iter().map(|&c| (n, c)));
         Ok(n)
     }
 
     /// Runs one recording of the caller's own after everything so far (a copy out for a picture, say), waiting for and signalling
     /// what a window's images ask for.
-    pub fn run_for(&self, wait: &[gpu::Semaphore], signal: Option<gpu::Semaphore>, f: impl FnOnce(&mut Commands)) -> Result<u64, String> {
+    pub fn run_for(&'static self, wait: &[gpu::Semaphore], signal: Option<gpu::Semaphore>, mut f: impl FnMut(&mut Commands)) -> Result<u64, String> {
         let _one = self.running.lock();
         let mut subs = Vec::new();
         let mut first = false;
@@ -650,9 +696,11 @@ impl Device {
             subs.push(s);
             first = buffers;
         }
-        let mut c = self.gpu.commands()?;
-        f(&mut c);
-        subs.push(c.finish());
+        subs.push(self.gpu.patiently(|| {
+            let mut c = self.gpu.commands()?;
+            f(&mut c);
+            Ok(c.finish())
+        }));
         let n = self.gpu.submit(subs, wait, signal)?;
         if first {
             self.handed_over(n);
@@ -676,9 +724,18 @@ impl Device {
         back.into_iter().for_each(|c| self.give_chunk(c));
         {
             let mut g = self.times.lock();
-            while let Some(&Asked(a, b, told)) = g.front() {
+            while let Some(&Asked(a, b, n, told)) = g.front() {
                 // (The second is there only once the first is.)
-                let Some(y) = self.gpu.answer(gpu::Query::Time, b) else { break };
+                let done = self.gpu.over(n);
+                let Some(y) = self.gpu.answer(gpu::Query::Time, b) else {
+                    if !done {
+                        break;
+                    }
+                    // (A recording of the two was left out: nobody will answer.)
+                    [a, b].iter().for_each(|&q| self.gpu.forget(gpu::Query::Time, q));
+                    g.pop_front();
+                    continue;
+                };
                 let x = self.gpu.answer(gpu::Query::Time, a).unwrap_or(y);
                 let ns = (y.saturating_sub(x) as f64 * self.gpu.caps.timestamps_ns) as u64;
                 self.stats.device_ns.fetch_add(ns, Relaxed);

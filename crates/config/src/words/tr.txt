@@ -77,6 +77,8 @@ Field of View	Görüş Alanı
 How much you see at once.	Bir bakışta ne kadar gördüğün.
 Camera Distance	Kamera Uzaklığı
 How far the camera stays behind the boy.	Kameranın çocuğun ne kadar gerisinde kaldığı.
+Detail Distance	Ayrıntı Uzaklığı
+How far away models keep their detail.	Modellerin ayrıntıyı koruduğu uzaklık.
 Motion Blur	Hareket Bulanıklığı
 Blurs the picture when the camera turns quickly.	Kamera hızlı dönünce görüntüyü bulanıklaştırır.
 Depth of Field	Alan Derinliği
@@ -123,8 +125,10 @@ Vibration	Titreşim
 How strongly the controller vibrates.	Oyun kolunun titreşim gücü.
 Language	Dil
 The language of menus, subtitles and voices.	Menülerin, altyazıların ve seslerin dili.
-Menu and HUD Size	Menü ve HUD Boyutu
-The size of menus, prompts and subtitles.	Menülerin, ipuçlarının ve altyazıların boyutu.
+Menu Size	Menü Boyutu
+The size of menus and subtitles.	Menülerin ve altyazıların boyutu.
+HUD Size	HUD Boyutu
+The size of the hints in play.	Oyundaki ipuçlarının boyutu.
 HUD Width	HUD Genişliği
 Where the HUD sits on wide screens.	Geniş ekranlarda HUD'un yeri.
 HUD Edge Distance	HUD Kenar Payı

@@ -1,12 +1,12 @@
 //! The sizes things are drawn at: the picture's, the scene's (smaller while an upscaler scales it), the area of the menus and prompts,
 //! and the scene's shift by parts of a texel that upscalers work with.
 
-/// The game's 2D interface area (menus, prompts, subtitles): its size in
-/// percent of the screen's height (PC Settings `hud_size`) and, on pictures
+/// The game's 2D interface area (menus, subtitles): its size in
+/// percent of the screen's height (PC Settings `menu_size`) and, on pictures
 /// wider than 16:9, a 16:9 area in the middle. f32 bits; 0: not set.
 static UI_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// The menus and HUD size changed (percent).
+/// The menus' size changed (percent).
 pub fn set_ui_scale(pct: u32) {
     UI_SCALE.store((pct.clamp(50, 150) as f32 / 100.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
@@ -86,50 +86,46 @@ pub fn scene_jitter(vp_w: f32, vp_h: f32, depth_test: bool) -> Option<(f32, f32)
     Some((jx * k, jy * k))
 }
 
-/// Whether the interface is drawn anywhere but the whole picture (a draw's
+/// Whether anything of the interface is drawn anywhere but in the whole picture (a draw's
 /// target size decides the 16:9 part: `ui_area`).
 pub fn ui_area_active() -> bool {
-    ui_scale() != 1.0 || UI_NOT_16_9.load(std::sync::atomic::Ordering::Relaxed)
+    use std::sync::atomic::Ordering::Relaxed;
+    ui_scale() != 1.0 || UI_NOT_16_9.load(Relaxed) || HUD.load(Relaxed) & 0xFF_FEFF != 100 << 16
 }
 
-/// Where the HUD is on a picture wider than 16:9, and how far from its edges (PC Settings `hud_width`, `hud_margin`): 256 for the
-/// picture's whole width, and the distance in percent.
-static HUD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The hints in play, where they are and how large (PC Settings `hud_width`, `hud_margin`, `hud_scale`): how far from the edges in percent, 256 for the
+/// picture's whole width, and from 65536 on the size in percent.
+static HUD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100 << 16);
 
-/// Both as the settings have them.
+/// All three as the settings have them.
 pub fn set_hud() {
-    let margin = crate::pc_settings::get("hud_margin").trim().parse::<u32>().unwrap_or(0).min(20);
-    HUD.store(margin | ((crate::pc_settings::get("hud_width") == "full") as u32) << 8, std::sync::atomic::Ordering::Relaxed);
+    let of = |k: &str, no: u32| crate::pc_settings::get(k).trim().parse::<u32>().unwrap_or(no);
+    let wide = (crate::pc_settings::get("hud_width") == "full") as u32;
+    HUD.store(of("hud_margin", 0).min(20) | wide << 8 | of("hud_scale", 100).clamp(50, 150) << 16, std::sync::atomic::Ordering::Relaxed);
 }
-/// The HUD takes the picture's whole width: what is drawn beyond the 16:9 area at its sides is seen.
-pub fn hud_is_wide() -> bool {
-    HUD.load(std::sync::atomic::Ordering::Relaxed) >= 256
-}
-/// The picture's size.
-pub fn picture_size() -> (f32, f32) {
-    let size = RENDER_SIZE.load(std::sync::atomic::Ordering::Relaxed);
-    ((size >> 32) as f32, size as u32 as f32)
-}
-/// How far the game's hint boxes at the upper right are moved for that, right and down, in the interface's own units (1920 x 1080).
-pub fn hud_shift() -> (f32, f32) {
-    let (w, h) = picture_size();
-    if w < 1.0 || h < 1.0 {
-        return (0.0, 0.0);
-    }
+
+/// The area of the hints in a `w` x `h` target: x, y, width, height, all of it as if the whole interface were as large as they are. The game has them in its upper right corner, so that corner lies on the
+/// upper right one of the 16:9 area in the middle, or of the whole picture.
+pub fn hud_area(w: f32, h: f32) -> (f32, f32, f32, f32) {
     let hud = HUD.load(std::sync::atomic::Ordering::Relaxed);
-    shift_in(ui_area(w, h), hud >= 256, (hud & 255) as f32)
+    hud_in(w, h, (hud >> 16) as f32 / 100.0, hud & 256 != 0, (hud & 255) as f32 / 100.0)
 }
-fn shift_in((x, y, _, height): (f32, f32, f32, f32), wide: bool, margin: f32) -> (f32, f32) {
-    let k = height / 1080.0;
-    let (out, up) = if wide { (x / k, y / k) } else { (0.0, 0.0) };
-    ((out - 19.2 * margin).round(), (10.8 * margin - up).round())
+fn hud_in(w: f32, h: f32, size: f32, wide: bool, margin: f32) -> (f32, f32, f32, f32) {
+    let (bw, bh) = frame_in(w, h);
+    let right = if wide { w } else { (w + bw) / 2.0 };
+    (right - bw * (size + margin), (h - bh) / 2.0 + bh * margin, bw * size, bh * size)
+}
+
+/// The largest 16:9 area's size in a target.
+fn frame_in(w: f32, h: f32) -> (f32, f32) {
+    if w * 9.0 > h * 16.0 { (h * 16.0 / 9.0, h) } else { (w, w * 9.0 / 16.0) }
 }
 
 /// The interface area in a `w` x `h` target: x, y, width, height - the
 /// largest 16:9 area in the middle, at the menus and HUD size.
 pub fn ui_area(w: f32, h: f32) -> (f32, f32, f32, f32) {
     let s = ui_scale();
-    let (bw, bh) = if w * 9.0 > h * 16.0 { (h * 16.0 / 9.0, h) } else { (w, w * 9.0 / 16.0) };
+    let (bw, bh) = frame_in(w, h);
     let (aw, ah) = (bw * s, bh * s);
     ((w - aw) / 2.0, (h - ah) / 2.0, aw, ah)
 }
@@ -139,12 +135,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_hud_goes_to_the_edges_and_stays_away_from_them() {
-        // 21:9 at the HUD's own size: 320 units are left at each side.
-        let a = (320.0, 0.0, 1920.0, 1080.0);
-        assert_eq!([shift_in(a, false, 0.0), shift_in(a, true, 0.0), shift_in(a, true, 5.0)], [(0.0, 0.0), (320.0, 0.0), (224.0, 54.0)]);
-        // A smaller HUD on 1440 lines: the area ends 256 points before the edge, which are 240 of its units.
-        assert_eq!(shift_in((256.0, 144.0, 2048.0, 1152.0), true, 0.0), (240.0, -135.0));
-        assert_eq!(shift_in((0.0, 0.0, 1920.0, 1080.0), false, 10.0), (-192.0, 108.0));
+    fn the_hud_keeps_its_corner() {
+        // 21:9: the 16:9 area is 1920 wide with 320 at each side.
+        assert_eq!(hud_in(2560.0, 1080.0, 1.0, false, 0.0), (320.0, 0.0, 1920.0, 1080.0));
+        assert_eq!(hud_in(2560.0, 1080.0, 1.0, true, 0.0), (640.0, 0.0, 1920.0, 1080.0));
+        // Smaller, and a tenth of the width and height away from the edges: the corner moves, not the middle.
+        assert_eq!(hud_in(2560.0, 1080.0, 0.5, true, 0.1), (2560.0 - 960.0 - 192.0, 108.0, 960.0, 540.0));
+        // Taller than 16:9: its top stays the 16:9 area's.
+        assert_eq!(hud_in(1920.0, 1200.0, 1.0, true, 0.0), (0.0, 60.0, 1920.0, 1080.0));
     }
 }

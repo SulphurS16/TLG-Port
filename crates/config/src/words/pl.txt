@@ -77,6 +77,8 @@ Field of View	Pole widzenia
 How much you see at once.	Ile widzisz naraz.
 Camera Distance	Odległość kamery
 How far the camera stays behind the boy.	Jak daleko kamera trzyma się za chłopcem.
+Detail Distance	Zasięg szczegółów
+How far away models keep their detail.	Jak daleko modele zachowują szczegóły.
 Motion Blur	Rozmycie ruchu
 Blurs the picture when the camera turns quickly.	Rozmywa obraz przy szybkim obrocie kamery.
 Depth of Field	Głębia ostrości
@@ -123,8 +125,10 @@ Vibration	Wibracje
 How strongly the controller vibrates.	Jak mocno wibruje kontroler.
 Language	Język
 The language of menus, subtitles and voices.	Język menu, napisów i głosów.
-Menu and HUD Size	Rozmiar menu i HUD
-The size of menus, prompts and subtitles.	Rozmiar menu, podpowiedzi i napisów.
+Menu Size	Rozmiar menu
+The size of menus and subtitles.	Rozmiar menu i napisów.
+HUD Size	Rozmiar HUD
+The size of the hints in play.	Rozmiar podpowiedzi w grze.
 HUD Width	Szerokość HUD
 Where the HUD sits on wide screens.	Gdzie leży HUD na szerokich ekranach.
 HUD Edge Distance	Odstęp HUD od krawędzi

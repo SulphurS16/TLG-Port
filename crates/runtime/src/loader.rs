@@ -416,6 +416,9 @@ pub fn finalize(m: &LoadedModule) -> Result<PatchStats, String> {
         p.patch_raw_fs_zero(m.code.1 - m.base, &mut stats);
     }
     if m.is_main {
+        if !crate::exception::follow_through(&mut p, m.code) {
+            crate::warn!("a fault in a library the game's code called won't be told");
+        }
         crate::title_patches::apply(&mut p, &m.name);
     }
     let (tramp_used, data_used) = (p.tramp_used, p.data_used);

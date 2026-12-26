@@ -34,8 +34,8 @@ impl Side {
         self.submitted.load(Acquire)
     }
     pub fn over(&self, dev: &ash::Device) -> u64 {
-        // SAFETY: plain query.
-        let v = unsafe { dev.get_semaphore_counter_value(self.timeline) }.unwrap_or(0);
+        // SAFETY: plain query. (The highest number there is: the device is lost, `Gpu::count`, and whoever waits is told there.)
+        let v = unsafe { dev.get_semaphore_counter_value(self.timeline) }.ok().filter(|&v| v != u64::MAX).unwrap_or(0);
         self.finished.fetch_max(v, AcqRel).max(v)
     }
 }
@@ -61,18 +61,14 @@ impl Gpu {
     /// Whatever is drawn from now on comes after them. Returns the submission's number.
     pub fn submit_beside(&self, l: Vec<Submission>, after: u64) -> Result<u64, String> {
         let Some(s) = &self.side else { return self.submit(l, &[], None) };
-        let infos: Vec<_> = l.iter().map(|x| vk::CommandBufferSubmitInfo::default().command_buffer(x.raw())).collect();
+        let infos = super::commands::sent(&l);
         let waits: Vec<_> = (after != 0 && self.finished.load(Acquire) < after).then(|| vk::SemaphoreSubmitInfo::default().semaphore(self.timeline).value(after).stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)).into_iter().collect();
         let q = s.queue.lock();
         let n = s.submitted.load(Acquire) + 1;
         let signals = [vk::SemaphoreSubmitInfo::default().semaphore(s.timeline).value(n).stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
         let info = [vk::SubmitInfo2::default().command_buffer_infos(&infos).wait_semaphore_infos(&waits).signal_semaphore_infos(&signals)];
         // SAFETY: the queue is held; the recordings are finished and submitted once.
-        let r = unsafe { self.dev.queue_submit2(*q, &info, vk::Fence::null()) };
-        if r == Err(vk::Result::ERROR_DEVICE_LOST) {
-            self.lost();
-        }
-        err("submit beside", r)?;
+        self.handed_in("work beside the drawing", || unsafe { self.dev.queue_submit2(*q, &info, vk::Fence::null()) })?;
         s.submitted.store(n, Release);
         s.pending.store(n, Release);
         drop(q);

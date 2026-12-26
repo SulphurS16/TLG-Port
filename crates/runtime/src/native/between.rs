@@ -806,7 +806,7 @@ fn put_depth(l: &mut Layer, to: &'static Resource, from: &'static Resource) -> R
         layers.push((unsafe { &*Arc::as_ptr(&into) }, of.sampled));
     }
     l.rec.other(&[(from, from.read_access()), (to, Access::Depth)], move |c| {
-        for (into, of) in layers {
+        for &(into, of) in &layers {
             c.begin(&Pass { colors: [None; 8], depth: Some((into, Load::Discard, Load::Discard, Access::Depth)), width, height, layers: 1, resumes: false, suspends: false });
             c.pipeline(p);
             c.plain_state();

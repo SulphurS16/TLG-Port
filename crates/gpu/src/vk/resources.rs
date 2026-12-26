@@ -263,7 +263,11 @@ impl Gpu {
         for i in [&a, &b, &c] {
             cmd.image(i, crate::Access::CopyTo, crate::Access::Read);
         }
-        let n = self.submit(vec![cmd.finish()], &[], None)?;
+        let made = cmd.finish();
+        if made.broken() {
+            return Err("no memory for the first recording".into());
+        }
+        let n = self.submit(vec![made], &[], None)?;
         self.wait(n);
         std::mem::forget((a, b, c, views));
         let z = self.buffer_in(256, Kind::Device, true)?;

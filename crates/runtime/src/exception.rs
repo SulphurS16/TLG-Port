@@ -27,6 +27,8 @@ pub fn host_image() -> (u64, u64) {
 pub fn install() {
     host_image();
     let h = unsafe { AddVectoredExceptionHandler(1, Some(veh)) };
+    // (What nobody handles, in a driver's or a system's library.)
+    unsafe { windows_sys::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(last)) };
     crate::info!("vectored exception handler installed: {:?}", h);
 }
 
@@ -612,16 +614,7 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
             // times) so a process that then dies leaves a trace.
             static NOTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             if NOTED.fetch_add(1, Ordering::Relaxed) < 16 {
-                use windows_sys::Win32::System::LibraryLoader::{GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW};
-                let mut m = std::ptr::null_mut();
-                let mut name = String::from("?");
-                let mut base = 0u64;
-                if GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, rip as *const u16, &mut m) != 0 {
-                    let mut buf = [0u16; 260];
-                    let n = GetModuleFileNameW(m, buf.as_mut_ptr(), buf.len() as u32) as usize;
-                    name = String::from_utf16_lossy(&buf[..n]).rsplit('\\').next().unwrap_or("?").to_string();
-                    base = m as u64;
-                }
+                let (name, base) = module_at(rip);
                 let what = if code == 0xC0000005 && rec.NumberParameters >= 2 { format!(" ({} of {:#x})", if rec.ExceptionInformation[0] == 1 { "write" } else { "read" }, rec.ExceptionInformation[1]) } else { String::new() };
                 crate::log::write(
                     crate::log::Level::Warn,
@@ -638,6 +631,124 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
             }
             return EXCEPTION_CONTINUE_SEARCH;
         }
+        // (Ours inside a guarded compile: Vulkan's layers call back into this program, and what they raise there is theirs to handle first.)
+        if in_host && gpu::guard::armed().is_some() {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        report(info)
+    }
+}
+
+/// The library an address is in: its file's name, where it begins.
+fn module_at(addr: u64) -> (String, u64) {
+    use windows_sys::Win32::System::LibraryLoader::{GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW};
+    // SAFETY: plain questions about an address.
+    unsafe {
+        let mut m = std::ptr::null_mut();
+        if GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, addr as *const u16, &mut m) == 0 {
+            return ("?".into(), 0);
+        }
+        let mut buf = [0u16; 260];
+        let n = GetModuleFileNameW(m, buf.as_mut_ptr(), buf.len() as u32) as usize;
+        (String::from_utf16_lossy(&buf[..n]).rsplit('\\').next().unwrap_or("?").to_string(), m as u64)
+    }
+}
+
+/// What nobody handled, in a library that isn't ours. A thread that was compiling something goes back to where it asked (`gpu::guard`); anything else ends the game with a report and a word to the
+/// player, not silently. (From another port, `crates/runtime/src/exception.rs`, 3563cac.)
+unsafe extern "system" fn last(info: *const EXCEPTION_POINTERS) -> i32 {
+    unsafe {
+        let rec = &*(*info).ExceptionRecord;
+        let code = rec.ExceptionCode as u32;
+        let ctx = &mut *(*info).ContextRecord;
+        let host = host_image();
+        if matches!(code, 0xC0000005 | 0xC000001D | 0xC0000094 | 0xC0000095 | 0xC0000096)
+            && !(ctx.Rip >= host.0 && ctx.Rip < host.1)
+            && !in_guest(ctx.Rip)
+            && let Some((sp, ip)) = gpu::guard::way_back(code, rec.ExceptionAddress as u64)
+        {
+            let (name, base) = module_at(ctx.Rip);
+            crate::log::write(crate::log::Level::Error, format_args!("the driver faulted ({code:#010x}) at {name}+{:#x} while it compiled: the thread goes on without that", ctx.Rip.wrapping_sub(base)));
+            ctx.Rsp = sp;
+            ctx.Rip = ip;
+            ctx.EFlags &= !0x400;
+            return -1; // EXCEPTION_CONTINUE_EXECUTION
+        }
+        report(info as *mut EXCEPTION_POINTERS)
+    }
+}
+
+/// Tells Windows how the stack goes on through the game's code and the port's pieces beside it, of which it knows nothing: every function there keeps its caller's frame in rbp, as the console's compiler makes
+/// them, and a piece of ours was entered from the middle of one. When something faults in a library (the graphics driver, a system's), Windows looks up the stack for whoever handles it. It found no way past
+/// the game's code, asked nobody, and the program was gone: without a report in the log, and without a word to the player. Now the first step out of the library asks `caught`: here, or in the bridge to a
+/// function of the console's system (`hle::sysv`). (From the same place, which has the idea from another port.)
+pub fn follow_through(p: &mut crate::patch::Patcher, code: (u64, u64)) -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::{IMAGE_RUNTIME_FUNCTION_ENTRY, RtlAddFunctionTable};
+    // (Whom to ask is named by how far behind the module it lies: `mov rax, caught`, `jmp rax`.)
+    let ask: Vec<u8> = [&[0x48, 0xB8][..], &(caught as *const () as u64).to_le_bytes(), &[0xFF, 0xE0]].concat();
+    let (base, pieces) = (p.base, p.trampolines());
+    let Some(ask) = p.emit_trampoline(&ask) else { return false };
+    // Version 1 with a handler; `push rbp`, `mov rbp, rsp`: four bytes of prologue, two notes, rbp as the frame; the notes, the last first; the handler.
+    let how: Vec<u8> = [&[1 | 1 << 3, 4, 2, 5, 4, 3, 1, 5 << 4][..], &((ask - base) as u32).to_le_bytes()].concat();
+    let Some(how) = p.alloc_data(&how) else { return false };
+    let mut l = [code, pieces];
+    l.sort();
+    let entries: Vec<u8> = l.iter().flat_map(|c| [c.0, c.1, how]).flat_map(|v| ((v - base) as u32).to_le_bytes()).collect();
+    let Some(at) = p.alloc_data(&entries) else { return false };
+    // SAFETY: the entries name the code and the note beside it, all less than 4 GB behind the module's beginning; all of it stays for the program's life.
+    unsafe { RtlAddFunctionTable(at as *const IMAGE_RUNTIME_FUNCTION_ENTRY, l.len() as u32, base) }
+}
+
+/// Asked by Windows on its way up the stack: a library let a fault through to the code that called it. What `last` says to it.
+pub unsafe extern "system" fn caught(record: *mut windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_RECORD, _frame: u64, context: *mut CONTEXT, _dispatcher: u64) -> i32 {
+    const GOES_ON: i32 = 0;
+    const NOT_MINE: i32 = 1;
+    /// (On the way back down to whoever took it: `EXCEPTION_UNWIND`.)
+    const UNWINDING: u32 = 0x66;
+    unsafe {
+        // (What isn't an error is somebody's word to a debugger.)
+        if (*record).ExceptionFlags & UNWINDING != 0 || (*record).ExceptionCode as u32 >> 30 != 3 {
+            return NOT_MINE;
+        }
+        if last(&EXCEPTION_POINTERS { ExceptionRecord: record, ContextRecord: context }) == -1 { GOES_ON } else { NOT_MINE }
+    }
+}
+
+/// Tests (`fault library|thread`): a fault in a library of the system's, called from a function of the console's system (the next controller read), or from a thread of the port's.
+static FAULT: AtomicBool = AtomicBool::new(false);
+pub fn fault(from: &str) -> Result<(), String> {
+    match from {
+        "library" => FAULT.store(true, Ordering::SeqCst),
+        "thread" => drop(std::thread::Builder::new().name("faulting".into()).spawn(fault_in_a_library)),
+        _ => return Err("fault library|thread".into()),
+    }
+    Ok(())
+}
+#[inline]
+pub fn fault_if_asked() {
+    if FAULT.load(Ordering::Relaxed) {
+        fault_in_a_library();
+    }
+}
+#[cold]
+fn fault_in_a_library() {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    crate::warn!("a fault in a library, as asked");
+    // SAFETY: none: it is to fault. (`strlen` as every Windows has it.)
+    unsafe {
+        let Some(f) = GetProcAddress(GetModuleHandleA(c"ntdll.dll".as_ptr() as *const u8), c"strlen".as_ptr() as *const u8) else { return };
+        std::hint::black_box(std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "C" fn(usize) -> usize>(f)(std::hint::black_box(16)));
+    }
+}
+
+/// Writes down a fault that ends the game, and ends it.
+unsafe fn report(info: *mut EXCEPTION_POINTERS) -> i32 {
+    unsafe {
+        let rec = &*(*info).ExceptionRecord;
+        let code = rec.ExceptionCode as u32;
+        let ctx = &*(*info).ContextRecord;
+        let rip = ctx.Rip;
+        let where_ = if in_guest(rip) || rip >= host_image().0 && rip < host_image().1 { describe(rip) } else { let (n, b) = module_at(rip); format!("{n}+{:#x}", rip.wrapping_sub(b)) };
         let me = windows_sys::Win32::System::Threading::GetCurrentThreadId();
         if IN_HANDLER.swap(true, Ordering::SeqCst) {
             if REPORTER.load(Ordering::SeqCst) == me {
@@ -663,7 +774,7 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
         }
         let mut r = String::new();
         use std::fmt::Write;
-        let _ = writeln!(r, "FATAL {} ({:#010x}) at {} [{}]", code_name(code), code, describe(rip), crate::log::thread_name());
+        let _ = writeln!(r, "FATAL {} ({:#010x}) at {} [{}]", code_name(code), code, where_, crate::log::thread_name());
         if code == 0xC0000005 && rec.NumberParameters >= 2 {
             let kind = match rec.ExceptionInformation[0] {
                 0 => "read",

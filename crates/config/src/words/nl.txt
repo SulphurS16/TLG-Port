@@ -77,6 +77,8 @@ Field of View	Gezichtsveld
 How much you see at once.	Hoeveel je tegelijk ziet.
 Camera Distance	Camera-afstand
 How far the camera stays behind the boy.	Hoe ver de camera achter de jongen blijft.
+Detail Distance	Detailafstand
+How far away models keep their detail.	Hoe ver modellen hun detail houden.
 Motion Blur	Bewegingsonscherpte
 Blurs the picture when the camera turns quickly.	Vervaagt het beeld als de camera snel draait.
 Depth of Field	Scherptediepte
@@ -123,8 +125,10 @@ Vibration	Trillen
 How strongly the controller vibrates.	Hoe sterk de controller trilt.
 Language	Taal
 The language of menus, subtitles and voices.	De taal van menu's, ondertitels en stemmen.
-Menu and HUD Size	Grootte van menu's en HUD
-The size of menus, prompts and subtitles.	De grootte van menu's, pictogrammen en ondertitels.
+Menu Size	Menugrootte
+The size of menus and subtitles.	De grootte van menu's en ondertitels.
+HUD Size	HUD-grootte
+The size of the hints in play.	De grootte van de hints in het spel.
 HUD Width	HUD-breedte
 Where the HUD sits on wide screens.	Waar de HUD staat op brede schermen.
 HUD Edge Distance	HUD-randafstand

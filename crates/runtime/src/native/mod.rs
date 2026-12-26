@@ -11,6 +11,7 @@
 pub mod between;
 mod bones;
 mod cloths;
+pub mod detail;
 mod finishing;
 pub mod flow;
 pub mod frames;
@@ -164,6 +165,9 @@ pub fn done(submission: u64) {
 
 /// Before the program ends: the card finishes what it is at and gets nothing more.
 pub fn last(most: std::time::Duration) {
+    if let Some(d) = DEVICE.get() {
+        d.gpu.ended();
+    }
     if ON.load(Acquire) && !device().gpu.last(most) {
         log(1, "the card is still at work as the program ends");
     }
@@ -179,6 +183,10 @@ pub fn start() -> Result<(), String> {
     let card = std::env::var("TLG_GPU").unwrap_or_else(|_| crate::config::settings().gpu.clone());
     let card = if card.trim().eq_ignore_ascii_case("auto") { "" } else { card.trim() };
     let g = gpu::Gpu::new(&cache, validate, card, Some(&upscale::Wishes))?;
+    if let Some(d) = cache_file().as_deref().and_then(|f| f.parent()) {
+        let _ = std::fs::create_dir_all(d);
+        g.guard_in(d);
+    }
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     let d = frame::Device::new(g, frame::Helpers { count: (cores / 2).clamp(1, 12), begin: helper_begins, save: keep_cache }, (cores / 4).clamp(1, 6))?;
     DEVICE.set(d).map_err(|_| "started twice")?;
@@ -214,7 +222,10 @@ pub fn install(p: &mut crate::patch::Patcher) {
     if let Err(e) = lens::patch(p) {
         log(1, &format!("the field of view stays the game's: {e}"));
     }
-    match patch::install(p, &[lens::table(), hud::table(), region::table(), layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
+    if let Err(e) = hud::patch(p) {
+        log(1, &format!("the hints stay in the menus' area: {e}"));
+    }
+    match patch::install(p, &[lens::table(), detail::table(), hud::table(), region::table(), layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
         Ok(n) => {
             log(0, &format!("{n} functions of the game's graphics layer taken over"));
             // (`TLG_JOBS=own`: the threads for jobs as they were, to compare with.)

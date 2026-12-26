@@ -508,6 +508,8 @@ pub fn run_line(line: &str) {
                 pc_menu::queue_lua(line[3..].trim());
                 Ok(())
             }
+            // `fault library|thread`: a crash as a graphics driver's would be, to see that it is told.
+            "fault" => exception::fault(parts.next().unwrap_or("")),
             "break" => {
                 // break <hex main-module offset>: a logging breakpoint there.
                 match (u64::from_str_radix(parts.next().unwrap_or("").trim_start_matches("0x"), 16), loader::main_module()) {

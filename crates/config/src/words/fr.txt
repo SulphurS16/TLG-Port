@@ -77,6 +77,8 @@ Field of View	Champ de vision
 How much you see at once.	L'étendue visible à la fois.
 Camera Distance	Distance de la caméra
 How far the camera stays behind the boy.	À quelle distance la caméra reste derrière le garçon.
+Detail Distance	Distance des détails
+How far away models keep their detail.	Jusqu'à quelle distance les modèles restent détaillés.
 Motion Blur	Flou de mouvement
 Blurs the picture when the camera turns quickly.	Floute l'image quand la caméra tourne vite.
 Depth of Field	Profondeur de champ
@@ -123,8 +125,10 @@ Vibration	Vibration
 How strongly the controller vibrates.	La force des vibrations de la manette.
 Language	Langue
 The language of menus, subtitles and voices.	La langue des menus, des sous-titres et des voix.
-Menu and HUD Size	Taille des menus et du HUD
-The size of menus, prompts and subtitles.	La taille des menus, des icônes et des sous-titres.
+Menu Size	Taille des menus
+The size of menus and subtitles.	La taille des menus et des sous-titres.
+HUD Size	Taille du HUD
+The size of the hints in play.	La taille des conseils en jeu.
 HUD Width	Largeur de l'ATH
 Where the HUD sits on wide screens.	La place de l'ATH sur les écrans larges.
 HUD Edge Distance	Marge de l'ATH

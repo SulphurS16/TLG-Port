@@ -77,6 +77,8 @@ Field of View	시야각
 How much you see at once.	한 번에 보이는 범위
 Camera Distance	카메라 거리
 How far the camera stays behind the boy.	카메라가 소년 뒤에 떨어지는 거리
+Detail Distance	디테일 거리
+How far away models keep their detail.	모델이 디테일을 유지하는 거리
 Motion Blur	모션 블러
 Blurs the picture when the camera turns quickly.	카메라가 빨리 돌 때 화면을 흐리게 합니다
 Depth of Field	피사계 심도
@@ -123,8 +125,10 @@ Vibration	진동
 How strongly the controller vibrates.	컨트롤러 진동의 세기
 Language	언어
 The language of menus, subtitles and voices.	메뉴, 자막, 음성의 언어
-Menu and HUD Size	메뉴와 HUD 크기
-The size of menus, prompts and subtitles.	메뉴, 버튼 안내, 자막의 크기
+Menu Size	메뉴 크기
+The size of menus and subtitles.	메뉴와 자막의 크기입니다.
+HUD Size	HUD 크기
+The size of the hints in play.	플레이 중 힌트의 크기입니다.
 HUD Width	HUD 너비
 Where the HUD sits on wide screens.	넓은 화면에서의 HUD 위치
 HUD Edge Distance	HUD 가장자리 간격

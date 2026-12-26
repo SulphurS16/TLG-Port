@@ -57,8 +57,15 @@ macro_rules! sysv {
             #[allow(non_snake_case, unused_variables, clippy::missing_safety_doc)]
             pub unsafe extern "sysv64" fn $name( $( $arg : $ty ),* ) $( -> $ret )? {
                 core::arch::naked_asm!(
+                    // (How the stack goes on through here, as Windows wants to be told, and who is asked about a fault that nobody handled further down: `exception::caught`. From the owner's
+                    // another port, 3563cac.)
+                    ".seh_proc {me}",
                     "push rbp",
+                    ".seh_pushreg rbp",
                     "mov rbp, rsp",
+                    ".seh_setframe rbp, 0",
+                    ".seh_endprologue",
+                    ".seh_handler {caught}, @except",
                     // The guest return address into TEB.TlsSlots[HLE_RET_SLOT] (diagnostics).
                     "mov r11, [rbp+8]",
                     "mov r10d, dword ptr [rip + {retslot}]",
@@ -69,8 +76,11 @@ macro_rules! sysv {
                     "mov rsp, rbp",
                     "pop rbp",
                     "ret",
+                    ".seh_endproc",
                     body = sym $name::body,
                     retslot = sym $crate::tls::HLE_RET_SLOT,
+                    me = sym $name,
+                    caught = sym $crate::exception::caught,
                 )
             }
         )*

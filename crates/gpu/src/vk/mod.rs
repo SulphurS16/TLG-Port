@@ -83,9 +83,16 @@ pub struct Gpu {
     /// Recordings begun ahead by the cleaner.
     ready_commands: Mutex<Vec<commands::Recorder>>,
     recorders: AtomicU64,
+    /// The driver found no memory for something lately: recorders that wait are given back at once.
+    dry: std::sync::atomic::AtomicBool,
+    /// How often that was, and whether some recording was given up for it (`patiently`).
+    shorts: AtomicU64,
+    gave_up: std::sync::atomic::AtomicBool,
     /// Asks the cleaner to look what the device is done with.
     clean: (Mutex<bool>, Condvar),
     pub(crate) fault: fault::Fault,
+    /// Pipelines being compiled now, and what the driver crashed on (`guard_in`).
+    pub(crate) guard: std::sync::OnceLock<crate::guard::Guard>,
 }
 
 // SAFETY: Vulkan's objects may be used from any thread; those that need one user at a time are behind locks.
@@ -121,6 +128,9 @@ pub(crate) enum Garbage {
     Tree(vk::AccelerationStructureKHR),
     Swapchain(vk::SwapchainKHR, Vec<vk::Semaphore>),
 }
+
+/// So long the driver is asked again where it finds no memory.
+pub(crate) const PATIENT: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// A structure with one switch, for extensions newer than the bindings.
 #[repr(C)]
@@ -665,8 +675,12 @@ impl Gpu {
                 free_commands: Mutex::new(Vec::new()),
                 ready_commands: Mutex::new(Vec::new()),
                 recorders: AtomicU64::new(0),
+                dry: Default::default(),
+                shorts: AtomicU64::new(0),
+                gave_up: Default::default(),
                 clean: (Mutex::new(false), Condvar::new()),
                 fault,
+                guard: Default::default(),
             }));
             g.fill_nulls()?;
             if let Some(e) = extras {
@@ -693,9 +707,21 @@ impl Gpu {
         self.submitted.load(Acquire) + 1
     }
 
-    pub fn finished(&self) -> u64 {
+    /// How far a queue is by its own count. None: the device is lost. (NVIDIA's driver says then that everything is done, by the highest number there is, and whoever waited went on as if nothing had happened:
+    /// another port, c1560a0c.)
+    fn count(&self, timeline: vk::Semaphore) -> Option<u64> {
         // SAFETY: the device's own semaphore.
-        let v = unsafe { self.dev.get_semaphore_counter_value(self.timeline) }.unwrap_or(0);
+        match unsafe { self.dev.get_semaphore_counter_value(timeline) } {
+            Ok(v) if v != u64::MAX => Some(v),
+            Err(e) if e != vk::Result::ERROR_DEVICE_LOST => Some(0),
+            _ => {
+                self.lost();
+                None
+            }
+        }
+    }
+    pub fn finished(&self) -> u64 {
+        let v = self.count(self.timeline).unwrap_or(0);
         self.finished.fetch_max(v, AcqRel).max(v)
     }
 
@@ -735,6 +761,10 @@ impl Gpu {
                     return false;
                 }
             }
+        }
+        // (A lost one has done everything, by its own word.)
+        if self.count(timeline).is_none() {
+            return false;
         }
         finished.fetch_max(n, AcqRel);
         true

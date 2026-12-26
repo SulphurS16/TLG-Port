@@ -438,18 +438,28 @@ impl Device {
 
     fn join(&self, k: &Kept, best: bool) -> Result<Pipeline, String> {
         let d = k.key.desc();
-        if !self.gpu.caps.parts {
+        let whole = || {
             let v = self.gpu.module(&k.vertex.shader().spirv)?;
             let p = k.pixel.map(|p| self.gpu.module(&p.shader().spirv)).transpose()?;
-            return self.gpu.graphics(&PipelineDesc { vertex: Some(&v), pixel: p.as_ref(), ..d });
+            self.gpu.graphics(&PipelineDesc { vertex: Some(&v), pixel: p.as_ref(), ..d.clone() })
+        };
+        if !self.gpu.caps.parts {
+            return whole();
         }
+        // (A driver that fails at a part, or at joining them, may manage it in one piece.)
+        match self.joined(k, &d, best) {
+            Err(e) if !best => whole().inspect(|_| log(1, &format!("{e} ({}): made in one piece", k.vertex.name))),
+            r => r,
+        }
+    }
+    fn joined(&self, k: &Kept, d: &PipelineDesc, best: bool) -> Result<Pipeline, String> {
         let front = self.front(k.vertex, k.key.look.4 & 3).ok_or("no vertex program")?;
         let pixel = match k.pixel {
             Some(x) => self.part(x),
             None => self.programs.no_pixel.get_or_init(|| self.gpu.part_pixel(&PipelineDesc { samples: 1, ..Default::default() }).ok().map(Arc::new)).clone(),
         }
         .ok_or("no pixel program")?;
-        let (input, output) = (self.gpu.part_input(&d)?, self.gpu.part_output(&d)?);
+        let (input, output) = (self.gpu.part_input(d)?, self.gpu.part_output(d)?);
         self.gpu.join([Arc::new(input), front, pixel, Arc::new(output)], best)
     }
 

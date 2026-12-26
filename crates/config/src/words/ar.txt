@@ -77,6 +77,8 @@ Field of View	مجال الرؤية
 How much you see at once.	كم ترى في وقت واحد.
 Camera Distance	مسافة الكاميرا
 How far the camera stays behind the boy.	كم تبقى الكاميرا خلف الصبي.
+Detail Distance	مسافة التفاصيل
+How far away models keep their detail.	إلى أي مسافة تحتفظ المجسمات بتفاصيلها.
 Motion Blur	ضبابية الحركة
 Blurs the picture when the camera turns quickly.	يضبب الصورة عندما تدور الكاميرا بسرعة.
 Depth of Field	عمق الميدان
@@ -123,8 +125,10 @@ Vibration	الاهتزاز
 How strongly the controller vibrates.	قوة اهتزاز وحدة التحكم.
 Language	اللغة
 The language of menus, subtitles and voices.	لغة القوائم والترجمة والأصوات.
-Menu and HUD Size	حجم القوائم والواجهة
-The size of menus, prompts and subtitles.	حجم القوائم والرموز والترجمة.
+Menu Size	حجم القوائم
+The size of menus and subtitles.	حجم القوائم والترجمة.
+HUD Size	حجم الواجهة
+The size of the hints in play.	حجم التلميحات أثناء اللعب.
 HUD Width	عرض واجهة اللعب
 Where the HUD sits on wide screens.	مكان واجهة اللعب على الشاشات العريضة.
 HUD Edge Distance	بعد الواجهة عن الحافة

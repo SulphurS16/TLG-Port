@@ -882,16 +882,20 @@ local function trophy_tick(dt)
   local a = math.min(1, q.t / 0.35, math.max(0, (5.6 - q.t) / 0.6))
   local A = floor(255 * a)
   local w, h = P.ttex.w, P.ttex.h
-  -- (Moved with the game's own boxes there, as the HUD's settings have it.)
-  local dx, dy = call("hud")
-  local x, y = 1920 - 64 - w + (tonumber(dx) or 0), 52 - (1 - math.min(1, q.t / 0.35)) * 24 + (tonumber(dy) or 0)
-  draw_tex("tframe", x, y, w, h, A)
-  GUI_SetTexture(P.tex.trophies:GetName())
-  GUI_DrawSubTextureEx(x + 16, y + 16, h - 32, h - 32, q.uv[1], q.uv[2], q.uv[3], q.uv[4], A, 255, 255, 255)
-  local px = 26
-  while px > 18 and text_w(q.name, px) > w - h - 24 do px = px - 2 end
-  draw_text(q.above, x + h + 4, y + h * 0.33, 20, floor(A * 0.75))
-  draw_text(q.name, x + h + 4, y + h * 0.66, px, A)
+  local x, y = 1920 - 64 - w, 52 - (1 - math.min(1, q.t / 0.35)) * 24
+  -- (Where the game's own boxes are, as the HUD's settings have it.)
+  call("hud", "on")
+  local ok, e = pcall(function()
+    draw_tex("tframe", x, y, w, h, A)
+    GUI_SetTexture(P.tex.trophies:GetName())
+    GUI_DrawSubTextureEx(x + 16, y + 16, h - 32, h - 32, q.uv[1], q.uv[2], q.uv[3], q.uv[4], A, 255, 255, 255)
+    local px = 26
+    while px > 18 and text_w(q.name, px) > w - h - 24 do px = px - 2 end
+    draw_text(q.above, x + h + 4, y + h * 0.33, 20, floor(A * 0.75))
+    draw_text(q.name, x + h + 4, y + h * 0.66, px, A)
+  end)
+  call("hud", "off")
+  if not ok then error(e, 0) end
 end
 
 -- ---------------------------------------------------------------- tick
