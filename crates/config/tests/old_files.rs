@@ -67,7 +67,6 @@ const SET: &[(&str, &str, &str)] = &[
     ("shadows", "ultra", "high"),
     ("shadows", "low", "low"),
     ("upscaler", "dlss", "dlss"),
-    ("upscaling", "ultra_performance", "ultra_performance"),
     ("sharpening", "0", "0"),
     ("texture_filtering", "16x", "16x"),
     ("ambient_occlusion", "full", "full"),
@@ -103,8 +102,8 @@ fn every_versions_file_is_read_whole() {
             let d = table::def(&k).unwrap_or_else(|| panic!("{version}: {k}"));
             assert_eq!(v.get(&k), table::normalize(d, raw).unwrap(), "{version}: {k}");
         }
-        // (All at first as they are now, but for a first start still to come.)
-        assert!(DEFS.iter().filter(|d| d.key != "auto_settings").all(|d| v.get(d.key) == d.default), "{version}");
+        // (All at first as they are now, but for a first start still to come, and white in HDR: it was as bright as the desktop's at first, which stays so for who has that in the file.)
+        assert!(DEFS.iter().filter(|d| !["auto_settings", "hdr_white"].contains(&d.key)).all(|d| v.get(d.key) == d.default), "{version}");
         assert_eq!(v.get("auto_settings"), if text.contains("auto_settings = pending") { "pending" } else { "done" }, "{version}");
         assert_eq!(Settings { pc: Settings::default().pc, ..Settings::from_values(&v) }, Settings::default(), "{version}");
     }
@@ -130,10 +129,16 @@ fn everything_a_player_could_set_counts() {
             tried += 1;
         }
         assert!(tried >= 30, "{version}: {tried}");
+        // (What the upscalers had for themselves is the render scale now, until that is set.)
+        if let Some(line) = line_of(text, "upscaling") {
+            let old = text.replace(&format!("{line}\n"), "upscaling = performance # faster\n");
+            assert_eq!(Values::parse(&old, "").0.get("render_scale"), "50", "{version}");
+            assert_eq!(Values::parse(&format!("{old}render_scale = 100\n"), "").0.get("render_scale"), "100", "{version}");
+        }
     }
     let text = SETTINGS[8].1.replace("window_width = 0", "window_width = 1600").replace("window_height = 0", "window_height = 900").replace("frame_cap = game", "frame_cap = 60").replace("display_mode = windowed", "display_mode = fullscreen");
     let s = Settings::from_values(&Values::parse(&text.replace("language = english", "language = japanese"), "").0);
-    assert_eq!((s.window_width, s.window_height, s.frame_cap, s.display_mode, s.language), (1600, 900, FrameCap::Fps60, DisplayMode::Fullscreen, Language::Japanese));
+    assert_eq!((s.window_width, s.window_height, s.frame_cap, s.display_mode, s.language), (1600, 900, FrameCap::Fps(60), DisplayMode::Fullscreen, Language::Japanese));
     // The keys, and the mouse's one line of before.
     let text = KEYS[0].1.replace("circle = E, MouseLeft", "circle = Q, vk7C, WheelUp # grab").replace("l3 = B", "l3 = none").replace("mouse_sensitivity_x = 1.0\nmouse_sensitivity_y = 1.0\n", "mouse_sensitivity = 2.5 # faster\n").replace("release_mouse = F1", "release_mouse = Grave").replace("menu_mouse = on", "menu_mouse = no");
     let (b, errors) = Bindings::parse(&text);

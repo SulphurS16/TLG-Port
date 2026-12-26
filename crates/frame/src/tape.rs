@@ -198,6 +198,9 @@ pub struct Tape {
     pub(crate) number: u64,
     /// What it is to its maker, below `KINDS`: how long the device and the making of commands take is noted for each.
     pub kind: u8,
+    /// The frame of its maker's it belongs to, and when it was given away to be run: told again with how long it took (`Timed`).
+    pub frame: u64,
+    pub given: Option<std::time::Instant>,
     /// Numbers of the same kind that end with its own (`Memory`).
     pub(crate) holds: Vec<u64>,
 }
@@ -251,6 +254,7 @@ impl Tape {
         self.spare = (0, 0, 0);
         self.late.clear();
         self.kind = 0;
+        (self.frame, self.given) = (0, None);
     }
     /// Draws, passes, pieces of work, and steps they were put into.
     pub fn counts(&self) -> (usize, usize, usize, usize) {

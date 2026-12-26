@@ -62,6 +62,8 @@ extern "sysv64" fn frame(jobs: u64) {
     if n != TOLD.swap(n, Relaxed) && !kept() {
         rule(jobs, n);
     }
+    crate::window::hold_while_away(true);
+    super::latency::begin();
     own::frame()(jobs);
 }
 fn rule(jobs: u64, n: u32) {

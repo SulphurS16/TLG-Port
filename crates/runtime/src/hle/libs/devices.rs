@@ -99,6 +99,7 @@ sysv! {
             let Some(Some(p)) = ports.get((h - 1) as usize) else { return 0x8026_0004u32 as i32 };
             (p.len as usize, port_channels(p.format) as usize, matches!(p.format & 0xFF, 3 | 4 | 5 | 7), matches!(p.format & 0xFF, 6 | 7))
         };
+        crate::window::hold_while_away(false);
         // Played and paced by the host device when there is one.
         if !ptr.is_null() && crate::audio::output((h - 1) as usize, ptr, frames, ch, float, std) {
             return 0;
@@ -170,6 +171,7 @@ sysv! {
         if h != 1 || data.is_null() { return 0x80920003u32 as i32; }
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| crate::info!("scePadReadState: first call (handle {h})"));
+        crate::native::latency::read();
         std::ptr::write_unaligned(data, read_pad());
         0
     }
@@ -180,6 +182,7 @@ sysv! {
         if h != 1 { return 0x80920003u32 as i32; }
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| crate::info!("scePadRead: first call (handle {h}, up to {num} states)"));
+        crate::native::latency::read();
         std::ptr::write_unaligned(data, read_pad());
         1
     }

@@ -58,8 +58,6 @@ Sets filtering, shadows and lighting together.	Filtreleme, gölge ve ışığı 
 Anti-Aliasing	Kenar Yumuşatma
 Smooths edges. DLSS, FSR and XeSS can also upscale.	Kenarları yumuşatır. DLSS, FSR ve XeSS yükseltme de yapabilir.
 Download DLSS	DLSS'i indir
-Upscaling	Yükseltme
-DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR ve XeSS küçük bir görüntüyü büyütür. Daha hızlı.
 Render Scale	Render Ölçeği
 Lower is faster. Higher is smoother.	Düşük daha hızlıdır. Yüksek daha pürüzsüzdür.
 Sharpening	Keskinleştirme
@@ -165,7 +163,6 @@ Max	En Yüksek
 Small	Küçük
 Full	Tam
 Fast	Hızlı
-Boost	Boost
 Smooth	Yumuşak
 Sharp	Keskin
 Custom	Özel

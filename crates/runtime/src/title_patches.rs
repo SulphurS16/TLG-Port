@@ -376,10 +376,10 @@ fn patch_render_size(p: &mut Patcher, w: u32, h: u32) -> Result<Option<u64>, Str
             let (a, b) = s.split_once('x')?;
             Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))
         })
-        .or_else(|| (scale < 1.0).then(|| (((w as f32 * scale / 2.0).round() as u32 * 2).max(64), ((h as f32 * scale / 2.0).round() as u32 * 2).max(64))));
+        .or_else(|| (scale != 1.0).then(|| (((w as f32 * scale / 2.0).round() as u32 * 2).max(64), ((h as f32 * scale / 2.0).round() as u32 * 2).max(64))));
     if let Some((iw, ih)) = inner {
         crate::sizes::SCENE_SIZE.store((iw as u64) << 32 | ih as u64, Ordering::Relaxed);
-        crate::info!("upscaling: the game renders {iw}x{ih} and scales it to {w}x{h} (render scale {:.2})", iw as f32 / w as f32);
+        crate::info!("render scale: the game draws its scene at {iw}x{ih} and scales it to {w}x{h} ({:.0} %)", iw as f32 / w as f32 * 100.0);
     }
     let r = inner.map_or(v, |(iw, ih)| (iw | ih << 16).to_le_bytes());
     p.image[MODE_TABLE..MODE_TABLE + 4].copy_from_slice(&r);
@@ -1122,6 +1122,7 @@ pub fn kicked() {
 fn kick_wait(state: u64) {
     // SAFETY: the title's object field the original loop reads.
     let a = unsafe { &*(state as *const std::sync::atomic::AtomicI32) };
+    crate::native::latency::ready();
     if a.load(Ordering::Acquire) >= 2 {
         return;
     }

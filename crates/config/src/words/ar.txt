@@ -58,8 +58,6 @@ Sets filtering, shadows and lighting together.	يضبط الترشيح والظ�
 Anti-Aliasing	تنعيم الحواف
 Smooths edges. DLSS, FSR and XeSS can also upscale.	ينعم الحواف. يمكن أن يكبر DLSS وFSR وXeSS الصورة أيضا.
 Download DLSS	تنزيل DLSS
-Upscaling	التكبير
-DLSS, FSR and XeSS enlarge a smaller picture. Faster.	يكبر DLSS وFSR وXeSS صورة أصغر. أسرع.
 Render Scale	مقياس الرسم
 Lower is faster. Higher is smoother.	الأقل أسرع. الأعلى أنعم.
 Sharpening	الحدة
@@ -165,7 +163,6 @@ Max	الأقصى
 Small	صغير
 Full	كامل
 Fast	سريع
-Boost	معزز
 Smooth	ناعم
 Sharp	حاد
 Custom	مخصص

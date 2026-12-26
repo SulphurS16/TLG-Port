@@ -21,7 +21,7 @@ mod resource;
 mod tape;
 
 pub use crew::Crew;
-pub use device::{Device, Made, Stats, TIMED};
+pub use device::{Device, Made, Stats, TIMED, Timed};
 pub use log::{Again, Call, Dispatched, Drew, Keep, Log};
 pub use programs::{Helpers, Plain, Program};
 pub use recorder::{Draw, Piece, ROOMS, Recorder, TAKEN, Uses};

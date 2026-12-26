@@ -14,7 +14,8 @@ use crate::hle::{Registry, call_guest, cstr};
 use crate::{fixed, reg, sysv};
 use parking_lot::{Condvar, Mutex};
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use crate::hle::kernel::time::running;
+use std::time::Duration;
 
 const AVP_MAGIC: u64 = 0x4242_4156_504C_0002;
 
@@ -66,8 +67,9 @@ struct Shared {
     video_info: Option<mf::VideoInfo>,
     looping: bool,
     /// Playback clock: time base and accumulated pause.
-    started: Option<Instant>,
-    paused_at: Option<Instant>,
+    /// (By the game's clock, which stands still while the game is held.)
+    started: Option<Duration>,
+    paused_at: Option<Duration>,
     paused_total: Duration,
     /// Offset added after a loop restart.
     loop_base_ms: u64,
@@ -94,8 +96,8 @@ struct Player {
 impl Player {
     fn clock_ms(s: &Shared) -> u64 {
         let Some(start) = s.started else { return 0 };
-        let now = s.paused_at.unwrap_or_else(Instant::now);
-        (now.saturating_duration_since(start).saturating_sub(s.paused_total)).as_millis() as u64
+        let now = s.paused_at.unwrap_or_else(running);
+        (now.saturating_sub(start).saturating_sub(s.paused_total)).as_millis() as u64
     }
     fn event(&self, id: u64) {
         if self.cb.ev_cb != 0 {
@@ -378,7 +380,7 @@ sysv! {
                 s.enabled = [first(true), first(false)].into_iter().flatten().collect();
             }
             s.state = State::Playing;
-            s.started = Some(Instant::now());
+            s.started = Some(running());
             s.paused_at = None;
             s.paused_total = Duration::ZERO;
         }
@@ -403,7 +405,7 @@ sysv! {
         let mut s = p.shared.lock();
         if s.state == State::Playing {
             s.state = State::Paused;
-            s.paused_at = Some(Instant::now());
+            s.paused_at = Some(running());
             drop(s);
             p.event(EV_STATE_PAUSE);
         }
@@ -413,7 +415,7 @@ sysv! {
         let Some(p) = player(h) else { return ERR_INVALID_PARAMS };
         let mut s = p.shared.lock();
         if s.state == State::Paused {
-            if let Some(at) = s.paused_at.take() { s.paused_total += at.elapsed(); }
+            if let Some(at) = s.paused_at.take() { s.paused_total += running().saturating_sub(at); }
             s.state = State::Playing;
             drop(s);
             p.cv.notify_all();

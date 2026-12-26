@@ -54,9 +54,11 @@ struct Mixer {
     started: bool,
     /// The output limiter's peak envelope (`mix`).
     limit_env: f32,
+    /// How much of the sound is heard: none while another window is in front, if that is wanted, or on the way there.
+    heard: f32,
 }
 
-static MIXER: Mutex<Mixer> = Mutex::new(Mixer { ports: Vec::new(), playing: false, started: false, limit_env: 0.0 });
+static MIXER: Mutex<Mixer> = Mutex::new(Mixer { ports: Vec::new(), playing: false, started: false, limit_env: 0.0, heard: 1.0 });
 static CV: Condvar = Condvar::new();
 /// Frames written to each port's TLG_AUDIO_DUMP file (for placing logged
 /// events in the dump).
@@ -281,11 +283,13 @@ fn mix(out: &mut [f32], layout: Layout) {
     // as can two ports' sum: gain reduction - a peak envelope over all
     // channels that jumps to each new peak and decays in 100 ms - instead
     // of clipping; the clamp only as a safety.)
-    let mut env = m.limit_env;
+    let (mut env, mut heard) = (m.limit_env, m.heard);
+    let to = if crate::window::muted() { 0.0 } else { 1.0 };
     for frame in out.chunks_exact_mut(nch) {
         let mut peak = 0f32;
+        heard += (to - heard).clamp(-MUTING, MUTING);
         for v in frame.iter_mut() {
-            *v *= gain;
+            *v *= gain * heard;
             peak = peak.max(v.abs());
         }
         env = peak.max(env * LIMIT_DECAY);
@@ -294,6 +298,7 @@ fn mix(out: &mut [f32], layout: Layout) {
             *v = (*v * g).clamp(-1.0, 1.0);
         }
     }
+    m.heard = heard;
     m.limit_env = if env < 1e-20 { 0.0 } else { env };
     drop(m);
     CV.notify_all();
@@ -302,6 +307,8 @@ fn mix(out: &mut [f32], layout: Layout) {
 /// The output limiter's level and its envelope's per-frame decay (100 ms).
 const LIMIT: f32 = 0.98;
 const LIMIT_DECAY: f32 = 0.999_791_7;
+/// How much louder or quieter from one frame to the next as the sound is muted or comes back (40 ms for all of it).
+const MUTING: f32 = 1.0 / 1920.0;
 /// Frames of the fades around an underrun's gap (~2.7 ms).
 const FADE: usize = 128;
 

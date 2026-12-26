@@ -58,8 +58,6 @@ Sets filtering, shadows and lighting together.	Asettaa suodatuksen, varjot ja va
 Anti-Aliasing	Reunanpehmennys
 Smooths edges. DLSS, FSR and XeSS can also upscale.	Pehmentää reunat. DLSS, FSR ja XeSS voivat myös skaalata.
 Download DLSS	Lataa DLSS
-Upscaling	Skaalaus
-DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR ja XeSS suurentavat pienempää kuvaa. Nopeampi.
 Render Scale	Renderöintiskaala
 Lower is faster. Higher is smoother.	Pienempi on nopeampi. Suurempi on tasaisempi.
 Sharpening	Terävöinti
@@ -165,7 +163,6 @@ Max	Suurin
 Small	Pieni
 Full	Täysi
 Fast	Nopea
-Boost	Boost
 Smooth	Pehmeä
 Sharp	Terävä
 Custom	Mukautettu

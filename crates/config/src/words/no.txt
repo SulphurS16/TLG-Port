@@ -58,8 +58,6 @@ Sets filtering, shadows and lighting together.	Stiller filtrering, skygger og ly
 Anti-Aliasing	Kantutjevning
 Smooths edges. DLSS, FSR and XeSS can also upscale.	Jevner ut kanter. DLSS, FSR og XeSS kan også oppskalere.
 Download DLSS	Last ned DLSS
-Upscaling	Oppskalering
-DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR og XeSS forstørrer et mindre bilde. Raskere.
 Render Scale	Renderingsskala
 Lower is faster. Higher is smoother.	Lavere er raskere. Høyere er jevnere.
 Sharpening	Oppskarping
@@ -165,7 +163,6 @@ Max	Maks
 Small	Liten
 Full	Full
 Fast	Rask
-Boost	Boost
 Smooth	Myk
 Sharp	Skarp
 Custom	Egendefinert

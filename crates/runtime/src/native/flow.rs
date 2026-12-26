@@ -4,7 +4,7 @@
 use super::layer::{self, Counts};
 use super::patch::{base, rd, wr};
 use super::room::{Room, Work};
-use super::{between, device, frames, look, screen, showing, things, watching};
+use super::{between, device, frames, latency, look, screen, showing, things, watching};
 use crate::{pacing, spans};
 use gpu::Access;
 use parking_lot::{Condvar, Mutex};
@@ -138,6 +138,13 @@ fn part(i: usize) {
 /// The engine begins its frame with compute work.
 pub fn begins() {
     part(0);
+    // (A frame that was held back at its beginning kept this thread waiting: that isn't time the engine needs.)
+    let held = latency::taken();
+    if !held.is_zero() {
+        if let Some(f) = FLOW.lock().as_mut() {
+            f.held += held;
+        }
+    }
     *BEGAN.lock() = Some(Instant::now());
 }
 static BEGAN: Mutex<Option<Instant>> = Mutex::new(None);
@@ -164,9 +171,10 @@ impl Flow {
         });
         let gap = self.done.replace(now).map_or(Duration::ZERO, |t| now - t);
         self.each = if gap > Duration::from_millis(100) || self.each.is_zero() { gap.min(Duration::from_millis(50)) } else { (self.each * 11 + gap) / 12 };
-        if pictures == 1 {
+        // (One by itself without a limit is shown as soon as it is done.)
+        if pictures == 1 && pacing::limit().is_none() {
             self.show = None;
-            return (gate, gate, Duration::ZERO);
+            return (gate, now, Duration::ZERO);
         }
         // Even steps from frame to frame, as far behind the engine as they need: at once later where that is too little, only bit by bit sooner where it is more.
         let each = if self.each < step + step / 25 { step.max(self.each) } else { self.each };
@@ -235,8 +243,9 @@ struct Shown {
     picture: Option<&'static frame::Resource>,
     motion: Option<&'static frame::Resource>,
     hdr: bool,
-    /// When the engine was done with the frame.
+    /// When the engine was done with the frame, and its number (`latency`).
     recorded: Instant,
+    frame: u64,
 }
 
 impl Shown {
@@ -252,7 +261,7 @@ impl Shown {
         }
         // (As many images of the window as pictures between need, for as long as there may be some: to make them again takes a tenth of a second.)
         let ready = self.picture.and_then(|p| screen::put(p, self.hdr, if between::wanted() != 0 { 2 } else { 0 }));
-        showing::coming(showing::Coming { ready, submission, at, between: between.is_some(), recorded: self.recorded, handed: Instant::now() });
+        showing::coming(showing::Coming { ready, submission, at, frame: self.frame, last: !matches!(between, Some(Some(_))), recorded: self.recorded, handed: Instant::now() });
     }
 }
 
@@ -303,6 +312,7 @@ pub fn present(renderer: u64, scene: u64) {
         RECORDING.store((old * 15 + t.elapsed().as_nanos() as u64) / 16, Relaxed);
     }
     look::note(|| format!("present, scene {scene:x}"));
+    latency::submitting(true);
     let hdr = screen::is_hdr(renderer);
     let t0 = Instant::now();
     let mut flow = FLOW.lock();
@@ -318,7 +328,7 @@ pub fn present(renderer: u64, scene: u64) {
         let mut pictures = between::frame_ends(l);
         // (For the watch over the pictures: how the points of this one moved.)
         let (motion, view) = if watching::on() { super::upscaling::motion(l).unzip() } else { (None, None) };
-        let shown = Shown { picture, motion, hdr, recorded: t0 };
+        let shown = Shown { picture, motion, hdr, recorded: t0, frame: latency::recorded() };
         // What all recordings of the frame name goes when the last one has run.
         let mut hold = between::hold(l);
         let mut many = 1;
@@ -385,6 +395,7 @@ pub fn present(renderer: u64, scene: u64) {
     }
     layer::look_at_met();
     device().end_frame();
+    latency::submitting(false);
     let Some((at, n, steps, counts)) = handed else { return };
     // Two frames are under way at most: one being made into commands and shown, one on the device.
     let [before, last] = f.frames;
@@ -399,6 +410,7 @@ pub fn present(renderer: u64, scene: u64) {
     part(4);
     screen::until(at);
     part(5);
+    latency::free();
     spans::frame_over();
     if let Some(f) = FLOW.lock().as_mut() {
         f.held = waits.elapsed();

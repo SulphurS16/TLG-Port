@@ -15,6 +15,12 @@ const WINDOW: [&str; 2] = ["window_width", "window_height"];
 /// The mouse's speed as versions before had it: one line for both ways.
 const BOTH_WAYS: &str = "mouse_sensitivity";
 const WAYS: [&str; 2] = ["mouse_sensitivity_x", "mouse_sensitivity_y"];
+/// How much the upscalers enlarged, as versions before had it: the render scale is that now, with and without them.
+const UPSCALING: &str = "upscaling";
+const SCALE: &str = "render_scale";
+fn scale_of(upscaling: &str) -> Option<&'static str> {
+    [("quality", "67"), ("balanced", "58"), ("performance", "50"), ("ultra_performance", "33")].iter().find(|x| x.0 == upscaling.trim().to_ascii_lowercase()).map(|x| x.1)
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Values {
@@ -48,7 +54,11 @@ impl Values {
     fn of(settings: &KvFile, input: &KvFile) -> (Values, Vec<String>) {
         let (mut v, mut errors) = (Values::default(), Vec::new());
         let mut window = [0u32; 2];
+        let mut before = None;
         for (_, k, raw) in settings.entries() {
+            if k == UPSCALING {
+                before = scale_of(strip_comment(raw));
+            }
             if let Some(i) = WINDOW.iter().position(|w| *w == k) {
                 match strip_comment(raw).parse() {
                     Ok(n) => window[i] = n,
@@ -64,6 +74,9 @@ impl Values {
                 None if GONE.contains(&k.as_str()) => {}
                 None => errors.push(format!("settings.txt: unknown setting '{k}'")),
             }
+        }
+        if let Some(s) = before.filter(|_| !v.says(SCALE)) {
+            v.set.insert(SCALE, s.to_string());
         }
         if window[0] >= 320 && window[1] >= 180 {
             v.set.insert("window_size", format!("{}x{}", window[0], window[1]));
@@ -176,6 +189,10 @@ impl Values {
             return line(WINDOW[1], &h.to_string());
         }
         line(key, &value);
+        if key == SCALE && f.get(UPSCALING).is_some() {
+            f.remove(UPSCALING);
+            f.set(SCALE, &value);
+        }
         // (The one line of versions before says it for both ways: each gets its own instead.)
         if WAYS.contains(&key) && f.get(BOTH_WAYS).is_some() {
             f.remove(BOTH_WAYS);

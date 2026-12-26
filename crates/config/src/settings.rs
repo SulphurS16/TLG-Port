@@ -48,21 +48,13 @@ pub enum Hdr {
 pub enum FrameCap {
     /// The game's own limit (its flip rate: 30 fps in update 01.03).
     Game,
-    /// Up to 60 fps: flips at up to 60 Hz and the game's time step snapped
-    /// to 1/60 s near that rate instead of 1/30 s, so game speed stays real
-    /// time (not yet played through at 60 fps).
-    Fps60,
-    /// Up to n fps: flips no closer than 1/n s, the game's step in whole
-    /// 1/360 s ticks as without a limit (real time at any rate). Offered above
-    /// 60 so far (`HIGH_FRAME_CAPS`, `table::LATER`).
+    /// So many a second. Everything keeps its speed at any rate.
     Fps(u16),
-    /// No limit (at most 360 fps; the game's step keeps real time at any
-    /// rate).
+    /// As many as the display shows.
+    Display,
+    /// No limit.
     Off,
 }
-
-/// The limits above 60 fps offered (`FrameCap::Fps`).
-pub const HIGH_FRAME_CAPS: &[u16] = &[90, 120, 144];
 
 /// The game's language: the system language the game is told. It loads that
 /// language's archive (`trico_<code>.psarc`: menus, subtitles, voices); the
@@ -433,10 +425,10 @@ impl DisplayMode {
 }
 
 impl FrameCap {
-    /// By the setting's value. (`display` waits for the runtime to know the display's rate, `table::LATER`: the game's own until then.)
+    /// By the setting's value.
     pub fn of(v: &str) -> FrameCap {
         match v {
-            "60" => FrameCap::Fps60,
+            "display" => FrameCap::Display,
             "off" => FrameCap::Off,
             v => v.parse().map_or(FrameCap::Game, FrameCap::Fps),
         }
@@ -463,7 +455,7 @@ mod tests {
         assert_eq!(s.game_dir, Some(PathBuf::from("D:\\Games #1\\TLG")));
         assert_eq!(s.frame_cap, FrameCap::Game);
         assert_eq!(errs.len(), 3, "{errs:?}");
-        for (v, want) in [("60 # experimental", FrameCap::Fps60), ("120", FrameCap::Fps(120)), ("off", FrameCap::Off), ("0", FrameCap::Off), ("30", FrameCap::Game), ("165", FrameCap::Fps(165))] {
+        for (v, want) in [("60 # experimental", FrameCap::Fps(60)), ("display", FrameCap::Display), ("120", FrameCap::Fps(120)), ("off", FrameCap::Off), ("0", FrameCap::Off), ("30", FrameCap::Game), ("165", FrameCap::Fps(165))] {
             let (s, errs) = parse(&format!("frame_cap = {v}\n"));
             assert!(errs.is_empty() && s.frame_cap == want, "{v}: {errs:?}");
         }

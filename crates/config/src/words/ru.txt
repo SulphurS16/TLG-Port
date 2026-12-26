@@ -58,8 +58,6 @@ Sets filtering, shadows and lighting together.	Задаёт сразу филь�
 Anti-Aliasing	Сглаживание
 Smooths edges. DLSS, FSR and XeSS can also upscale.	Сглаживает края. DLSS, FSR и XeSS умеют и масштабировать.
 Download DLSS	Скачать DLSS
-Upscaling	Масштабирование
-DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR и XeSS увеличивают меньшую картинку. Быстрее.
 Render Scale	Масштаб рендеринга
 Lower is faster. Higher is smoother.	Ниже значение, выше скорость. Выше значение, глаже картинка.
 Sharpening	Резкость
@@ -165,7 +163,6 @@ Max	Макс.
 Small	Краткий
 Full	Полный
 Fast	Быстро
-Boost	Усиленно
 Smooth	Плавно
 Sharp	Чётко
 Custom	Своё

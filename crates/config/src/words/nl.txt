@@ -58,8 +58,6 @@ Sets filtering, shadows and lighting together.	Stelt filtering, schaduwen en lic
 Anti-Aliasing	Anti-aliasing
 Smooths edges. DLSS, FSR and XeSS can also upscale.	Maakt randen glad. DLSS, FSR en XeSS kunnen ook opschalen.
 Download DLSS	DLSS downloaden
-Upscaling	Opschaling
-DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR en XeSS vergroten een kleiner beeld. Sneller.
 Render Scale	Renderschaal
 Lower is faster. Higher is smoother.	Lager is sneller. Hoger is gladder.
 Sharpening	Verscherping
@@ -165,7 +163,6 @@ Max	Maximaal
 Small	Klein
 Full	Volledig
 Fast	Snel
-Boost	Boost
 Smooth	Zacht
 Sharp	Scherp
 Custom	Aangepast

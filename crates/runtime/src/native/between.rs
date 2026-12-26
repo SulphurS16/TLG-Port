@@ -56,7 +56,12 @@ pub fn wanted() -> u32 {
     if n != u32::MAX {
         return n;
     }
-    let n = std::env::var("TLG_BETWEEN").ok().map_or(0, |v| if v == "auto" { AUTO } else { v.parse::<u32>().unwrap_or(0).min(MOST) });
+    let n = match std::env::var("TLG_BETWEEN") {
+        Ok(v) if v == "auto" => AUTO,
+        Ok(v) => v.parse::<u32>().unwrap_or(0).min(MOST),
+        Err(_) if crate::pc_settings::get("frames_between") == "on" => AUTO,
+        Err(_) => 0,
+    };
     WANTED.store(n, Relaxed);
     n
 }

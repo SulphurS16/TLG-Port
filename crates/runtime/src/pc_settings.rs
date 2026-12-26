@@ -304,22 +304,30 @@ pub fn set(key: &str, value: &str) -> String {
 fn apply(key: &str, value: &str) {
     match key {
         "frame_cap" => {
-            // (The tune's values: 1 the game's 30, 60, a limit above 60, 0 none.)
+            // (The tune's values: 1 the game's 30, 2 the display's rate, 0 none, else so many.)
             let n = match value {
                 "off" => "0",
+                "display" => "2",
                 v if v.parse::<u16>().is_ok() => v,
                 _ => "1",
             };
             let _ = crate::tune::set("frame_cap", n);
             crate::title_patches::set_frame_steps(value != "game");
         }
+        "frames_between" => drop(crate::native::between::switch(if value == "on" { "auto" } else { "off" })),
         "vsync" => crate::native::screen::set_vsync(value),
+        "low_latency" => crate::native::latency::choose(value),
         "hdr" => crate::native::screen::set_hdr(value),
         "filter" => crate::native::screen::set_filter(value),
+        "performance" => crate::perf::choose(value),
+        "mute_in_background" => crate::window::MUTES.store((value == "on") as u8, Ordering::Relaxed),
+        "pause_in_background" => crate::window::PAUSES.store((value == "on") as u8, Ordering::Relaxed),
+        "vibration" => crate::controllers::set_strength(value),
         "volume" => crate::audio::set_master_volume(value.parse().unwrap_or(100)),
         "speakers" | "audio_device" => crate::audio::reopen(),
         "button_prompts" => crate::pc_prompts::changed(),
         "hud_size" => crate::sizes::set_ui_scale(value.parse().unwrap_or(100)),
+        "field_of_view" | "camera_distance" => crate::native::lens::set(),
         "upscaler" => crate::native::upscaling::choose(value),
         // (The mouse's.)
         k if def(k).is_some_and(|d| d.input) => {

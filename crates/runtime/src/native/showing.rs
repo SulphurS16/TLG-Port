@@ -3,7 +3,7 @@
 //! Pictures between two frames (`between`) all come at once, when the engine is done with the frame, and have moments an even step apart. The first one's is as far behind the engine
 //! as the slowest of them needs to be done (`lead`), measured here.
 
-use super::{device, screen};
+use super::{device, latency, screen};
 use crate::pacing::{self, FRAMES};
 use parking_lot::{Condvar, Mutex};
 use std::collections::VecDeque;
@@ -18,8 +18,9 @@ pub struct Coming {
     pub submission: u64,
     /// When it is to be shown, and by how much that is behind the first picture of its frame. None: at once.
     pub at: Option<(Instant, Duration)>,
-    /// One of several of its frame.
-    pub between: bool,
+    /// The engine's frame it is of (`latency`), and whether it is that one's own, not one between it and the one before.
+    pub frame: u64,
+    pub last: bool,
     /// When the engine was done with its frame, and when it was handed over.
     pub recorded: Instant,
     pub handed: Instant,
@@ -70,28 +71,38 @@ pub fn coming(c: Coming) {
 
 fn show(c: Coming) {
     if let Some((at, behind)) = c.at {
-        if c.between {
-            // (Shown before it is done, it would come whenever it is. Of one that is done already nobody knows since when: that only says that there is time to spare.)
-            let already = device().gpu.over(c.submission);
-            {
-                let _s = crate::spans::span("waits for the card", 0);
-                super::done(c.submission);
-            }
-            let now = Instant::now();
-            let took = if already { 0 } else { now.saturating_duration_since(c.recorded).saturating_sub(behind).min(Duration::from_millis(60)).as_nanos() as u64 };
-            let old = LEAD.load(Relaxed);
-            LEAD.store(took.max(old - old / 50), Relaxed);
-            let late = now.saturating_duration_since(at);
-            LATE[(late > Duration::from_micros(500)) as usize].fetch_add(1, Relaxed);
-            LATE[2].fetch_add(late.as_nanos() as u64, Relaxed);
+        // (Shown before it is done, it would come whenever it is. Of one that is done already nobody knows since when: that only says that there is time to spare.)
+        let already = device().gpu.over(c.submission);
+        {
+            let _s = crate::spans::span("waits for the card", 0);
+            super::done(c.submission);
         }
+        let now = Instant::now();
+        let took = if already { 0 } else { now.saturating_duration_since(c.recorded).saturating_sub(behind).min(Duration::from_millis(60)).as_nanos() as u64 };
+        let old = LEAD.load(Relaxed);
+        LEAD.store(took.max(old - old / 50), Relaxed);
+        let late = now.saturating_duration_since(at);
+        LATE[(late > Duration::from_micros(500)) as usize].fetch_add(1, Relaxed);
+        LATE[2].fetch_add(late.as_nanos() as u64, Relaxed);
         screen::until(at);
     }
     let t = Instant::now();
+    // (The numbers the window gets only ever rise. A frame's own picture has one known from its beginning on, which its steps are told to the driver by.)
+    static NUMBER: AtomicU64 = AtomicU64::new(0);
+    let id = if c.last { latency::id_of(c.frame) } else { (c.frame * latency::APART).max(NUMBER.load(Relaxed) + 1) };
+    let id = id.max(NUMBER.load(Relaxed) + 1);
+    NUMBER.store(id, Relaxed);
+    let own = c.last.then_some(c.frame);
     let seen = {
         let _s = crate::spans::span("shows", 0);
-        c.ready.is_some_and(screen::show)
+        latency::presenting(own, true);
+        let seen = c.ready.is_some_and(|r| screen::show(r, id));
+        latency::presenting(own, false);
+        seen
     };
+    if seen {
+        latency::handed(id, t);
+    }
     let n = FRAMES.fetch_add(1, AcqRel) + 1;
     crate::title_patches::camlog_tick(n);
     if !seen && crate::window::get().is_some() {

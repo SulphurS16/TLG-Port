@@ -419,6 +419,32 @@ unsafe fn find_monitor(name: &str) -> Option<Monitor> {
     unsafe { monitor_info(primary) }
 }
 
+/// How many pictures a second the screen under the window shows, in thousandths; and which screen that is.
+static RATE: AtomicU32 = AtomicU32::new(0);
+static ON_SCREEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The same. (60 while nobody knows.)
+pub fn rate() -> f64 {
+    match RATE.load(Ordering::Relaxed) {
+        0 => 60.0,
+        n => n as f64 / 1e3,
+    }
+}
+/// The window may be on another screen now, or (`again`) its screen in another mode.
+unsafe fn look_at_rate(hwnd: HWND, again: bool) {
+    let h = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    if ON_SCREEN.swap(h as usize, Ordering::Relaxed) == h as usize && !again {
+        return;
+    }
+    let Some(m) = (unsafe { monitor_info(h) }) else { return };
+    let name = String::from_utf16_lossy(&m.device[..m.device.iter().position(|c| *c == 0).unwrap_or(m.device.len())]);
+    if let Some(r) = tlg_config::screens::rate(&name) {
+        let r = (r * 1e3).round() as u32;
+        if RATE.swap(r, Ordering::Relaxed) != r {
+            crate::info!("display: the screen shows {:.3} pictures a second", r as f64 / 1e3);
+        }
+    }
+}
+
 unsafe fn window_monitor(hwnd: HWND) -> Option<Monitor> {
     unsafe { monitor_info(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)) }
 }
@@ -743,6 +769,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_MOVE => {
+            unsafe { look_at_rate(hwnd, false) };
             if CAPTURED.load(Ordering::Relaxed) {
                 unsafe { clip(hwnd) };
             }
@@ -773,11 +800,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let mode = DISPLAY.lock().mode;
             crate::info!("display: the monitor's mode changed to {}x{} ({} bits per pixel) in {}", lp & 0xFFFF, (lp >> 16) & 0xFFFF, wp, mode_name(mode));
             unsafe { refit(hwnd) };
+            unsafe { look_at_rate(hwnd, true) };
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_ACTIVATEAPP => {
             // Exclusive fullscreen: the desktop mode while switched away.
             let active = wp != 0;
+            away(!active && !BEHIND.load(Ordering::Relaxed));
             if DISPLAY.lock().mode == DisplayMode::Fullscreen {
                 if active {
                     unsafe {
@@ -858,6 +887,44 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+/// Another program's window is in front. (Never of a window that lies behind others for a test, or of none.)
+static AWAY: AtomicBool = AtomicBool::new(false);
+/// The settings for that: 0 no, 1 yes, else not asked yet.
+pub static MUTES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+pub static PAUSES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+fn set_to(s: &std::sync::atomic::AtomicU8, key: &str) -> bool {
+    if s.load(Ordering::Relaxed) > 1 {
+        s.store((crate::pc_settings::get(key) == "on") as u8, Ordering::Relaxed);
+    }
+    s.load(Ordering::Relaxed) == 1
+}
+pub fn away(is: bool) {
+    AWAY.store(is, Ordering::Relaxed);
+}
+/// No sound now.
+pub fn muted() -> bool {
+    AWAY.load(Ordering::Relaxed) && set_to(&MUTES, "mute_in_background")
+}
+/// Holds the game while another window is in front, if that is wanted. The game's main thread asks as it begins a frame, its sound as it hands some over: both wait there on the console too.
+pub fn hold_while_away(main: bool) {
+    let held = || AWAY.load(Ordering::Relaxed) && set_to(&PAUSES, "pause_in_background") && !CLOSED.load(Ordering::Relaxed);
+    if !held() {
+        return;
+    }
+    if main {
+        crate::info!("held: another window is in front");
+        crate::hle::kernel::time::stand_still(true);
+        crate::controllers::quiet();
+    }
+    while held() {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    if main {
+        crate::hle::kernel::time::stand_still(false);
+        crate::info!("held: the game goes on");
     }
 }
 
@@ -962,6 +1029,7 @@ pub fn create(title: &str) -> Result<&'static Window, String> {
                 ShowWindow(hwnd, SW_SHOW);
                 SetForegroundWindow(hwnd);
             }
+            look_at_rate(hwnd, true);
             let _ = tx.send(Ok((hwnd as isize, hinst as isize)));
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {

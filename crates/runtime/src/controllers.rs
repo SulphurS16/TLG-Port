@@ -243,7 +243,7 @@ pub fn read() -> PadState {
     }
     // (A pad on the desk stays still while keys and mouse are used.)
     let in_hand = crate::pc_prompts::last_used() != Style::Keyboard || now - *USED.lock() < 10_000.0;
-    vibrate_at(r.vibrate.filter(|_| in_hand), WANTED.load(Ordering::Relaxed));
+    vibrate_at(r.vibrate.filter(|_| in_hand), as_set(WANTED.load(Ordering::Relaxed)));
     r.state
 }
 
@@ -254,7 +254,20 @@ pub fn vibrate(large: u8, small: u8) {
     let want = (large as u32) << 8 | small as u32;
     WANTED.store(want, Ordering::Relaxed);
     let to = SENT.lock().0;
-    vibrate_at(to, want);
+    vibrate_at(to, as_set(want));
+}
+
+/// How strongly it is to vibrate, in hundredths of what the game asks for (u32::MAX: not asked yet).
+static STRENGTH: AtomicU32 = AtomicU32::new(u32::MAX);
+pub fn set_strength(v: &str) {
+    STRENGTH.store(v.parse().unwrap_or(100).min(100), Ordering::Relaxed);
+}
+fn as_set(want: u32) -> u32 {
+    if STRENGTH.load(Ordering::Relaxed) == u32::MAX {
+        set_strength(&crate::pc_settings::get("vibration"));
+    }
+    let s = STRENGTH.load(Ordering::Relaxed);
+    ((want >> 8) * s / 100) << 8 | (want & 0xFF) * s / 100
 }
 
 /// No controller keeps vibrating when the port ends.

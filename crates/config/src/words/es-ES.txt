@@ -58,8 +58,6 @@ Sets filtering, shadows and lighting together.	Ajusta a la vez filtrado, sombras
 Anti-Aliasing	Antialiasing
 Smooths edges. DLSS, FSR and XeSS can also upscale.	Suaviza bordes. DLSS, FSR y XeSS también pueden reescalar.
 Download DLSS	Descargar DLSS
-Upscaling	Reescalado
-DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR y XeSS amplían una imagen menor. Más rápido.
 Render Scale	Escala de renderizado
 Lower is faster. Higher is smoother.	Más bajo es más rápido. Más alto es más suave.
 Sharpening	Nitidez
@@ -165,7 +163,6 @@ Max	Máx.
 Small	Pequeño
 Full	Completo
 Fast	Rápida
-Boost	Boost
 Smooth	Suave
 Sharp	Nítido
 Custom	Personalizado

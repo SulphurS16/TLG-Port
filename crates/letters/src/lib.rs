@@ -8,6 +8,9 @@ use std::collections::HashMap;
 pub mod paper;
 pub mod ttf;
 
+/// A font for every system: Inter (Rasmus Andersson, SIL Open Font License 1.1, its text beside it).
+pub static INTER: &[u8] = include_bytes!("../font/InterVariable.ttf");
+
 /// A font to write with.
 pub trait Letters {
     /// How far on the next letter stands, for a size of 1.

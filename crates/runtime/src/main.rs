@@ -28,6 +28,7 @@ mod mem;
 mod pacing;
 mod padhid;
 mod pads;
+mod perf;
 mod menu_patches;
 mod menu_pointer;
 mod native;
@@ -439,6 +440,16 @@ pub fn run_line(line: &str) {
                 Ok(())
             }
             "pretend" => bytime::command(&parts.collect::<Vec<_>>()),
+            "away" => {
+                // away on|off: as if another window were in front.
+                window::away(parts.next() == Some("on"));
+                Ok(())
+            }
+            "window" => {
+                // window <name>: what the window gets, with what lies over it.
+                *native::screen::WINDOW_REQUEST.lock() = Some(parts.next().unwrap_or("window").to_string());
+                Ok(())
+            }
             "shot" => {
                 let name: String = parts.next().unwrap_or("x").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
                 if parts.next() == Some("after") {

@@ -58,8 +58,6 @@ Sets filtering, shadows and lighting together.	フィルタリング、影、光
 Anti-Aliasing	アンチエイリアス
 Smooths edges. DLSS, FSR and XeSS can also upscale.	輪郭を滑らかにします。DLSS、FSR、XeSSは拡大もできます
 Download DLSS	DLSSをダウンロード
-Upscaling	アップスケール
-DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS、FSR、XeSSが小さい映像を拡大します。高速です
 Render Scale	レンダースケール
 Lower is faster. Higher is smoother.	低いと高速、高いと滑らか
 Sharpening	シャープネス
@@ -165,7 +163,6 @@ Max	最高
 Small	小
 Full	フル
 Fast	高速
-Boost	ブースト
 Smooth	なめらか
 Sharp	くっきり
 Custom	カスタム

@@ -306,6 +306,7 @@ impl Layer {
     pub fn hand_over_often(&mut self, often: frames::Often, change: impl FnOnce(&mut frame::Tape)) -> u64 {
         self.rec.close();
         let mut tape = self.rec.finish();
+        (tape.frame, tape.given) = (super::latency::recorded(), Some(std::time::Instant::now()));
         change(&mut tape);
         let n = frames::send_often(tape, often);
         debug_assert_eq!(n, self.number);
@@ -316,6 +317,7 @@ impl Layer {
     /// The same; `change` has the recording before it goes.
     pub fn hand_over_as(&mut self, after: Option<frames::After>, change: impl FnOnce(&mut frame::Tape)) -> u64 {
         let mut tape = self.rec.finish();
+        (tape.frame, tape.given) = (super::latency::recorded(), Some(std::time::Instant::now()));
         change(&mut tape);
         let n = frames::send(self.lane != 0, tape, after);
         debug_assert_eq!(n, self.number);

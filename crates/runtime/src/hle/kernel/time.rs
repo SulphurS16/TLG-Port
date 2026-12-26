@@ -5,6 +5,7 @@ use super::sce;
 use crate::hle::Registry;
 use crate::{reg, sysv};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering::*};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 struct Clock {
@@ -57,8 +58,52 @@ fn clock() -> &'static Clock {
     CLOCK.get().expect("time::init not called")
 }
 
+// --- The game's clock stands still while the game is held (`crate::window::hold_while_away`) ---
+
+/// Counts up as the two below change, odd meanwhile: ticks of the processor's clock the game was held for so far, and since when it is held now (0: it isn't).
+static TURN: AtomicU64 = AtomicU64::new(0);
+static MISSED: AtomicU64 = AtomicU64::new(0);
+static HELD: AtomicU64 = AtomicU64::new(0);
+
+fn ticks() -> u64 {
+    // SAFETY: every processor the game runs on has it.
+    unsafe { core::arch::x86_64::_rdtsc() }
+}
+/// The processor's clock without the time the game was held.
+fn game_ticks() -> u64 {
+    loop {
+        let t = TURN.load(Acquire);
+        let (held, missed) = (HELD.load(Relaxed), MISSED.load(Relaxed));
+        let now = if held != 0 { held } else { ticks() };
+        std::sync::atomic::fence(Acquire);
+        if t & 1 == 0 && TURN.load(Relaxed) == t {
+            return now - missed;
+        }
+        std::hint::spin_loop();
+    }
+}
+/// The time the game was held so far.
+fn missed() -> Duration {
+    let t = ticks();
+    Duration::from_secs_f64((t - game_ticks().min(t)) as f64 / tsc_hz() as f64)
+}
+/// The game's clock stops, or goes on.
+pub fn stand_still(still: bool) {
+    let now = ticks();
+    TURN.fetch_add(1, AcqRel);
+    let held = HELD.swap(if still { now } else { 0 }, Relaxed);
+    if held != 0 {
+        MISSED.fetch_add(now - held, Relaxed);
+    }
+    TURN.fetch_add(1, Release);
+}
+/// How long the game has run, by its own clock.
+pub fn running() -> Duration {
+    clock().start.elapsed().saturating_sub(missed())
+}
+
 pub fn process_time_us() -> u64 {
-    clock().start.elapsed().as_micros() as u64
+    running().as_micros() as u64
 }
 
 pub fn tsc_hz() -> u64 {
@@ -94,7 +139,7 @@ fn clock_value(id: i32) -> Option<Duration> {
         CLOCK_REALTIME | CLOCK_REALTIME_PRECISE | CLOCK_REALTIME_FAST => realtime(),
         CLOCK_SECOND => Duration::from_secs(realtime().as_secs()),
         CLOCK_MONOTONIC | CLOCK_MONOTONIC_PRECISE | CLOCK_MONOTONIC_FAST | CLOCK_UPTIME | CLOCK_UPTIME_PRECISE
-        | CLOCK_UPTIME_FAST => clock().start.elapsed() + Duration::from_secs(1),
+        | CLOCK_UPTIME_FAST => running() + Duration::from_secs(1),
         CLOCK_VIRTUAL | CLOCK_PROF | CLOCK_THREAD_CPUTIME_ID | CLOCK_PROCESS_CPUTIME_ID => clock().start.elapsed(),
         _ => return None,
     })
@@ -117,9 +162,9 @@ pub fn sleep_us(us: u64) {
 
 sysv! {
     fn sceKernelGetProcessTime() -> u64 { process_time_us() }
-    fn sceKernelGetProcessTimeCounter() -> u64 { unsafe { core::arch::x86_64::_rdtsc() } }
+    fn sceKernelGetProcessTimeCounter() -> u64 { game_ticks() }
     fn sceKernelGetProcessTimeCounterFrequency() -> u64 { tsc_hz() }
-    fn sceKernelReadTsc() -> u64 { unsafe { core::arch::x86_64::_rdtsc() } }
+    fn sceKernelReadTsc() -> u64 { game_ticks() }
     fn sceKernelGetTscFrequency() -> u64 { tsc_hz() }
     fn sceKernelUsleep(us: u32) -> i32 { sleep_us(us as u64); 0 }
     fn sceKernelSleep(s: u32) -> i32 { std::thread::sleep(Duration::from_secs(s as u64)); 0 }

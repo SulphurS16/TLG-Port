@@ -79,8 +79,23 @@ pub struct Stats {
     pub kinds: [[AtomicU64; 2]; KINDS],
 }
 
-/// Told of each recording the card is through with: its kind (or `BESIDE`), when it began and when it was over by the card's clock.
-pub static TIMED: std::sync::OnceLock<fn(u8, u64, u64)> = std::sync::OnceLock::new();
+/// A recording the card is through with.
+#[derive(Clone, Copy, Debug)]
+pub struct Timed {
+    /// As its maker said (`Tape::kind`, `Tape::frame`).
+    pub kind: u8,
+    pub frame: u64,
+    /// How long it lay before its commands were made, and when it was handed over.
+    pub lay: std::time::Duration,
+    pub handed: std::time::Instant,
+    /// When it began and when it was over, by the card's clock.
+    pub begun: u64,
+    pub over: u64,
+}
+/// Told of each.
+pub static TIMED: std::sync::OnceLock<fn(&Timed)> = std::sync::OnceLock::new();
+/// One the card hasn't said the times of yet: the two questions, and what is known of it.
+struct Asked(u32, u32, Timed);
 
 /// Lets a mean go on.
 fn mean(m: &AtomicU64, ns: u64) {
@@ -100,6 +115,8 @@ pub struct Made {
     /// The last time it was run.
     last: u64,
     kind: u8,
+    frame: u64,
+    lay: std::time::Duration,
 }
 
 pub struct Device {
@@ -117,7 +134,7 @@ pub struct Device {
     graveyard: Rest<Box<dyn Any + Send>>,
     pub frame: AtomicU64,
     /// Beginnings and ends of frames the device hasn't said the time of yet.
-    times: Mutex<VecDeque<(u32, u32, u8)>>,
+    times: Mutex<VecDeque<Asked>>,
     pub(crate) zeros: Buffer,
     pub(crate) crew: Crew,
     tapes: Mutex<Vec<Tape>>,
@@ -454,6 +471,7 @@ impl Device {
     fn run_drawing(&'static self, t: &mut Tape) -> Result<u64, String> {
         let _one = self.running.lock();
         let t0 = std::time::Instant::now();
+        let lay = t.given.map_or(Default::default(), |g| t0 - g);
         let mut subs = Vec::new();
         let begun = self.gpu.query(gpu::Query::Time);
         if let Some(q) = begun {
@@ -472,18 +490,22 @@ impl Device {
         let stops = self.build(t, &mut l, false, marks.as_ref())?;
         self.pieces(&l, 1, &mut subs)?;
         drop(l);
+        let mut asked = None;
         if let Some(a) = begun {
             let mut c = self.gpu.commands()?;
             match self.gpu.query(gpu::Query::Time) {
                 Some(b) => {
                     c.note_time(b);
-                    self.times.lock().push_back((a, b, t.kind));
+                    asked = Some((a, b));
                 }
                 None => self.gpu.forget(gpu::Query::Time, a),
             }
             subs.push(c.finish());
         }
         let t1 = std::time::Instant::now();
+        if let Some((a, b)) = asked {
+            self.times.lock().push_back(Asked(a, b, Timed { kind: t.kind, frame: t.frame, lay, handed: t1, begun: 0, over: 0 }));
+        }
         let n = self.gpu.submit(subs, &[], None)?;
         if first {
             self.handed_over(n);
@@ -505,6 +527,7 @@ impl Device {
     /// Makes a tape's commands, to be run several times one after the other: it leaves everything as it finds it (`Recorder::close`). What it names stays until `forget`.
     pub fn make(&'static self, mut t: Tape) -> Result<Made, String> {
         let t0 = std::time::Instant::now();
+        let lay = t.given.map_or(Default::default(), |g| t0 - g);
         for l in t.late.drain(..) {
             // SAFETY: as in `run`.
             unsafe { std::ptr::copy_nonoverlapping(l.from, l.to, l.size) };
@@ -513,7 +536,7 @@ impl Device {
         let mut pieces = Vec::new();
         let marks = self.marks(&t);
         let stops = self.build(&mut t, &mut pieces, true, marks.as_ref());
-        let m = Made { pieces, runs: 0, marks, chunks: std::mem::take(&mut t.chunks), numbers: t.holds.drain(..).chain((t.number != 0).then_some(t.number)).collect(), last: 0, kind: t.kind };
+        let m = Made { pieces, runs: 0, marks, chunks: std::mem::take(&mut t.chunks), numbers: t.holds.drain(..).chain((t.number != 0).then_some(t.number)).collect(), last: 0, kind: t.kind, frame: t.frame, lay };
         t.number = 0;
         t.clear();
         self.tapes.lock().push(t);
@@ -560,7 +583,7 @@ impl Device {
                     let mut c = self.gpu.commands()?;
                     c.note_time(b);
                     subs.push(c.finish());
-                    self.times.lock().push_back((a, b, m.kind));
+                    self.times.lock().push_back(Asked(a, b, Timed { kind: m.kind, frame: m.frame, lay: m.lay, handed: std::time::Instant::now(), begun: 0, over: 0 }));
                 }
                 None => self.gpu.forget(gpu::Query::Time, a),
             }
@@ -653,16 +676,16 @@ impl Device {
         back.into_iter().for_each(|c| self.give_chunk(c));
         {
             let mut g = self.times.lock();
-            while let Some(&(a, b, kind)) = g.front() {
+            while let Some(&Asked(a, b, told)) = g.front() {
                 // (The second is there only once the first is.)
                 let Some(y) = self.gpu.answer(gpu::Query::Time, b) else { break };
                 let x = self.gpu.answer(gpu::Query::Time, a).unwrap_or(y);
                 let ns = (y.saturating_sub(x) as f64 * self.gpu.caps.timestamps_ns) as u64;
                 self.stats.device_ns.fetch_add(ns, Relaxed);
                 if let Some(f) = TIMED.get() {
-                    f(kind, x, y);
+                    f(&Timed { begun: x, over: y, ..told });
                 }
-                mean(&self.stats.kinds[kind as usize % KINDS][0], ns);
+                mean(&self.stats.kinds[told.kind as usize % KINDS][0], ns);
                 self.stats.device_frames.fetch_add(1, Relaxed);
                 g.pop_front();
             }

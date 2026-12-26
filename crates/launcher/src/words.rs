@@ -34,7 +34,7 @@ pub struct Own {
 }
 impl Own {
     pub fn new(language: Option<&str>) -> Own {
-        let inter: &'static [u8] = include_bytes!("../font/InterVariable.ttf");
+        let inter: &'static [u8] = letters::INTER;
         let own = |w| Face::new(inter, 0, w).expect("the launcher's own font");
         let (mut plain, mut bold) = (own(400.0), own(650.0));
         let l: &[&str] = match language {

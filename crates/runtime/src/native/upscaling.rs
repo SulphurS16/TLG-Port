@@ -84,30 +84,17 @@ fn fail(m: Method, why: &str) {
     }
 }
 
-/// The choices the settings offer: the game's own and those there is a library for, named for what they do in this session: smoothing at the
-/// picture's size, or scaling up when the game started with an Upscaling mode (GitHub #27: "DLSS (DLAA)" read as DLAA forced at every mode).
-pub fn choices() -> Vec<(String, String)> {
-    let up = render_scale() < 1.0;
-    let mut v = vec![("off".to_string(), "SMAA (the game's)".to_string())];
-    for (m, key, scaling, own) in [(Method::Dlss, "dlss", "DLSS", "DLSS (DLAA)"), (Method::Xess, "xess", "XeSS", "XeSS Native AA"), (Method::Fsr, "fsr", "FSR", "FSR Native AA")] {
-        if upscale::available(m).is_ok() {
-            v.push((key.into(), if up { scaling } else { own }.into()));
-        }
-    }
-    v
-}
-
-/// The scene's size as a share of the picture's (setting `upscaling`, at start; `TLG_UPSCALING` for tests): 1 is off.
+/// The scene's size as a share of the picture's (the setting `render_scale`, at start; `TLG_UPSCALING` for tests, a name or a number of hundredths).
 pub fn render_scale() -> f32 {
     static S: OnceLock<f32> = OnceLock::new();
     *S.get_or_init(|| {
-        let v = std::env::var("TLG_UPSCALING").ok().or_else(|| crate::config::settings().pc.get("upscaling").cloned()).unwrap_or_default();
+        let v = std::env::var("TLG_UPSCALING").unwrap_or_else(|_| crate::pc_settings::get("render_scale"));
         match v.trim() {
-            "quality" => 2.0 / 3.0,
+            "quality" | "67" => 2.0 / 3.0,
             "balanced" => 0.58,
             "performance" => 0.5,
-            "ultra_performance" => 1.0 / 3.0,
-            _ => 1.0,
+            "ultra_performance" | "33" => 1.0 / 3.0,
+            v => v.parse::<f32>().map_or(1.0, |n| (n / 100.0).clamp(1.0 / 3.0, 2.0)),
         }
     })
 }
@@ -207,12 +194,15 @@ const MOTION: usize = 1;
 const DEPTH: usize = 2;
 const RESULT: usize = 3;
 
-/// The scene's size and the picture's.
+/// The scene's size and that of an upscaler's result: the picture's, or the scene's own where that is larger (which the game's last draw then brings down).
 fn sizes() -> ((u32, u32), (u32, u32)) {
-    let full = crate::sizes::RENDER_SIZE.load(Relaxed);
-    (crate::sizes::scene_size(), ((full >> 32) as u32, full as u32))
+    let (scene, full) = (crate::sizes::scene_size(), shown_size());
+    (scene, if scene.0 > full.0 { scene } else { full })
 }
-
+fn shown_size() -> (u32, u32) {
+    let full = crate::sizes::RENDER_SIZE.load(Relaxed);
+    ((full >> 32) as u32, full as u32)
+}
 
 /// Decided before a frame is recorded: whether an upscaler works in it, and by what part of a texel its scene is shifted. `hdr`: the game's
 /// finished pictures are for an HDR display.
@@ -400,11 +390,20 @@ pub fn leaves_out(l: &Layer, role: Role) -> bool {
     role == Role::Edges && l.upscaling.smoothed
 }
 
-/// The game's last draw scales its picture to the size shown: an upscaler does it. True: it is done.
+/// The game's last draw scales its picture to the size shown: an upscaler does it, or a draw of our own. True: it is done.
 pub fn scales(l: &mut Layer, picture: &'static Resource, to: &'static Resource) -> bool {
-    let (size, full) = sizes();
-    if !active() || size == full || picture.texture.is_none_or(|t| (t.width, t.height) != size) || to.texture.is_none_or(|t| (t.width, t.height) != full) {
+    let (size, full) = (crate::sizes::scene_size(), shown_size());
+    if size == full || picture.texture.is_none_or(|t| (t.width, t.height) != size) || to.texture.is_none_or(|t| (t.width, t.height) != full) {
         return false;
+    }
+    if !active() || size.0 > full.0 {
+        return match rescale(l, picture, to) {
+            Ok(()) => true,
+            Err(e) => {
+                l.say(format!("the game scales its picture itself: {e}"));
+                false
+            }
+        };
     }
     let Some(s) = finished(l) else { return false };
     // (Its result is copied: as many bits of each colour as there.)
@@ -420,6 +419,29 @@ pub fn scales(l: &mut Layer, picture: &'static Resource, to: &'static Resource) 
             false
         }
     }
+}
+
+/// The game's own draw takes the nearest of the picture's points for each: of a smaller picture that makes blocks, of a larger one it leaves most out. This one enlarges by a curve through sixteen of them,
+/// and brings a larger one down by the mean of all that a point covers.
+fn rescale(l: &mut Layer, picture: &'static Resource, to: &'static Resource) -> Result<(), String> {
+    static DRAWS: Mutex<Option<::screen::Screen>> = Mutex::new(None);
+    let gpu = device().gpu;
+    if DRAWS.lock().is_none() {
+        *DRAWS.lock() = Some(::screen::Screen::new(gpu)?);
+    }
+    let size = |r: &'static Resource| r.texture.map(|t| (t.width, t.height)).ok_or("a buffer");
+    let (from, full) = (size(picture)?, size(to)?);
+    let target = view(to, to.texture.ok_or("a buffer")?.format, gpu::usage::COLOR)?;
+    let sampled = view(picture, picture.texture.ok_or("a buffer")?.format, gpu::usage::SAMPLED)?;
+    let at = gpu::Rect { x: 0, y: 0, width: full.0, height: full.1 };
+    l.rec.each(&[(picture, Access::Read), (to, Access::Color)], Arc::new(move |_, c| {
+        if let Some(d) = DRAWS.lock().as_mut() {
+            if let Err(e) = d.draw(c, sampled.sampled, from, &target, full, at, &::screen::Look { bicubic: true, ..Default::default() }) {
+                log(1, &format!("the picture isn't scaled: {e}"));
+            }
+        }
+    }));
+    Ok(())
 }
 
 /// One of the upscaler's own images, of that size.

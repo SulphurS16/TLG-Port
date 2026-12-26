@@ -58,8 +58,6 @@ Sets filtering, shadows and lighting together.	Ustawia razem filtrowanie, cienie
 Anti-Aliasing	Wygładzanie krawędzi
 Smooths edges. DLSS, FSR and XeSS can also upscale.	Wygładza krawędzie. DLSS, FSR i XeSS mogą też skalować w górę.
 Download DLSS	Pobierz DLSS
-Upscaling	Skalowanie w górę
-DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS, FSR i XeSS powiększają mniejszy obraz. Szybciej.
 Render Scale	Skala renderowania
 Lower is faster. Higher is smoother.	Niżej jest szybciej. Wyżej jest gładziej.
 Sharpening	Wyostrzanie
@@ -165,7 +163,6 @@ Max	Maks.
 Small	Mały
 Full	Pełny
 Fast	Szybka
-Boost	Boost
 Smooth	Gładkie
 Sharp	Ostre
 Custom	Własne

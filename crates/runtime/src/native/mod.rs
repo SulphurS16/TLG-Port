@@ -18,8 +18,10 @@ pub mod heap;
 mod jobs;
 pub mod js;
 mod known;
+pub mod latency;
 pub mod layer;
 pub mod leaves;
+pub mod lens;
 pub mod look;
 mod makers;
 mod newborn;
@@ -184,11 +186,12 @@ pub fn start() -> Result<(), String> {
     frames::start(broken)?;
     flow::start()?;
     showing::start()?;
-    let _ = frame::TIMED.set(|kind, from, to| {
+    let _ = frame::TIMED.set(|t| {
+        latency::timed(t);
         if crate::spans::on() {
             let g = device().gpu;
-            if let (Some(a), Some(b)) = (g.when(from), g.when(to)) {
-                crate::spans::card(false, ["a frame", "the engine's part", "a picture", "other"][kind as usize % 4], 0, a, b);
+            if let (Some(a), Some(b)) = (g.when(t.begun), g.when(t.over)) {
+                crate::spans::card(false, ["a frame", "the engine's part", "a picture", "other"][t.kind as usize % 4], 0, a, b);
             }
         }
     });
@@ -206,7 +209,10 @@ pub fn install(p: &mut crate::patch::Patcher) {
     if let Err(e) = cloths::patch(p) {
         log(1, &format!("pieces of cloth are run as the engine has it: {e}"));
     }
-    match patch::install(p, &[layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
+    if let Err(e) = lens::patch(p) {
+        log(1, &format!("the field of view stays the game's: {e}"));
+    }
+    match patch::install(p, &[lens::table(), layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
         Ok(n) => {
             log(0, &format!("{n} functions of the game's graphics layer taken over"));
             // (`TLG_JOBS=own`: the threads for jobs as they were, to compare with.)
@@ -251,6 +257,8 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["rooms", v @ ("on" | "off")] => look::rooms(*v == "on"),
         ["watch", v @ ("on" | "off")] => watching::set(*v == "on"),
         ["finish", v] => finishing::switch(v)?,
+        ["latency", v] => latency::choose(v),
+        ["latency"] => log(0, &latency::status()),
         ["between", v] => between::switch(v)?,
         ["join", v @ ("on" | "off")] => device().joins.store(*v == "on", Relaxed),
         ["gpu", n] => device().profile(n.parse().map_err(|_| "how many runs")?, false),

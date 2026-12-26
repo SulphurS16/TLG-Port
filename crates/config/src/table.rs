@@ -90,12 +90,12 @@ impl Def {
 use Kind::{Choice, Key, Number, Share, Size, Slider, Text, Toggle};
 use Page::{Controls, Display, Effects, Extras, Game, Graphics, Interface, None as Nowhere, Saves, Sound};
 
-const LATENCY: Names = &[("off", "Off"), ("on", "On"), ("boost", "Boost")];
+const LATENCY: Names = &[("off", "Off"), ("on", "On"), ("reflex", "NVIDIA Reflex"), ("boost", "Reflex + Boost"), ("antilag", "AMD Anti-Lag 2")];
 const SHAPES: Names = &[("auto", "Automatic"), ("16:9", "16 x 9"), ("16:10", "16 x 10"), ("21:9", "21 x 9 (Ultrawide)"), ("32:9", "32 x 9 (Super Ultrawide)")];
 const SIZES: &[&str] = &["1280x720", "1600x900", "1920x1080", "2560x1440", "3200x1800", "3840x2160"];
+const WHITES: Names = &[("0", "Same as Desktop"), ("150", "150"), ("200", "200"), ("250", "250"), ("300", "300 (PS4)"), ("400", "400"), ("500", "500")];
 const CAPS: Names = &[("game", "PS4 (30)"), ("60", "60"), ("90", "90"), ("120", "120"), ("144", "144"), ("165", "165"), ("240", "240"), ("display", "Display"), ("off", "Unlimited")];
-const UPSCALING: Names = &[("off", "Off"), ("quality", "67 % (Quality)"), ("balanced", "58 % (Balanced)"), ("performance", "50 % (Performance)"), ("ultra_performance", "33 % (Ultra Performance)")];
-const SCALES: Names = &[("200", "200 % (Supersampling)"), ("150", "150 %"), ("125", "125 %"), ("100", "100 % (Native)"), ("77", "77 % (Ultra Quality)"), ("67", "67 % (Quality)"), ("58", "58 % (Balanced)"), ("50", "50 % (Performance)")];
+const SCALES: Names = &[("200", "200 % (Supersampling)"), ("150", "150 %"), ("125", "125 %"), ("100", "100 % (Native)"), ("77", "77 % (Ultra Quality)"), ("67", "67 % (Quality)"), ("58", "58 % (Balanced)"), ("50", "50 % (Performance)"), ("33", "33 % (Ultra Performance)")];
 const PROMPTS: Names = &[("auto", "Automatic"), ("keyboard", "Keyboard & Mouse"), ("xbox", "Xbox"), ("playstation", "PlayStation"), ("off", "Off")];
 const SPEAKERS: Names = &[("auto", "Automatic"), ("stereo", "Stereo"), ("5.1", "5.1 Surround"), ("7.1", "7.1 Surround"), ("headphones", "Headphones")];
 
@@ -103,8 +103,8 @@ const SPEAKERS: Names = &[("auto", "Automatic"), ("stereo", "Stereo"), ("5.1", "
 pub const DEFS: &[Def] = &[
     d(Display, "frame_cap", "Frame Rate Limit", "The most frames per second. The game keeps its speed.", Number(CAPS, OWN_RATES.0, OWN_RATES.1), "game"),
     d(Display, "vsync", "V-Sync", "Stops tearing. Fast has less delay. Off has the least.", Choice(&[("on", "On"), ("fast", "Fast"), ("off", "Off")]), "on"),
-    d(Display, "low_latency", "Low Latency", "Starts each frame as late as possible for faster response.", Choice(LATENCY), "on").later(),
-    d(Display, "frames_between", "Frames In Between", "Draws more frames for smoother motion when the card has time.", Toggle, "off").later(),
+    d(Display, "low_latency", "Low Latency", "Starts each frame as late as possible for faster response.", Choice(LATENCY), "on"),
+    d(Display, "frames_between", "Frames In Between", "Draws more frames for smoother motion when the card has time.", Toggle, "on"),
     d(Display, "render_resolution", "Resolution", "The size of the picture.", Size("display", "Display", SIZES), "display").start(),
     d(Display, "aspect_ratio", "Aspect Ratio", "A wider picture shows more to the sides.", Choice(SHAPES), "auto").start(),
     d(Display, "display_mode", "Window Mode", "Alt+Enter switches between a window and the whole screen.", Choice(&[("windowed", "Windowed"), ("borderless", "Borderless"), ("fullscreen", "Fullscreen")]), "windowed"),
@@ -115,21 +115,20 @@ pub const DEFS: &[Def] = &[
     d(Display, "scaling", "Image Shape", "How the picture fits a window of another shape.", Choice(&[("fit", "Black Bars"), ("stretch", "Stretch")]), "fit").start(),
     d(Display, "filter", "Window Scaling", "How the picture is enlarged to the window.", Choice(&[("smooth", "Smooth"), ("sharp", "Sharp")]), "smooth"),
     d(Display, "hdr", "HDR", "Needs HDR turned on in the system.", Choice(&[("auto", "Automatic"), ("off", "Off")]), "auto"),
-    d(Display, "hdr_white", "HDR Brightness", "How bright white is in HDR.", Number(&[("0", "Same as Desktop")], 80, 1000), "200").later(),
+    d(Display, "hdr_white", "HDR Brightness", "How bright white is in HDR.", Number(WHITES, 80, 1000), "300"),
     d(Display, "gpu", "Graphics Card", "The card that draws the game.", Text, "auto").start(),
 
     d(Graphics, PRESET, "Quality Preset", "Sets filtering, shadows and lighting together.", Choice(&[("custom", "Custom"), ("low", "Low"), ("ps4", "PS4"), ("high", "High"), ("max", "Max")]), "ps4"),
     d(Graphics, "upscaler", "Anti-Aliasing", "Smooths edges. DLSS, FSR and XeSS can also upscale.", Choice(&[("off", "Game's Filter"), ("dlss", "NVIDIA DLSS"), ("fsr", "AMD FSR"), ("xess", "Intel XeSS")]), "off"),
-    d(Graphics, "upscaling", "Upscaling", "DLSS, FSR and XeSS enlarge a smaller picture. Faster.", Choice(UPSCALING), "off").start(),
-    d(Graphics, "render_scale", "Render Scale", "Lower is faster. Higher is smoother.", Number(SCALES, 50, 200), "100").later(),
+    d(Graphics, "render_scale", "Render Scale", "Lower is faster. Higher is smoother.", Number(SCALES, 33, 200), "100").start(),
     d(Graphics, "sharpening", "Sharpening", "Makes the picture crisper.", Slider(0, 200, 10, " %"), "100"),
     d(Graphics, "shadows", "Shadow Quality", "How sharp shadows are. High needs more video memory.", Choice(&[("low", "Low"), ("ps4", "PS4"), ("high", "High")]), "ps4").start(),
     d(Graphics, "texture_filtering", "Texture Filtering", "Keeps textures sharp at an angle.", Choice(&[("2x", "2x"), ("4x", "4x (PS4)"), ("8x", "8x"), ("16x", "16x")]), "4x"),
     d(Graphics, "ambient_occlusion", "Ambient Occlusion", "Soft shading in corners.", Choice(&[("off", "Off"), ("half", "Half Resolution"), ("full", "Full Resolution")]), "half"),
     d(Graphics, "ray_traced_ao", "Ray-Traced AO", "Truer shading in corners. Half Resolution is faster.", Choice(&[("off", "Off"), ("half", "Half Resolution"), ("on", "Full Resolution")]), "off").later(),
     d(Graphics, "ray_traced_shadows", "Ray-Traced Shadows", "Truer shadows of the sun.", Toggle, "off").later(),
-    d(Graphics, "field_of_view", "Field of View", "How much you see at once.", Number(&[("0", "Default")], -10, 40), "0").later(),
-    d(Graphics, "camera_distance", "Camera Distance", "How far the camera stays behind the boy.", Number(&[("100", "Default")], 60, 200), "100").later(),
+    d(Graphics, "field_of_view", "Field of View", "How much you see at once.", Number(&[("0", "Default")], -10, 40), "0"),
+    d(Graphics, "camera_distance", "Camera Distance", "How far the camera stays behind the boy.", Number(&[("100", "Default")], 60, 200), "100"),
 
     d(Effects, "motion_blur", "Motion Blur", "Blurs the picture when the camera turns quickly.", Toggle, "on"),
     d(Effects, "depth_of_field", "Depth of Field", "Blurs what is out of focus.", Toggle, "on"),
@@ -143,8 +142,8 @@ pub const DEFS: &[Def] = &[
     d(Sound, "volume", "Volume", "How loud the whole game is.", Slider(0, 100, 5, " %"), "100"),
     d(Sound, "speakers", "Speaker Setup", "Headphones needs Windows Sonic or Dolby Atmos.", Choice(SPEAKERS), "auto"),
     d(Sound, "audio_device", "Audio Device", "The device that plays the sound.", Text, "default"),
-    d(Sound, "mute_in_background", "Mute in Background", "Mutes the game while another window is in front.", Toggle, "on").later(),
-    d(Sound, "pause_in_background", "Pause in Background", "Pauses the game while another window is in front.", Toggle, "off").later(),
+    d(Sound, "mute_in_background", "Mute in Background", "Mutes the game while another window is in front.", Toggle, "on"),
+    d(Sound, "pause_in_background", "Pause in Background", "Pauses the game while another window is in front.", Toggle, "off"),
 
     d(Controls, "mouse_look", "Mouse Look", "The mouse turns the camera.", Toggle, "on").input(),
     d(Controls, "mouse_sensitivity_x", "Mouse Sensitivity", "How fast the mouse turns the camera.", Share(10, 300, 10), "1").input(),
@@ -154,14 +153,14 @@ pub const DEFS: &[Def] = &[
     d(Controls, "menu_mouse", "Mouse in Menus", "Left selects, right goes back, the wheel moves.", Toggle, "on").input(),
     d(Controls, "menu_pointer", "Mouse Pointer", "Point and click in the menus.", Toggle, "on"),
     d(Controls, "button_prompts", "Button Prompts", "The buttons the game shows. Automatic follows the last device used.", Choice(PROMPTS), "auto"),
-    d(Controls, "vibration", "Vibration", "How strongly the controller vibrates.", Slider(0, 100, 10, " %"), "100").later(),
+    d(Controls, "vibration", "Vibration", "How strongly the controller vibrates.", Slider(0, 100, 10, " %"), "100"),
 
     d(Interface, "language", "Language", "The language of menus, subtitles and voices.", Text, "english").start(),
     d(Interface, "hud_size", "Menu and HUD Size", "The size of menus, prompts and subtitles.", Slider(60, 110, 5, " %"), "100"),
     d(Interface, "hud_width", "HUD Width", "Where the HUD sits on wide screens.", Choice(&[("frame", "Centred"), ("full", "Full Width")]), "frame").later(),
     d(Interface, "hud_margin", "HUD Edge Distance", "How far the HUD stays from the screen's edges.", Slider(0, 10, 2, " %"), "0").later(),
     d(Interface, "skip_intro", "Skip Intro Logos", "Starts at the title screen.", Toggle, "off").start(),
-    d(Interface, "performance", "Performance Overlay", "Shows the frame rate and more in the corner.", Choice(&[("off", "Off"), ("small", "Small"), ("full", "Full")]), "off").later(),
+    d(Interface, "performance", "Performance Overlay", "Shows the frame rate and more in the corner.", Choice(&[("off", "Off"), ("small", "Small"), ("full", "Full")]), "off"),
 
     d(Saves, "save_folder", "Save Folder", "Where saves are kept.", Text, "default"),
     d(Saves, "save_backups", "Save Backups", "How many backups to keep of each save.", Number(&[("0", "Off")], 1, 200), "20"),
@@ -181,10 +180,10 @@ pub const DEFS: &[Def] = &[
 ];
 
 /// Values prepared here that the game can't do yet (`*`: a number of the player's own).
-pub const LATER: &[(&str, &str)] = &[("frame_cap", "165"), ("frame_cap", "240"), ("frame_cap", "display"), ("frame_cap", OWN)];
+pub const LATER: &[(&str, &str)] = &[];
 
-/// Settings of versions before that do nothing any more: their lines stay in the player's file as they are.
-pub const GONE: &[&str] = &["new_shaders", "close_launcher"];
+/// Settings of versions before that do nothing any more: their lines stay in the player's file as they are. (`upscaling`: `render_scale` says it now, `values::UPSCALING`.)
+pub const GONE: &[&str] = &["new_shaders", "close_launcher", "upscaling"];
 
 /// How versions before, or players by hand, wrote a value: key, that, what it is now.
 const OLD: &[(&str, &str, &str)] = &[
@@ -386,6 +385,15 @@ pub fn values(key: &str, here: &Here, v: &Values) -> Vec<(String, String)> {
         l.iter().map(|n| special.iter().find(|w| w.0 == n.to_string()).map_or_else(|| (n.to_string(), format!("{n}{after}")), |w| s(w.0, w.1))).collect::<Vec<_>>()
     };
     let mut out = match key {
+        "low_latency" => {
+            // (Another maker's way that is set, as by a file from another PC, does as On does, and reads so.)
+            let has = |k: &str| match k {
+                "reflex" | "boost" => here.reflex,
+                "antilag" => here.anti_lag,
+                _ => true,
+            };
+            LATENCY.iter().filter(|(k, _)| has(k)).map(|(k, n)| if *k == "on" && !has(&now) { s(&now, n) } else { s(k, n) }).collect()
+        }
         "frame_cap" => {
             let hz = here.screen(v).map(|s| s.hz).filter(|n| *n > 0);
             let mut l = list(CAPS);
@@ -646,12 +654,11 @@ pub mod tests {
     /// What the game's side can't do yet nobody is shown, but it is read and kept.
     #[test]
     fn what_waits_is_kept_and_not_shown() {
-        assert!(on(Display, false).all(|d| d.key != "low_latency") && on(Display, true).any(|d| d.key == "low_latency"));
-        let mut v = Values::default();
-        let offered = |v: &Values| values("frame_cap", &everything(), v).into_iter().map(|e| e.0).collect::<Vec<_>>();
-        assert_eq!(offered(&v), ["game", "60", "90", "120", "144", "off"]);
-        v.put("frame_cap", "240").unwrap();
-        assert_eq!(offered(&v), ["game", "60", "90", "120", "144", "240", "off"]);
+        for d in DEFS.iter().filter(|d| d.shown == Shown::Later) {
+            assert!(on(d.page, false).all(|x| x.key != d.key) && on(d.page, true).any(|x| x.key == d.key));
+        }
+        let offered = values("frame_cap", &everything(), &Values::default()).into_iter().map(|e| e.0).collect::<Vec<_>>();
+        assert_eq!(offered, ["game", "60", "90", "120", "144", "165", "240", "display", "off", OWN]);
     }
 
     /// A number of the player's own, or one the lists don't have, is offered as well.

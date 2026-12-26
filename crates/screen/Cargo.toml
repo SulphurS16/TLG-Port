@@ -1,0 +1,10 @@
+[package]
+name = "screen"
+version = "0.1.0"
+description = "A finished picture on its way to the window: shape, scaling, sharpening, gamma, HDR, what lies over it"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpu = { path = "../gpu" }

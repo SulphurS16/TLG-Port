@@ -342,7 +342,7 @@ fn sheet(f: &Found, l: &[watch::Copy]) -> Option<(Vec<u8>, u32, u32)> {
 /// What makes the pictures now: how large, by what, and the settings about them.
 fn settings() -> String {
     let (r, w) = (crate::sizes::scene_size(), EYE.lock().as_ref().map_or((0, 0), |e| e.watch.size()));
-    let l: Vec<String> = ["upscaler", "upscaling", "frame_cap", "shadows", "hud_size"].iter().map(|k| (k, crate::pc_settings::get(k))).filter(|x| !x.1.is_empty()).map(|(k, v)| format!("{k}={v}")).collect();
+    let l: Vec<String> = ["upscaler", "render_scale", "frame_cap", "shadows", "hud_size"].iter().map(|k| (k, crate::pc_settings::get(k))).filter(|x| !x.1.is_empty()).map(|(k, v)| format!("{k}={v}")).collect();
     format!("{}x{} drawn, {}, picture {}x{}; {}", r.0, r.1, if super::upscaling::active() { "an upscaler" } else { "the game's own smoothing" }, w.0, w.1, l.join(" "))
 }
 

@@ -58,8 +58,6 @@ Sets filtering, shadows and lighting together.	一併設定過濾、陰影與光
 Anti-Aliasing	反鋸齒
 Smooths edges. DLSS, FSR and XeSS can also upscale.	平滑邊緣。DLSS、FSR 和 XeSS 還可放大畫面
 Download DLSS	下載 DLSS
-Upscaling	放大
-DLSS, FSR and XeSS enlarge a smaller picture. Faster.	DLSS、FSR 和 XeSS 放大較小的畫面。較快
 Render Scale	渲染比例
 Lower is faster. Higher is smoother.	越低越快，越高越平滑
 Sharpening	銳化
@@ -165,7 +163,6 @@ Max	最高
 Small	小
 Full	完整
 Fast	快速
-Boost	增強
 Smooth	平滑
 Sharp	清晰
 Custom	自訂

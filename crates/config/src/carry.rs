@@ -223,7 +223,7 @@ mod tests {
         }
         assert_eq!(what, ["settings", "key bindings", "saves", "shader cache", "game folders"]);
         let s = crate::settings::Settings::from_values(&Values::read(&p).unwrap().0);
-        assert_eq!(s.frame_cap, crate::settings::FrameCap::Fps60);
+        assert_eq!(s.frame_cap, crate::settings::FrameCap::Fps(60));
         // (The game files stay in the old folder: named, not copied.)
         assert_eq!(s.game_dir, Some(old.join("user").join("game").join(BASE_DIR)));
         assert_eq!(s.update_dir, Some(old.join("user").join("game").join(UPDATE_DIR)));

@@ -76,6 +76,40 @@ pub fn list() -> Vec<Screen> {
     out
 }
 
+/// How many pictures a second a screen shows, to the thousandth (59.94 is none of 60). None: nobody says.
+#[cfg(not(windows))]
+pub fn rate(_key: &str) -> Option<f64> {
+    None
+}
+#[cfg(windows)]
+pub fn rate(key: &str) -> Option<f64> {
+    use windows_sys::Win32::Devices::Display::*;
+    let (mut n, mut k) = (0u32, 0u32);
+    // SAFETY: lists as long as Windows asks for, and records of the sizes they say they have.
+    unsafe {
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n, &mut k) != 0 {
+            return None;
+        }
+        let (mut paths, mut modes) = (vec![DISPLAYCONFIG_PATH_INFO::default(); n as usize], vec![DISPLAYCONFIG_MODE_INFO::default(); k as usize]);
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut n, paths.as_mut_ptr(), &mut k, modes.as_mut_ptr(), std::ptr::null_mut()) != 0 {
+            return None;
+        }
+        // (Several screens can show the same picture: the slowest counts.)
+        paths
+            .iter()
+            .take(n as usize)
+            .filter(|p| {
+                let mut from = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+                from.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size: std::mem::size_of_val(&from) as u32, adapterId: p.sourceInfo.adapterId, id: p.sourceInfo.id };
+                DisplayConfigGetDeviceInfo(&mut from.header) == 0 && text(&from.viewGdiDeviceName) == key
+            })
+            .map(|p| p.targetInfo.refreshRate)
+            .filter(|r| r.Numerator != 0 && r.Denominator != 0)
+            .map(|r| r.Numerator as f64 / r.Denominator as f64)
+            .reduce(f64::min)
+    }
+}
+
 #[cfg(windows)]
 fn text(w: &[u16]) -> String {
     String::from_utf16_lossy(&w[..w.iter().position(|c| *c == 0).unwrap_or(w.len())])
@@ -124,6 +158,7 @@ mod tests {
     #[test]
     fn this_pcs_screens() {
         for s in list() {
+            assert!(rate(&s.key).is_none_or(|r| (r - s.hz as f64).abs() < 1.1), "{s:?} {:?}", rate(&s.key));
             assert!(!s.key.is_empty() && !s.name.is_empty() && s.size.0 > 0 && s.modes.windows(2).all(|m| m[0] != m[1]), "{s:?}");
         }
     }

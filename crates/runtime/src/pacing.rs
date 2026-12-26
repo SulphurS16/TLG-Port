@@ -20,14 +20,14 @@ pub static FRAMES: AtomicU64 = AtomicU64::new(0);
 
 // --- The limit ------------------------------------------------------------------------------------------------------------------
 
-/// The limit the player set: `tune frame_cap` (0 none, 1 the game's 30, 60, one above that), else the settings' own.
+/// The limit the player set: `tune frame_cap` (0 none, 1 the game's 30, 2 the display's rate, else so many), or the settings' own.
 pub fn frame_cap() -> FrameCap {
     match crate::tune::get(crate::tune::FRAME_CAP) {
         -1 => crate::config::settings().frame_cap,
         0 => FrameCap::Off,
-        60 => FrameCap::Fps60,
-        n if u16::try_from(n).is_ok_and(|n| tlg_config::settings::HIGH_FRAME_CAPS.contains(&n)) => FrameCap::Fps(n as u16),
-        _ => FrameCap::Game,
+        1 => FrameCap::Game,
+        2 => FrameCap::Display,
+        n => u16::try_from(n).ok().filter(|n| *n >= 10).map_or(FrameCap::Game, FrameCap::Fps),
     }
 }
 
@@ -38,9 +38,12 @@ pub fn frame_interval() -> Duration {
     let cap = frame_cap();
     // (Above 30 the frame's own time counts for what goes by the frame.)
     crate::title_patches::set_frame_steps(cap != FrameCap::Game);
+    if let Some(n) = turns() {
+        return crate::native::latency::trimmed(Duration::from_secs_f64(n as f64 / crate::window::rate()));
+    }
     match cap {
         FrameCap::Game => Duration::from_nanos(16_666_667 * (crate::hle::libs::videoout::rate() as u64 + 1)),
-        FrameCap::Fps60 => Duration::from_nanos(16_666_667),
+        FrameCap::Display => Duration::from_secs_f64(1.0 / crate::window::rate()),
         FrameCap::Fps(n) => Duration::from_secs_f64(1.0 / n as f64),
         FrameCap::Off => Duration::from_secs_f64(1.0 / TEST.get_or_init(|| std::env::var("TLG_FPS_LIMIT").ok().and_then(|v| v.parse::<f64>().ok()).filter(|&f| f >= 10.0)).unwrap_or(1000.0)),
     }
@@ -49,9 +52,29 @@ pub fn frame_interval() -> Duration {
 /// The most pictures a second there are to be; None: as many as can be.
 pub fn limit() -> Option<f64> {
     match frame_cap() {
-        FrameCap::Off if std::env::var_os("TLG_FPS_LIMIT").is_none() => None,
+        FrameCap::Off if std::env::var_os("TLG_FPS_LIMIT").is_none() && turns().is_none() => None,
         _ => Some(1.0 / frame_interval().as_secs_f64()),
     }
+}
+
+/// With V-Sync: how many of the display's own steps each picture is there for, where the limit is as many pictures as it shows, or every second, third... of them. More than it shows would only wait in
+/// its line. None: it goes by the limit alone.
+pub fn turns() -> Option<u32> {
+    if crate::native::screen::vsync() != crate::config::VSync::On {
+        return None;
+    }
+    let rate = crate::window::rate();
+    turns_of(rate, match frame_cap() {
+        FrameCap::Game => 60.0 / (crate::hle::libs::videoout::rate() as f64 + 1.0),
+        FrameCap::Fps(n) => n as f64,
+        FrameCap::Display | FrameCap::Off => rate,
+    })
+}
+/// The same for a display of that rate and a limit.
+fn turns_of(rate: f64, limit: f64) -> Option<u32> {
+    let n = (rate / limit).round().max(1.0);
+    // (Within a hundredth: 60 on a display of 59.94.)
+    (limit >= rate || (rate / limit / n - 1.0).abs() < 0.01).then_some(n as u32)
 }
 
 // --- What was delivered ---------------------------------------------------------------------------------------------------------
@@ -146,6 +169,15 @@ impl State {
     }
 }
 
+/// The last pictures: when each was handed over, and how long after the one before (ms).
+static RECENT: Mutex<std::collections::VecDeque<(Instant, f32)>> = Mutex::new(std::collections::VecDeque::new());
+/// How long after the one before each picture of the last so many seconds came.
+pub fn recent(seconds: f32) -> Vec<f32> {
+    let r = RECENT.lock();
+    let Some(from) = r.back().and_then(|l| l.0.checked_sub(Duration::from_secs_f32(seconds))) else { return Vec::new() };
+    r.iter().filter(|l| l.0 >= from).map(|l| l.1).collect()
+}
+
 /// Frame `n` was shown.
 pub fn presented(n: u64, way: Way) {
     let now = Instant::now();
@@ -154,6 +186,13 @@ pub fn presented(n: u64, way: Way) {
     let s = g.get_or_insert_with(|| State::new(now));
     if let Some((before, last, recorded)) = s.last {
         let interval = ms(now - before);
+        {
+            let mut r = RECENT.lock();
+            r.push_back((now, interval));
+            while r.front().is_some_and(|l| now - l.0 > Duration::from_secs(11)) {
+                r.pop_front();
+            }
+        }
         let t = (now - s.run_start).as_secs_f64();
         s.second.push(interval);
         s.phase.add(interval, t);
@@ -250,6 +289,7 @@ fn summary(p: &Phase, end: Instant) -> String {
 
 /// Ends the current phase (logging its summary) and starts `name`.
 pub fn mark(name: &str) {
+    crate::native::latency::mark(name);
     let now = Instant::now();
     let mut g = STATE.lock();
     let s = g.get_or_insert_with(|| State::new(now));
@@ -280,6 +320,13 @@ pub fn finish() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_v_sync_the_displays_steps_count() {
+        assert_eq!([(60.0, 60.0), (59.94, 60.0), (60.0, 30.0), (165.08, 165.0), (165.08, 240.0), (120.0, 30.0), (143.98, 48.0)].map(|(r, l)| turns_of(r, l)), [1, 1, 2, 1, 1, 4, 3].map(Some));
+        // Neither all of them nor every second one.
+        assert_eq!([(165.08, 120.0), (144.0, 60.0), (165.08, 60.0)].map(|(r, l)| turns_of(r, l)), [None; 3]);
+    }
 
     #[test]
     fn summary_percentiles_lows_and_hitches() {

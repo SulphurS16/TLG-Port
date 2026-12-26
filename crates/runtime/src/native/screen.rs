@@ -20,10 +20,11 @@ struct Screen {
     /// The display takes no pictures now (it sleeps, the PC is locked, the window is minimized): frames go on unseen until it does again.
     asleep: bool,
     trouble: Trouble,
-    /// How many pictures it has been given.
-    number: u64,
     /// How often its images were made: one taken before that is gone.
     made: u32,
+    /// What draws a picture into them where a copy won't do, and the small picture over it (with its number).
+    draws: Option<screen::Screen>,
+    badge: Option<(u64, Arc<Resource>)>,
 }
 /// How long a frame waits for an image of the window's before that is so.
 const PATIENCE: Duration = Duration::from_millis(150);
@@ -50,14 +51,17 @@ pub fn open(title: &str) -> Result<(), String> {
     g.alone_on_screen.store(window::current_mode() == DisplayMode::Fullscreen, Relaxed);
     let chain = g.swapchain(g.surface_of(w.hinstance, w.hwnd)?, size(), mode(), false, false)?;
     COULD.store(chain.wide, Relaxed);
-    *SCREEN.lock() = Some(Screen { chain, stale: false, asleep: false, trouble: Trouble::default(), number: 0, made: 0 });
+    super::latency::window(chain.latency());
+    *SCREEN.lock() = Some(Screen { chain, stale: false, asleep: false, trouble: Trouble::default(), made: 0, draws: None, badge: None });
     if could_hdr() {
         // (Whether the display is set to HDR can change at any time, and asking takes a while.)
         let watch = || loop {
+            let d = window::display_hdr();
+            look_up_white(d.as_ref().filter(|d| d.enabled).map(|d| d.sdr_white));
             WANTED.store(match std::env::var("TLG_HDR").as_deref() {
                 Ok("force") => true,
                 Ok("off") => false,
-                _ => hdr_setting() != Hdr::Off && window::display_hdr().is_some_and(|d| d.enabled),
+                _ => hdr_setting() != Hdr::Off && d.is_some_and(|d| d.enabled),
             }, Relaxed);
             std::thread::sleep(std::time::Duration::from_secs(1));
         };
@@ -71,9 +75,9 @@ static COULD: AtomicBool = AtomicBool::new(false);
 /// HDR by the setting and by what the display is set to now.
 static WANTED: AtomicBool = AtomicBool::new(false);
 
-/// (`TLG_HDR_GAME=force`: whatever the window takes, for tests. Its pictures are then only right in files.)
+/// (`TLG_HDR_GAME=force`: whatever the window takes, for tests. Its pictures are then only right in files. `raw`: these hold HDR10's numbers as they are.)
 fn forced_hdr() -> bool {
-    std::env::var("TLG_HDR_GAME").is_ok_and(|v| v == "force")
+    std::env::var("TLG_HDR_GAME").is_ok_and(|v| v == "force" || v == "raw")
 }
 pub fn could_hdr() -> bool {
     COULD.load(Relaxed) || forced_hdr()
@@ -155,11 +159,11 @@ enum Put {
     Nothing,
 }
 
-/// Shows it. False: the window didn't take it.
-pub fn show(r: Ready) -> bool {
+/// Shows it, by this number. False: the window didn't take it.
+pub fn show(r: Ready, id: u64) -> bool {
     let mut g = SCREEN.lock();
     let Some(s) = g.as_mut().filter(|s| s.made == r.made) else { return false };
-    match s.show(r.image) {
+    match s.show(r.image, id) {
         Ok(shown) => shown,
         Err(e) => super::gone(&e),
     }
@@ -225,10 +229,36 @@ impl Screen {
             log(0, "the display takes pictures again");
         }
         let (from, t) = (picture.image().ok_or("a buffer as the picture")?, picture.texture.ok_or("a buffer as the picture")?);
-        let to = &self.chain.images[p.index];
         let (w, h) = (self.chain.width, self.chain.height);
         let (x0, y0, x1, y1) = dst_rect(t.width, t.height, w, h);
+        let at = gpu::Rect { x: x0, y: y0, width: (x1 - x0).max(1) as u32, height: (y1 - y0).max(1) as u32 };
         let smooth = filter() == Filter::Smooth;
+        // Of another size than the window's, brighter or darker in HDR, or with something over it: drawn. (A copy is less for the card where it is all there is to do.)
+        let brighter = if hdr { hdr_white() / GAMES_WHITE } else { 1.0 };
+        let badge = crate::perf::badge((at.x, at.y, at.width, at.height));
+        if badge.is_some() || brighter != 1.0 || (at.width, at.height) != (t.width, t.height) {
+            let look = screen::Look { bicubic: smooth, sharp: !smooth, coded: hdr.then_some(brighter), badge: self.badge(badge)?, ..Default::default() };
+            let sampled = numbered(picture)?;
+            if self.draws.is_none() {
+                self.draws = Some(screen::Screen::new(device().gpu)?);
+            }
+            let (draws, to, view) = (self.draws.as_mut().expect("just made"), &self.chain.images[p.index], &self.chain.views[p.index]);
+            let mut drawn = Ok(());
+            device().run_for(&[], Some(p.signal), |c| {
+                c.image(from, Access::CopyFrom, Access::Read);
+                c.image(to, Access::Nothing, Access::Color);
+                c.barriers();
+                drawn = draws.draw(c, sampled, (t.width, t.height), view, (w, h), at, &look);
+                c.image(from, Access::Read, Access::CopyFrom);
+                c.image(to, Access::Color, Access::Present);
+            })?;
+            drawn?;
+            if let Some(name) = WINDOW_REQUEST.lock().take() {
+                self.window_shot(name, picture, (w, h), at, &look, hdr)?;
+            }
+            return Ok(Put::There(Ready { image: p, made: self.made }));
+        }
+        let to = &self.chain.images[p.index];
         device().run_for(&[], Some(p.signal), |c| {
             c.image(to, Access::Nothing, Access::CopyTo);
             c.barriers();
@@ -244,9 +274,51 @@ impl Screen {
         Ok(Put::There(Ready { image: p, made: self.made }))
     }
 
-    fn show(&mut self, mut p: Presented) -> Result<bool, String> {
-        self.number += 1;
-        p.id = self.number;
+    /// The same drawn again, into a picture for a file (`window <name>`): what the window gets, which can't be read itself.
+    fn window_shot(&mut self, name: String, picture: &'static Resource, size: (u32, u32), at: gpu::Rect, look: &screen::Look, hdr: bool) -> Result<(), String> {
+        let (t, from) = (picture.texture.ok_or("a buffer as the picture")?, picture.image().ok_or("a buffer as the picture")?);
+        let format = if hdr { t.format } else { gpu::Format::RGBA8 };
+        let r = device().texture(frame::TextureDesc { format, width: size.0, height: size.1, bind: frame::bind::TARGET | frame::bind::SHADER, ..t }, None)?;
+        let view = r.view(device().gpu, &frame::ViewKey { kind: gpu::ViewKind::D2, format, mip: 0, mips: 1, layer: 0, layers: 1, usage: gpu::usage::COLOR as u8, swizzle: gpu::IDENTITY })?;
+        let (sampled, to) = (numbered(picture)?, r.image().ok_or("no picture")?);
+        let draws = self.draws.as_mut().ok_or("nothing drawn")?;
+        let mut drawn = Ok(());
+        device().run_for(&[], None, |c| {
+            c.image(from, Access::CopyFrom, Access::Read);
+            c.image(to, r.read_access(), Access::Color);
+            c.barriers();
+            drawn = draws.draw(c, sampled, (t.width, t.height), &view, size, at, look);
+            c.image(from, Access::Read, Access::CopyFrom);
+            c.image(to, Access::Color, Access::CopyFrom);
+        })?;
+        drawn?;
+        // SAFETY: buried below, which keeps it until nothing runs that names it.
+        let still: &'static Resource = unsafe { &*Arc::as_ptr(&r) };
+        *SHOT_REQUEST.lock() = Some(name);
+        shots_of(still, hdr);
+        device().bury(r);
+        Ok(())
+    }
+
+    /// A small picture's place in the table and in the window.
+    fn badge(&mut self, b: Option<crate::perf::Badge>) -> Result<Option<(u32, gpu::Rect)>, String> {
+        let Some(b) = b else {
+            self.badge = None;
+            return Ok(None);
+        };
+        if self.badge.as_ref().is_none_or(|l| l.0 != b.number) {
+            let t = frame::TextureDesc { kind: gpu::ImageKind::D2, format: gpu::Format::RGBA8, width: b.size.0, height: b.size.1, depth: 1, layers: 1, mips: 1, samples: 1, bind: frame::bind::SHADER, cube: false };
+            let new = device().texture(t, Some(&mut |_, _, out: &mut [u8]| out.copy_from_slice(&b.pixels)))?;
+            if let Some(old) = self.badge.replace((b.number, new)) {
+                device().bury(old);
+            }
+        }
+        let r = &self.badge.as_ref().expect("just made").1;
+        Ok(Some((numbered(r)?, gpu::Rect { x: b.at.0, y: b.at.1, width: b.size.0, height: b.size.1 })))
+    }
+
+    fn show(&mut self, mut p: Presented, id: u64) -> Result<bool, String> {
+        p.id = id;
         match self.chain.present(p) {
             Ok(whole) => {
                 self.stale |= !whole;
@@ -259,6 +331,27 @@ impl Screen {
             Err(e) => self.refused(&e),
         }
     }
+}
+
+/// A picture's place in the table of what programs read.
+fn numbered(r: &Resource) -> Result<u32, String> {
+    let t = r.texture.ok_or("a buffer as the picture")?;
+    Ok(r.view(device().gpu, &frame::ViewKey { kind: gpu::ViewKind::D2, format: t.format, mip: 0, mips: 1, layer: 0, layers: 1, usage: gpu::usage::SAMPLED as u8, swizzle: gpu::IDENTITY })?.sampled)
+}
+
+/// How bright the game itself makes white in HDR, in nits.
+const GAMES_WHITE: f32 = 300.0;
+/// How bright it is to be: as set, or as the system shows everything else. (Nits, looked up when it is set and once a second.)
+static WHITE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+fn hdr_white() -> f32 {
+    match WHITE.load(Relaxed) {
+        0 => GAMES_WHITE,
+        n => n as f32,
+    }
+}
+fn look_up_white(desktop: Option<f32>) {
+    let set = crate::pc_settings::get("hdr_white").parse::<u32>().unwrap_or(0);
+    WHITE.store(if set == 0 { desktop.map_or(GAMES_WHITE, |w| w.clamp(80.0, 1000.0)) as u32 } else { set }, Relaxed);
 }
 
 // --- The settings about it, as they are now -------------------------------------------------------------------------------------
@@ -325,6 +418,8 @@ fn fit_rect(sw: u32, sh: u32, dw: u32, dh: u32) -> (i32, i32, i32, i32) {
 
 // --- Pictures for tests ---------------------------------------------------------------------------------------------------------
 
+/// What the window gets is wanted in a file, of the next picture that is drawn into it (one that is only copied is the same as `shot`'s).
+pub static WINDOW_REQUEST: Mutex<Option<String>> = Mutex::new(None);
 /// A picture asked for (`shot <name>`), and a series of them (`shots <name> <n> [every]`).
 pub static SHOT_REQUEST: Mutex<Option<String>> = Mutex::new(None);
 pub static SHOT_SERIES: Mutex<Option<Series>> = Mutex::new(None);
@@ -439,7 +534,7 @@ pub fn write(shots: Vec<Shot>, submission: u64) {
             // SAFETY: memory the processor sees, written by the copy that has just run.
             let mut px = unsafe { std::slice::from_raw_parts(s.buffer.raw_buffer().expect("a buffer").ptr(), n) }.to_vec();
             for p in px.chunks_exact_mut(4) {
-                if s.hdr {
+                if s.hdr && !std::env::var("TLG_HDR_GAME").is_ok_and(|v| v == "raw") {
                     let v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
                     let c = plain([v & 1023, v >> 10 & 1023, v >> 20 & 1023]);
                     p[..3].copy_from_slice(&c);

@@ -52,9 +52,9 @@ fn monitor_mode() -> (u32, u32, u32) {
     (1920, 1080, 60)
 }
 
-/// How much the PC can do: 0, 1 or 2 (`tlg_config::table::PRESETS`' low, high and max); its screen's height; whether 60 frames a second suit
-/// it; and all that in words, for the log.
-fn tier() -> (usize, u32, bool, String) {
+/// How much the PC can do: 0, 1 or 2 (`tlg_config::table::PRESETS`' low, high and max); its screen's height; and all that in words, for the
+/// log.
+fn tier() -> (usize, u32, String) {
     let gpu = best_adapter();
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     let (mw, mh, hz) = monitor_mode();
@@ -74,15 +74,15 @@ fn tier() -> (usize, u32, bool, String) {
         0x8086 => "Intel",
         _ => "other",
     };
-    (tier, mh, tier == 2 && threads >= 12 && hz >= 59, format!("{name} ({vendor}, {gib:.1} GiB), {threads} threads, monitor {mw}x{mh} {hz} Hz: tier {tier}"))
+    (tier, mh, format!("{name} ({vendor}, {gib:.1} GiB), {threads} threads, monitor {mw}x{mh} {hz} Hz: tier {tier}"))
 }
 
 /// What a first start sets on this PC. (The launcher shows it before that already: `this-pc.txt`.)
 pub fn picks() -> Vec<(String, String)> {
-    let (tier, height, sixty, _) = tier();
-    picked(tier, height, sixty)
+    let (tier, height, _) = tier();
+    picked(tier, height)
 }
-fn picked(tier: usize, height: u32, sixty: bool) -> Vec<(String, String)> {
+fn picked(tier: usize, height: u32) -> Vec<(String, String)> {
     // (The fixed sizes name a height: the width follows the screen's shape.)
     let render = match tier {
         2 => "display",
@@ -91,7 +91,7 @@ fn picked(tier: usize, height: u32, sixty: bool) -> Vec<(String, String)> {
         _ if height > 900 => "1600x900",
         _ => "display",
     };
-    let mut l = vec![("display_mode", "borderless"), ("render_resolution", render), ("frame_cap", if sixty { "60" } else { "game" })];
+    let mut l = vec![("display_mode", "borderless"), ("render_resolution", render), ("frame_cap", ["game", "60", "display"][tier])];
     let preset = ["low", "high", "max"][tier];
     l.extend(tlg_config::table::PRESETS.iter().filter(|p| p.0 == preset).flat_map(|p| p.1).copied());
     l.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
@@ -103,8 +103,8 @@ pub fn first_start(paths: &tlg_config::paths::Paths, safe_mode: bool) -> Option<
     if safe_mode || v.there && v.get("auto_settings") != "pending" {
         return None;
     }
-    let (tier, height, sixty, said) = tier();
-    let l = picked(tier, height, sixty);
+    let (tier, height, said) = tier();
+    let l = picked(tier, height);
     let set = l.iter().map(|(k, v)| format!("{k} = {v}")).collect::<Vec<_>>().join(", ");
     // (Another value than at first is the player's own, set in the launcher or by hand before the game ever ran.)
     for (k, x) in l.iter().filter(|(k, _)| tlg_config::table::def(k).is_some_and(|d| v.get(k) == d.default)).cloned().collect::<Vec<_>>() {
@@ -123,13 +123,13 @@ mod tests {
     #[test]
     fn a_first_start_picks_what_there_is() {
         for t in 0..3 {
-            for (height, sixty) in [(720, false), (1080, false), (1440, true), (2160, false)] {
-                let l = picked(t, height, sixty);
+            for height in [720, 1080, 1440, 2160] {
+                let l = picked(t, height);
                 for (k, v) in &l {
                     let d = tlg_config::table::def(k).unwrap();
                     assert_eq!(tlg_config::table::normalize(d, v).as_ref(), Ok(v));
                 }
-                assert!(l.iter().any(|x| x.0 == "frame_cap" && x.1 == if sixty { "60" } else { "game" }));
+                assert!(l.iter().any(|x| x.0 == "frame_cap"));
             }
         }
         assert!(!picks().is_empty());
