@@ -257,7 +257,7 @@ pub fn take_along(from: &Path, to: &Path) -> std::io::Result<()> {
     copy(from, to)
 }
 
-/// A stage of the game's as a place's name: `s02_TricosCave` is Tricos Cave.
+/// A stage of the game's as a place's name: `s02_TricosCave` is Trico's Cave.
 pub fn place(stage: &str) -> String {
     let name = stage.split_once('_').map_or(stage, |(a, b)| if a.starts_with('s') && a[1..].bytes().all(|c| c.is_ascii_digit()) { b } else { stage });
     let name = &name.replace("Tricos", "Trico's");
@@ -358,6 +358,6 @@ mod tests {
 
     #[test]
     fn stages_read_as_places() {
-        assert_eq!((place("s02_TricosCave").as_str(), place("s12_Tower2").as_str(), place("Other_Place").as_str(), place("").as_str()), ("Tricos Cave", "Tower 2", "Other Place", ""));
+        assert_eq!((place("s02_TricosCave").as_str(), place("s12_Tower2").as_str(), place("Other_Place").as_str(), place("").as_str()), ("Trico's Cave", "Tower 2", "Other Place", ""));
     }
 }
