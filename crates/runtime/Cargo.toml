@@ -21,6 +21,7 @@ frame = { path = "../frame" }
 upscale = { path = "../upscale" }
 watch = { path = "../watch" }
 between = { path = "../between" }
+rays = { path = "../rays" }
 cores = { path = "../cores" }
 sync = { path = "../sync" }
 sdl = { path = "../sdl" }

@@ -326,6 +326,9 @@ pub fn present(renderer: u64, scene: u64) {
     let handed: Option<(Instant, u64, (usize, usize, usize, usize), Counts)> = layer::with(|l| {
         super::finishing::give(l);
         let mut pictures = between::frame_ends(l);
+        if pictures.is_none() {
+            super::rays::over(l, None);
+        }
         // (For the watch over the pictures: how the points of this one moved.)
         let (motion, view) = if watching::on() { super::upscaling::motion(l).unzip() } else { (None, None) };
         let shown = Shown { picture, motion, hdr, recorded: t0, frame: latency::recorded() };
@@ -348,6 +351,7 @@ pub fn present(renderer: u64, scene: u64) {
                 Err(e) => {
                     l.say(format!("no pictures between: {e}"));
                     p.record_whole(l);
+                    super::rays::over(l, None);
                 }
             }
         }
@@ -388,6 +392,7 @@ pub fn present(renderer: u64, scene: u64) {
         let n = l.hand_over_as(Some(Box::new(after)), |t| hold.into_iter().for_each(|h| t.give_memory(h)));
         f.plan();
         between::frame_begins(l);
+        super::rays::frame_begins(l);
         (gate, n, steps, counts)
     });
     if layer::with(|l| l.trace.is_some()).unwrap_or(false) {

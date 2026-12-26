@@ -1,0 +1,18 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// The matrices of things that are sorted anew for each picture, as a tree's build wants them: three rows of four numbers.
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer List { uint64_t a[]; }; // pairs: where the matrix is, nothing
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Matrix { vec4 r[4]; };
+struct Rows { vec4 r[3]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer To { Rows r[]; };
+layout(push_constant) uniform Job { uint64_t from; uint64_t to; uint count; } j;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= j.count) return;
+    Matrix m = Matrix(List(j.from).a[2u * i]);
+    Rows r;
+    for (int k = 0; k < 3; k++) r.r[k] = vec4(m.r[0][k], m.r[1][k], m.r[2][k], m.r[3][k]);
+    To(j.to).r[i] = r;
+}

@@ -1,0 +1,10 @@
+[package]
+name = "rays"
+version = "0.1.0"
+description = "Occlusion and shadows by rays, from the triangles an engine draws"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpu = { path = "../gpu" }

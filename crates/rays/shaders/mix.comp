@@ -1,0 +1,65 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// The occlusion, into an image of the caller's for the engine's program that looked at its own there. Where the picture shows something the triangles don't have (grass, leaves, feathers) the engine's own
+// stays; and on the ground between the blades where it is darker: rays know nothing of what is right beside it.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Job {
+    Frame f;
+    uint from;      // the value, and beside it how much of what is around the triangles have
+    uint now;       // of this picture's rays the second channel: whether they have what the picture shows
+    uint far;       // how far along the view everything is, at that size
+    uint every;     // of `from`: 1, or 2 for a quarter of the points
+    uint width, height; // of the image
+    uint to;
+    uint engines;   // the engine's own
+    uint alone;     // 1: as it is, whatever the picture shows (for development)
+    float power;    // how much deeper than it is
+} j;
+// The engine's own between its texels, whose number differs from the picture's.
+float engines(vec2 part) {
+    ivec2 size = textureSize(images[j.engines], 0);
+    vec2 at = part * vec2(size) - 0.5;
+    ivec2 a = ivec2(floor(at));
+    vec2 r = at - vec2(a);
+    float v = 0.0;
+    for (int k = 0; k < 4; k++) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        v += (o.x == 1 ? r.x : 1.0 - r.x) * (o.y == 1 ? r.y : 1.0 - r.y) * texelFetch(images[j.engines], clamp(a + o, ivec2(0), size - 1), 0).r;
+    }
+    return v;
+}
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy), mine = ivec2(j.width, j.height);
+    if (any(greaterThanEqual(q, mine))) return;
+    Frame f = j.f;
+    ivec2 size = ivec2((f.size + j.every - 1u) / j.every), near = q;
+    vec2 part = (vec2(q) + 0.5) / vec2(mine), v = vec2(0.0);
+    if (size == mine) {
+        v = imageLoad(stores[j.from], q).rg;
+    } else {
+        // Between four points, by how near they are and how close to this pixel's depth.
+        ivec2 p = min(ivec2(part * vec2(f.size)), ivec2(f.size) - 1);
+        float z = far_of(f, depth_at(f, p)), sum = 0.0;
+        vec2 at = part * vec2(size) - 0.5;
+        ivec2 a = ivec2(floor(at));
+        vec2 r = at - vec2(a);
+        for (int k = 0; k < 4; k++) {
+            ivec2 o = ivec2(k & 1, k >> 1), t = clamp(a + o, ivec2(0), size - 1);
+            float w = (o.x == 1 ? r.x : 1.0 - r.x) * (o.y == 1 ? r.y : 1.0 - r.y) + 1e-3;
+            w /= 1e-2 + abs(imageLoad(stores[j.far], t).r - z) / z;
+            v += w * imageLoad(stores[j.from], t).rg;
+            sum += w;
+        }
+        v /= sum;
+        near = clamp(ivec2(part * vec2(size)), ivec2(0), size - 1);
+    }
+    float c = engines(part);
+    if (j.alone != 0u) {
+        c = v.x;
+    } else if (imageLoad(stores[j.now], near).g > 0.5) {
+        float o = pow(clamp(v.x, 0.0, 1.0), j.power);
+        c = mix(min(o, c), o, smoothstep(0.6, 0.95, v.y));
+    }
+    imageStore(stores[j.to], q, vec4(c));
+}

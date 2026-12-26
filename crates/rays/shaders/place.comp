@@ -1,0 +1,27 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// Puts trees into the world: their places in the top tree, by the matrices the engine draws with (four rows for row vectors).
+layout(local_size_x = 64) in;
+struct Entry { uint64_t tree, at; }; // at 0: it lies in the world already
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer Entries { Entry e[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Matrix { vec4 r[4]; };
+// (As the graphics interface wants them.)
+struct Place { vec4 r[3]; uint custom; uint flags; uint64_t tree; };
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer Places { Place p[]; };
+layout(push_constant) uniform Job { uint64_t from; uint64_t to; uint count; } j;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= j.count) return;
+    Entry e = Entries(j.from).e[i];
+    Place p;
+    p.r = vec4[3](vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0));
+    if (e.at != 0ul) {
+        Matrix m = Matrix(e.at);
+        for (int k = 0; k < 3; k++) p.r[k] = vec4(m.r[0][k], m.r[1][k], m.r[2][k], m.r[3][k]);
+    }
+    p.custom = 0xFF000000u;
+    p.flags = 0u;
+    p.tree = e.tree;
+    Places(j.to).p[i] = p;
+}

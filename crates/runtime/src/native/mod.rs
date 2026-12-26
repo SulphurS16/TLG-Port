@@ -29,6 +29,7 @@ mod makers;
 mod newborn;
 pub mod patch;
 pub mod pixels;
+pub mod rays;
 mod region;
 pub mod resting;
 mod room;
@@ -273,6 +274,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["latency", v] => latency::choose(v),
         ["latency"] => log(0, &latency::status()),
         ["between", v] => between::switch(v)?,
+        ["rays", rest @ ..] => rays::control(rest),
         ["join", v @ ("on" | "off")] => device().joins.store(*v == "on", Relaxed),
         ["gpu", n] => device().profile(n.parse().map_err(|_| "how many runs")?, false),
         ["gpu", n, "fine"] => device().profile(n.parse().map_err(|_| "how many runs")?, true),

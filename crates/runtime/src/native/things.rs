@@ -403,6 +403,8 @@ pub struct Coded {
     pub numbers: &'static [shaders::Number],
     /// What it is to the pictures between two frames.
     pub part: super::between::Part,
+    /// What it is to the rays.
+    pub rays: super::rays::Part,
     pub sums: Option<Sums>,
     /// For each of its blocks of constants, in the order of its file: what of that is in `told`, and in `part`.
     pub blocks: Vec<(Option<&'static super::told::Block>, Option<super::between::Knows>)>,
@@ -860,6 +862,7 @@ fn program(o: Obj) -> Result<Coded, String> {
     let file = &file[..size];
     let parsed = shaders::Program::parse(file)?;
     let sums = Sums::of(&parsed);
+    let rays = super::rays::Part::of(&parsed, file);
     let stage = match parsed.stage {
         Stage::Vertex => "vs",
         Stage::Pixel => "ps",
@@ -885,7 +888,7 @@ fn program(o: Obj) -> Result<Coded, String> {
         }
     }
     let counters = program.shader().table.iter().filter(|e| e.kind == EntryKind::Counter).map(|e| e.slot).collect();
-    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, part, sums, blocks, forms: Mutex::new(Vec::new()), samplers: OnceLock::new(), slots, counters })
+    Ok(Coded { program, role: super::upscaling::role(sum), told, numbers, part, rays, sums, blocks, forms: Mutex::new(Vec::new()), samplers: OnceLock::new(), slots, counters })
 }
 
 /// What a program's file is called in notes; tools find its real name by it (`re/names.py`).

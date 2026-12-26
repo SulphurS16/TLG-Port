@@ -1,0 +1,49 @@
+// How a picture is seen, out of what the engine's own programs are told (matrices of four rows for row vectors), and what is kept of it for the next picture's. On the card, since the numbers are only
+// right there: a picture between two frames has other ones.
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 1) in;
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Matrix { vec4 r[4]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Four { vec4 v; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Count { int n; };
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer Camera { vec4 world[3], back[3], lens, before, light; vec2 shift; uint fresh, pad; };
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer Last { vec4 view[3], lens; uvec2 size; uint there, pad; };
+layout(push_constant) uniform Told { uvec2 to_view, to_picture, at, to_light, reaches, maps, last, to; uvec2 size; vec2 shift; } t;
+
+void main() {
+    Matrix v = Matrix(t.to_view), p = Matrix(t.to_picture);
+    Last l = Last(t.last);
+    Camera c = Camera(t.to);
+    vec3 at = Four(t.at).v.xyz;
+    // (Whether what is ahead has a view depth above or below zero.)
+    float s = p.r[2].w < 0.0 ? -1.0 : 1.0;
+    vec3 right = vec3(v.r[0].x, v.r[1].x, v.r[2].x), up = vec3(v.r[0].y, v.r[1].y, v.r[2].y), ahead = s * vec3(v.r[0].z, v.r[1].z, v.r[2].z);
+    // (A picture that is shifted, as for an upscaler, has that in its projection, too.)
+    vec2 shift = t.shift + vec2(p.r[2].x, -p.r[2].y) * s * 0.5 * vec2(t.size);
+    vec4 lens = vec4(p.r[0].x, p.r[1].y, p.r[2].z * s, -p.r[3].z);
+    vec4 view[3] = vec4[3](vec4(right, -dot(right, at)), vec4(up, -dot(up, at)), vec4(ahead, -dot(ahead, at)));
+    for (int i = 0; i < 3; i++) {
+        c.world[i] = vec4(right[i], up[i], ahead[i], at[i]);
+        vec4 r = l.view[i];
+        c.back[i] = vec4(dot(r.xyz, right), dot(r.xyz, up), dot(r.xyz, ahead), dot(r.xyz, at) + r.w);
+    }
+    c.lens = vec4(1.0 / lens.x, 1.0 / lens.y, lens.z, lens.w);
+    c.before = l.lens;
+    c.shift = shift;
+    c.fresh = l.there == 0u || l.size != t.size ? 1u : 0u;
+    // The light: its map's depth grows along the way from it.
+    vec4 light = vec4(0.0, 1.0, 0.0, 0.0);
+    if (t.to_light != uvec2(0u)) {
+        Matrix m = Matrix(t.to_light);
+        light.xyz = -normalize(vec3(m.r[0].z, m.r[1].z, m.r[2].z));
+        vec4 r = Four(t.reaches).v;
+        int n = clamp(Count(t.maps).n, 0, 4);
+        for (int i = 0; i < n; i++) light.w = max(light.w, r[i]);
+    }
+    c.light = light;
+    for (int i = 0; i < 3; i++) l.view[i] = view[i];
+    l.lens = vec4(lens.xy, shift);
+    l.size = t.size;
+    l.there = 1u;
+}

@@ -1,0 +1,64 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// Puts pictures together: what the last ones found at the same place of the world, and this one's.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Job {
+    Frame f;
+    uint from;   // this picture's
+    uint last;   // those before: the value, how many pictures it is made of
+    uint to;     // the same with this one
+    uint depth_last; // how far along the view everything was then
+    uint depth_to;
+    uint every;
+    uint most;   // pictures put together at most
+    uint fresh;  // 1: `last` holds nothing
+} j;
+void main() {
+    Frame f = j.f;
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy), p = q * int(j.every), size = ivec2((f.size + j.every - 1u) / j.every);
+    if (any(greaterThanEqual(q, size))) return;
+    float d = depth_at(f, p), z = far_of(f, d);
+    bool none = nothing(f, d);
+    imageStore(stores[j.depth_to], q, vec4(none ? 1e9 : z));
+    float now = imageLoad(stores[j.from], q).r;
+    // What this picture finds around it: the old may not lie outside of that.
+    float m = 0.0, s = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        float c = imageLoad(stores[j.from], clamp(q + ivec2(x, y), ivec2(0), size - 1)).r;
+        m += c;
+        s += c * c;
+    }
+    m /= 9.0;
+    s = sqrt(max(s / 9.0 - m * m, 0.0));
+    float old = 0.0, count = 0.0, sum = 0.0;
+    if (f.c.fresh == 0u && j.fresh == 0u && !none) {
+        vec3 w = was_at(f, view_of(f, vec2(p), z));
+        if (w.z > 1e-3) {
+            vec2 at = w.xy / float(j.every);
+            ivec2 a = ivec2(floor(at));
+            vec2 r = at - vec2(a);
+            for (int k = 0; k < 4; k++) {
+                ivec2 o = ivec2(k & 1, k >> 1), t = a + o;
+                if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, size))) continue;
+                float e = imageLoad(stores[j.depth_last], t).r;
+                if (abs(e - w.z) > 0.05 * w.z) continue; // (something else was seen there)
+                float c = (o.x == 1 ? r.x : 1.0 - r.x) * (o.y == 1 ? r.y : 1.0 - r.y);
+                vec2 l = imageLoad(stores[j.last], t).rg;
+                old += c * l.x;
+                count += c * l.y;
+                sum += c;
+            }
+        }
+    }
+    float n = 1.0, value = max(now, 0.0);
+    if (sum > 0.05) {
+        old /= sum;
+        n = min(count / sum + 1.0, float(j.most));
+        float held = clamp(old, m - 1.5 * s - 0.02, m + 1.5 * s + 0.02);
+        // (Far outside: it has changed, and the new counts for more.)
+        n = max(n * (1.0 - min(abs(held - old) * 2.0, 0.75)), 1.0);
+        value = mix(held, now, 1.0 / n);
+    }
+    imageStore(stores[j.to], q, vec4(value, n, 0.0, 0.0));
+}

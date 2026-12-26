@@ -8,7 +8,7 @@ use super::patch::{inside, own, rd, within, wr};
 use super::known::{self, Few, Input, Known, Table};
 use super::things::{self, Coded, Held, Shown, Sums, What};
 use crate::hle::libs::videoout;
-use super::{between, device, finishing, flow, frames, js, look, told, upscaling, usable};
+use super::{between, device, finishing, flow, frames, js, look, rays, told, upscaling, usable};
 use frame::{Bound, BufferDesc, Cpu, Draw, Keep, Program, Recorder, Resource, Targets, Uses, VERTICES, bind};
 use gpu::{Format, Region, View};
 use parking_lot::Mutex;
@@ -97,10 +97,10 @@ pub struct Layer {
     number: u64,
     /// Something recorded now is read by the processor.
     pub read_back: bool,
-    words: [u32; 32],
+    pub(super) words: [u32; 32],
     /// Of the draw or dispatch at hand, with the numbers of their copies (`between::State::copied`).
-    constants: Vec<Bound>,
-    copies: Vec<u32>,
+    pub(super) constants: Vec<Bound>,
+    pub(super) copies: Vec<u32>,
     /// What programs' slots and draws' buffers came to (`known`).
     known: Table<Known>,
     inputs: Table<Input>,
@@ -113,7 +113,7 @@ pub struct Layer {
     blocks: Vec<Block>,
     /// Of those the engine asked for memory to write to: where, the version that was for, the object's own number.
     mapped: HashMap<u64, (u64, u64, u64)>,
-    uses: Vec<Uses>,
+    pub(super) uses: Vec<Uses>,
     /// What is recorded, line by line, while a trace runs.
     pub trace: Option<Vec<String>>,
     /// Names of what the draw or dispatch at hand reads, for its line.
@@ -123,6 +123,7 @@ pub struct Layer {
     pub upscaling: upscaling::State,
     pub finishing: finishing::State,
     pub between: between::State,
+    pub rays: rays::State,
     /// The dispatch at hand is one the engine waits for at once.
     waits: bool,
     /// The number of what it does without a wait in between: that needs no order for what it writes (`Recorder::beside_each_other`). What one writes and another reads is always in order by itself.
@@ -235,6 +236,7 @@ pub fn begin(lane: usize, rec: Recorder) {
         upscaling: Default::default(),
         finishing: Default::default(),
         between: Default::default(),
+        rays: Default::default(),
         waits: false,
         batch: 1,
         sums: Default::default(),
@@ -421,6 +423,12 @@ impl Layer {
         if let Some(b) = self.blocks.get_mut(things::number(o) as usize) {
             b.number = 0;
         }
+    }
+
+    /// Where the engine has the numbers of a block of the draw at hand.
+    pub(super) fn contents(&self, c: &Graphics, stage: u64, slot: u8) -> Option<u64> {
+        let o = bound(c.slots(stage).constants, slot)?;
+        self.blocks.get(things::number(o) as usize).filter(|b| b.serial == o.serial() && b.from != 0).map(|b| b.from)
     }
 
     /// A program the engine has bound.
@@ -747,10 +755,10 @@ impl Layer {
             None => None,
         };
         let vertex = self.gather(&c.slots(0), coded)?;
-        let mut role = upscaling::Role::Any;
+        let (mut role, mut step) = (upscaling::Role::Any, rays::Step::None);
         let pixel = match ahead {
             Some((x, sum)) => {
-                role = x.role;
+                (role, step) = (x.role, x.rays.step);
                 if role != upscaling::Role::Any {
                     // (The smoothing, and the last draw: they go on from the finishing's result.)
                     finishing::give(self);
@@ -824,6 +832,24 @@ impl Layer {
         } else if self.between.on() && !self.between.writing() && self.between.shaded(&self.uses) {
             between::shadows_now(self);
         }
+        // (What rays know of it; what they don't is drawn into the second set of the sun's maps as well.)
+        let (mut aside, mut behind) = (false, None);
+        if let (true, Some(depth)) = (self.rays.on(), &targets.depth) {
+            let light = targets.colors.iter().all(|t| t.is_none()) && !upscaling::begun(self);
+            if light || targets.colors[4].is_some() && raster.depth_test && raster.depth_write {
+                let d = rays::Drawing { vertex: coded, pixel, topology, indices, count, instances, first, base, indirect: indirect.is_some(), map: light.then_some(depth) };
+                aside = !rays::draws(self, &c, &d) && light && rays::aside(self, depth);
+            }
+            if let (Some(p), true) = (pixel, step != rays::Step::None) {
+                behind = rays::before(self, &c, step, &rays::At { vertex, pixel: p, targets: &targets, channels: blend.0[0].mask });
+            }
+        } else if let (true, Some(p), rays::Step::Occlusion) = (self.rays.on(), pixel, step) {
+            rays::before(self, &c, step, &rays::At { vertex, pixel: p, targets: &targets, channels: blend.0[0].mask });
+        }
+        let twice = aside && self.rec.keeping().is_none();
+        if twice {
+            self.rec.keep(Some(Keep::Too));
+        }
         self.rec.draw(&Draw {
             vertex,
             pixel,
@@ -853,12 +879,21 @@ impl Layer {
             indirect,
             mark: shift.is_some(),
         });
+        if twice {
+            self.rec.keep(None);
+        }
         if self.between.noting() {
             let n = self.rec.log().draws.len() as u32 - 1;
             self.between.drew(n);
+            if aside {
+                rays::unknown(self, n);
+            }
             if map.is_some() {
                 self.rec.keep(None);
             }
+        }
+        if let Some(b) = behind {
+            rays::behind(self, b);
         }
         Ok(())
     }
@@ -1505,6 +1540,9 @@ extern "sysv64" fn clear_depth(_c: u64, view: u64, flags: u32, stencil: u32, dep
         let What::Target(t, ..) = &things::of(Obj(view)).what else { return Err("a target that can't be had".into()) };
         l.note(|_| format!("clear {:x}.{} depth {depth} stencil {} of {flags}", t.resource.name.load(Relaxed), t.mip, stencil & 255));
         l.rec.clear(*t, None, (flags & 1 != 0).then_some(depth), (flags & 2 != 0).then_some(stencil as u8));
+        if l.rays.on() && flags & 1 != 0 {
+            rays::cleared(l, t, depth);
+        }
         Ok(())
     });
 }

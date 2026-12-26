@@ -1,0 +1,65 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// Evens out what rays leave uneven, along the surface only: once across, once down. Occlusion: what few frames were put together for is evened out further, and only between
+// surfaces that face alike. Shadows: as far as the half-shadow is wide there, so that what stands close to its shadow has a sharp one.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Job {
+    Frame f;
+    uint from;      // the value; the second time also what the first left beside it
+    uint counts;    // how many frames each is made of, in the second channel
+    uint beside;    // the first time: of this frame's rays the second channel (`ao.comp`, `shadow.comp`)
+    uint to;        // the value; beside it how much of what is around the triangles have, or how wide the half-shadow is
+    uint depth;     // how far along the view everything is
+    uint every;
+    ivec2 way;
+    uint shadows;
+} j;
+void main() {
+    Frame f = j.f;
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy), size = ivec2((f.size + j.every - 1u) / j.every);
+    if (any(greaterThanEqual(q, size))) return;
+    float z = imageLoad(stores[j.depth], q).r, v = imageLoad(stores[j.from], q).r;
+    if (z >= 1e8) {
+        imageStore(stores[j.to], q, vec4(1.0, j.shadows != 0u ? 0.0 : 1.0, 0.0, 0.0));
+        return;
+    }
+    const int far = 6;
+    // What is beside the values around it.
+    float mine = 0.0, all = 0.0, most = 0.0;
+    float around[2 * far + 1];
+    for (int i = -far; i <= far; i++) {
+        float b = imageLoad(stores[j.beside], clamp(q + j.way * i, ivec2(0), size - 1)).g;
+        around[i + far] = b;
+        all += b;
+        most = max(most, b);
+        if (i == 0) mine = b;
+    }
+    float n = max(imageLoad(stores[j.counts], q).g, 1.0), width;
+    if (j.shadows != 0u) {
+        width = clamp(most * 0.4, 0.0, 3.0) * (1.0 + 1.0 / sqrt(n));
+        if (width < 0.3) {
+            imageStore(stores[j.to], q, vec4(v, most, 0.0, 0.0));
+            return;
+        }
+    } else {
+        width = 0.8 + 3.5 / sqrt(n);
+    }
+    // How the depth goes on along the way, from the neighbour it changes least to.
+    float a = z - imageLoad(stores[j.depth], clamp(q - j.way, ivec2(0), size - 1)).r, b = imageLoad(stores[j.depth], clamp(q + j.way, ivec2(0), size - 1)).r - z;
+    float slope = abs(a) < abs(b) ? a : b, sum = 1.0;
+    vec3 face = j.shadows != 0u ? vec3(0.0) : normal_at(f, q * int(j.every));
+    for (int i = -far; i <= far; i++) {
+        if (i == 0) continue;
+        ivec2 t = q + j.way * i;
+        if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, size))) continue;
+        float e = imageLoad(stores[j.depth], t).r;
+        float off = abs(e - z - slope * float(i)) / (0.01 * z + abs(slope) * 0.5 + 1e-3);
+        if (off >= 1.0) continue;
+        float w = exp(-float(i * i) / (2.0 * width * width)) * (1.0 - off);
+        if (j.shadows == 0u) w *= smoothstep(0.5, 0.9, dot(face, normal_at(f, t * int(j.every))));
+        v += w * imageLoad(stores[j.from], t).r;
+        sum += w;
+    }
+    imageStore(stores[j.to], q, vec4(v / sum, j.shadows != 0u ? most : all / float(2 * far + 1), 0.0, 0.0));
+}

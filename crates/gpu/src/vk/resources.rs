@@ -419,7 +419,8 @@ impl Gpu {
     pub(crate) fn buffer_in(&'static self, size: u64, kind: Kind, storage: bool) -> Result<Buffer, String> {
         use vk::BufferUsageFlags as U;
         let mut usage = match kind {
-            Kind::Readback => U::TRANSFER_DST,
+            // (Programs count into some of them.)
+            Kind::Readback => U::TRANSFER_DST | U::STORAGE_BUFFER,
             _ => U::TRANSFER_SRC | U::TRANSFER_DST | U::VERTEX_BUFFER | U::INDEX_BUFFER | U::UNIFORM_BUFFER | U::STORAGE_BUFFER | U::INDIRECT_BUFFER | U::UNIFORM_TEXEL_BUFFER | U::STORAGE_TEXEL_BUFFER,
         };
         if self.caps.conditional && kind != Kind::Readback {

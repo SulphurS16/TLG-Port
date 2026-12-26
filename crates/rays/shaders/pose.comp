@@ -1,0 +1,34 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// A mesh that several things were put together into: the place of the corner behind each of its indices. An index names an entry of a list, whose lower 22 bits name the corner and whose upper 10 the
+// matrix it goes by.
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Words { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Floats { float f[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Matrices { mat4 m[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer To { float f[]; };
+layout(push_constant) uniform Job {
+    uint64_t indices, list, corners, matrices, to;
+    uint count, wide, step;
+    uint last_corner, last_entry, last_matrix;
+} j;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= j.count) return;
+    uint k;
+    if (j.wide != 0u) {
+        k = Words(j.indices).w[i];
+    } else {
+        uint64_t a = j.indices + uint64_t(i) * 2ul;
+        k = Words(a & ~3ul).w[0] >> (uint(a & 2ul) * 8u) & 0xFFFFu;
+    }
+    uint e = Words(j.list).w[min(k, j.last_entry)];
+    Floats p = Floats(j.corners + uint64_t(min(e & 0x3FFFFFu, j.last_corner)) * uint64_t(j.step));
+    // (Four rows for row vectors: as columns of ours the same product.)
+    vec4 at = Matrices(j.matrices).m[min(e >> 22, j.last_matrix)] * vec4(p.f[0], p.f[1], p.f[2], 1.0);
+    To o = To(j.to);
+    o.f[3u * i] = at.x;
+    o.f[3u * i + 1u] = at.y;
+    o.f[3u * i + 2u] = at.z;
+}

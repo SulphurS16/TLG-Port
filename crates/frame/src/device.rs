@@ -167,6 +167,8 @@ pub struct Device {
     pub(crate) profile: Mutex<Profile>,
     /// Small dispatches of one program go to the device as one.
     pub joins: AtomicBool,
+    /// Recordings that couldn't be made whole, and weren't sent.
+    pub(crate) lost: AtomicU64,
 }
 
 impl Device {
@@ -194,6 +196,7 @@ impl Device {
             stats: Stats::default(),
             profile: Mutex::default(),
             joins: AtomicBool::new(true),
+            lost: AtomicU64::new(0),
         };
         let d: &'static Device = Box::leak(Box::new(d));
         let zeros = gpu.patiently(|| {
@@ -605,6 +608,11 @@ impl Device {
                 Err(e)
             }
         }
+    }
+
+    /// How many recordings weren't sent, because the driver had no memory for all of them: whoever keeps something they were to make makes it again.
+    pub fn lost_recordings(&self) -> u64 {
+        self.lost.load(Relaxed)
     }
 
     /// Runs it, after what `before` records for this time. Returns the submission's number.

@@ -377,6 +377,7 @@ fn apply(key: &str, value: &str) {
         "detail_distance" => crate::native::detail::set(),
         "hud_scale" | "hud_width" | "hud_margin" => crate::sizes::set_hud(),
         "upscaler" => crate::native::upscaling::choose(value),
+        "ray_traced_shadows" | "ray_traced_ao" => crate::native::rays::choose(),
         // (The mouse's.)
         k if def(k).is_some_and(|d| d.input) => {
             let mut b = crate::input::bindings().clone();
@@ -438,7 +439,7 @@ pub fn reset_page(id: &str) {
 }
 
 fn engine_keys() -> &'static [&'static str] {
-    &["sharpening", "shadows", "texture_filtering", "ambient_occlusion", "reflections", "volumetric_fog", "light_shafts", "motion_blur", "depth_of_field", "bloom", "chromatic_aberration", "vignette"]
+    &["sharpening", "shadows", "texture_filtering", "ambient_occlusion", "ray_traced_ao", "reflections", "volumetric_fog", "light_shafts", "motion_blur", "depth_of_field", "bloom", "chromatic_aberration", "vignette"]
 }
 
 pub fn engine_gen() -> u32 {
@@ -477,7 +478,12 @@ pub fn engine_overrides() -> Vec<String> {
         ov(RC, "normalMaxAniso", "set", a.into());
         ov(RC, "materialMaxAniso", "set", a.into());
     }
-    match v("ambient_occlusion").as_str() {
+    // (What rays find goes into the game's own step: with those on it is never off.)
+    let occlusion = match v("ambient_occlusion").as_str() {
+        "off" if v("ray_traced_ao") != "off" && crate::native::rays::can() => "half".into(),
+        o => o.to_string(),
+    };
+    match occlusion.as_str() {
         "off" => ov(PP, "features", "flag", "SSAO=off".into()),
         "full" => ov(PP, "ssaoResType", "set", "Full".into()),
         _ => {}
@@ -511,6 +517,7 @@ pub fn init() {
     crate::sizes::set_ui_scale(get("menu_size").parse().unwrap_or(100));
     crate::sizes::set_hud();
     crate::native::detail::set();
+    crate::native::rays::choose();
     crate::pc_here::look();
 }
 

@@ -250,6 +250,9 @@ impl Device {
             whole &= !s.broken();
             subs.push(s);
         }
+        if !whole {
+            self.lost.fetch_add(1, Relaxed);
+        }
         whole
     }
 

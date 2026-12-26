@@ -28,7 +28,7 @@ use super::patch::{own, rd, wr};
 use super::known::mix;
 use super::things::Shown;
 use super::view::View;
-use super::{device, turn, upscaling};
+use super::{device, rays, turn, upscaling};
 use between::{Camera, M4, between, inverse, mul, went, wide};
 use frame::{Plain, Again, Bound, BufferDesc, Call, Cpu, Keep, Log, Memory, Piece, Resource, Target, Targets, Uses, ViewKey, bind};
 use gpu::{Access, Format, Load, Pass, Pipeline, PipelineDesc, Region};
@@ -650,6 +650,7 @@ pub fn shadows_now(l: &mut Layer) {
     for c in &log.calls {
         l.rec.again(&log, c, &mut lists, &mut |_, _| true);
     }
+    rays::maps(l, &log, &mut |_, _| {});
     log.clear();
     (l.between.lists, l.between.shade.log) = (lists, log);
     l.between.shade.maps.clear();
@@ -1545,6 +1546,7 @@ impl Pictures {
         }
         self.moves.run(l, &self.moves.pictures, words(moment)?)?;
         shadows(l, &self.light, told);
+        self.rays(l);
         let b = &mut l.between;
         let (moved, patches, history, mut lists) = (std::mem::take(&mut b.moved), std::mem::take(&mut b.patches), std::mem::take(&mut b.history), std::mem::take(&mut b.lists));
         let mut next = patches.iter().peekable();
@@ -1583,9 +1585,33 @@ impl Pictures {
         l
     }
 
+    /// What the frame's rays are told, for whatever moment it is run for, and the second set of the sun's maps with what they don't know.
+    fn rays(&self, l: &mut Layer) {
+        if !l.rays.on() {
+            return;
+        }
+        let (moved, shade) = (std::mem::take(&mut l.between.moved), std::mem::take(&mut l.between.shade));
+        let mut next = shade.patches.iter().peekable();
+        rays::maps(l, &shade.log, &mut |d, a| {
+            self.light.put(a, false, self.told);
+            while let Some(p) = next.next_if(|p| p.draw <= d) {
+                if p.draw == d {
+                    let _ = moved[p.moved as usize].name(p, a);
+                }
+            }
+        });
+        let corners: HashMap<u64, &'static Resource, Plain> = moved.iter().filter(|m| m.kind == Kind::Corners).filter_map(|m| Some((m.now.resource.serial, m.stands[0]?.resource))).collect();
+        rays::over(l, Some(rays::Anew {
+            block: &|copy, scene| if scene { &self.scene } else { &self.light }.0.get(copy as usize).map(|b| b.0).filter(|b| *b != Bound::NONE),
+            corners: &|r| corners.get(&r.serial).copied(),
+        }));
+        (l.between.moved, l.between.shade) = (moved, shade);
+    }
+
     /// Records it as it was written down.
     pub fn record_whole(&self, l: &mut Layer) {
         let (shade, mut lists) = (std::mem::take(&mut l.between.shade), std::mem::take(&mut l.between.lists));
+        rays::maps(l, &shade.log, &mut |_, _| {});
         for d in &shade.moving {
             l.rec.again(&shade.log, &Call::Draw(*d), &mut lists, &mut |_, _| true);
         }

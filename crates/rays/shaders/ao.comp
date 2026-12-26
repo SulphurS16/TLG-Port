@@ -1,0 +1,41 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "trace.glsl"
+// How much of the sky over each point is free of what is near: rays over the half of the directions its normal faces. Beside it whether the triangles have what the picture
+// shows there, by a ray from the eye.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Job {
+    Frame f;
+    uint to;
+    uint every; // 2: a quarter of the points
+} j;
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy), p = q * int(j.every);
+    if (any(greaterThanEqual(p, ivec2(j.f.size)))) return;
+    Frame f = j.f;
+    float d = depth_at(f, p), z = far_of(f, d);
+    if (nothing(f, d)) {
+        imageStore(stores[j.to], q, vec4(1.0));
+        return;
+    }
+    vec3 v = view_of(f, vec2(p), z);
+    vec3 g = to_world(f, facing(f, p, v));
+    // The picture's normals, with the detail of their textures, and the surface's own, guessed from its neighbours: where the two are far apart a single point shows between other
+    // things, and the picture's is right, unless it looks away (leaves seen from behind).
+    vec3 n = normal_at(f, p), e = normalize(to_world(f, -v));
+    if (dot(n, e) <= 0.0) n = g; else if (dot(n, g) < 0.5) g = n;
+    vec3 from = start(f, v);
+    vec3 t = normalize(abs(n.y) < 0.9 ? cross(n, vec3(0.0, 1.0, 0.0)) : cross(n, vec3(1.0, 0.0, 0.0))), b = cross(n, t);
+    float free = 0.0;
+    for (uint i = 0u; i < f.rays; i++) {
+        vec2 u = spread(uvec2(q), f.number * f.rays + i);
+        float r = sqrt(u.x), a = 6.2831853 * u.y;
+        vec3 way = t * (r * cos(a)) + b * (r * sin(a)) + n * sqrt(max(1.0 - u.x, 0.0));
+        float up = dot(way, g);
+        if (up < 0.0) way -= 2.0 * up * g; // (under the surface: the same as far above it)
+        free += blocked(f, from, way, 0.0, f.reach) ? 0.0 : 1.0;
+    }
+    float l = length(v), off = 0.02 + 3e-3 * l;
+    imageStore(stores[j.to], q, vec4(free / float(f.rays), blocked(f, eye(f), to_world(f, v) / l, l - off, l + off) ? 1.0 : 0.0, 0.0, 0.0));
+}

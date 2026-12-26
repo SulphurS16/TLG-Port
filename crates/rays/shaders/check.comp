@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "trace.glsl"
+// Whether the triangles lie where the picture shows them, for development: white where a ray from the eye meets them at the
+// picture's depth, black where something is in front of it, grey where it goes on behind it.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Job {
+    Frame f;
+    uint to;
+    uint every;
+} j;
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy), p = q * int(j.every);
+    if (any(greaterThanEqual(p, ivec2(j.f.size)))) return;
+    Frame f = j.f;
+    float d = depth_at(f, p);
+    vec3 v = view_of(f, vec2(p), far_of(f, d));
+    float l = length(v), off = 0.02 + 3e-3 * l;
+    vec3 way = to_world(f, v) / l;
+    float c = 1.0;
+    if (!nothing(f, d)) c = blocked(f, eye(f), way, 0.05, l - off) ? 0.0 : blocked(f, eye(f), way, l - off, l + off) ? 1.0 : 0.5;
+    imageStore(stores[j.to], q, vec4(c, 1.0, 0.0, 0.0));
+}

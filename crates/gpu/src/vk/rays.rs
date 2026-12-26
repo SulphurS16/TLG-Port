@@ -18,6 +18,8 @@ pub struct Triangles {
     pub triangles: u32,
     /// Nothing shines through: rays don't ask their program about them.
     pub opaque: bool,
+    /// Three rows of four numbers that put them where they are (at a multiple of 16); 0: they are there already.
+    pub rows: u64,
 }
 
 pub struct Tree {
@@ -75,7 +77,8 @@ fn geometry(t: &Triangles) -> vk::AccelerationStructureGeometryKHR<'static> {
         .vertex_stride(t.stride as u64)
         .max_vertex(t.most)
         .index_type(if t.indices == 0 { vk::IndexType::NONE_KHR } else if t.wide { vk::IndexType::UINT32 } else { vk::IndexType::UINT16 })
-        .index_data(vk::DeviceOrHostAddressConstKHR { device_address: t.indices });
+        .index_data(vk::DeviceOrHostAddressConstKHR { device_address: t.indices })
+        .transform_data(vk::DeviceOrHostAddressConstKHR { device_address: t.rows });
     // (Each triangle at most once to the program: what shines through is counted.)
     let f = if t.opaque { vk::GeometryFlagsKHR::OPAQUE } else { vk::GeometryFlagsKHR::NO_DUPLICATE_ANY_HIT_INVOCATION };
     vk::AccelerationStructureGeometryKHR::default().geometry_type(vk::GeometryTypeKHR::TRIANGLES).geometry(vk::AccelerationStructureGeometryDataKHR { triangles: data }).flags(f)

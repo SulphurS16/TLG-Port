@@ -1,0 +1,29 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "trace.glsl"
+// Whether the sun or the moon reaches each point: one ray toward a place on it, another one each picture. Beside it how wide the half-shadow is of what is in its way, in pixels.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Job {
+    Frame f;
+    uint to;
+} j;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, ivec2(j.f.size)))) return;
+    Frame f = j.f;
+    float d = depth_at(f, p), z = far_of(f, d);
+    vec3 v = view_of(f, vec2(p), z);
+    if (nothing(f, d) || length(v) > f.c.light.w) {
+        imageStore(stores[j.to], p, vec4(1.0, 0.0, 0.0, 0.0));
+        return;
+    }
+    vec3 l = f.c.light.xyz, from = start(f, v);
+    vec2 u = spread(uvec2(p), f.number);
+    float r = sqrt(u.x) * f.width, a = 6.2831853 * u.y;
+    vec3 t = normalize(abs(l.y) < 0.9 ? cross(l, vec3(0.0, 1.0, 0.0)) : cross(l, vec3(1.0, 0.0, 0.0))), b = cross(l, t);
+    vec3 way = normalize(l + t * (r * cos(a)) + b * (r * sin(a)));
+    float t2 = hit(f, from, way, f.far);
+    // (A pixel's width there: the picture's, by its lens.)
+    imageStore(stores[j.to], p, t2 >= 0.0 ? vec4(0.0, 2.0 * f.width * t2 / (2.0 * abs(f.c.lens.y) * v.z / float(f.size.y)), 0.0, 0.0) : vec4(1.0, 0.0, 0.0, 0.0));
+}

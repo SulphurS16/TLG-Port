@@ -127,8 +127,8 @@ pub const DEFS: &[Def] = &[
     d(Graphics, "texture_filtering", "Texture Filtering", "Keeps textures sharp at an angle.", Choice(&[("2x", "2x"), ("4x", "4x (PS4)"), ("8x", "8x"), ("16x", "16x")]), "4x"),
     d(Graphics, "detail_distance", "Detail Distance", "How far away models keep their detail.", Number(DETAILS, 50, 400), "100"),
     d(Graphics, "ambient_occlusion", "Ambient Occlusion", "Soft shading in corners.", Choice(&[("off", "Off"), ("half", "Half Resolution"), ("full", "Full Resolution")]), "half"),
-    d(Graphics, "ray_traced_ao", "Ray-Traced AO", "Truer shading in corners. Half Resolution is faster.", Choice(&[("off", "Off"), ("half", "Half Resolution"), ("on", "Full Resolution")]), "off").later(),
-    d(Graphics, "ray_traced_shadows", "Ray-Traced Shadows", "Truer shadows of the sun.", Toggle, "off").later(),
+    d(Graphics, "ray_traced_ao", "Ray-Traced AO", "Truer shading in corners. Half Resolution is faster.", Choice(&[("off", "Off"), ("half", "Half Resolution"), ("on", "Full Resolution")]), "off"),
+    d(Graphics, "ray_traced_shadows", "Ray-Traced Shadows", "Truer shadows of the sun.", Toggle, "off"),
     d(Graphics, "field_of_view", "Field of View", "How much you see at once.", Number(&[("0", "Default")], -10, 40), "0"),
     d(Graphics, "camera_distance", "Camera Distance", "How far the camera stays behind the boy.", Number(&[("100", "Default")], 60, 200), "100"),
 
