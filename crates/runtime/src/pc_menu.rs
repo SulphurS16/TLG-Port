@@ -169,6 +169,10 @@ pub fn mouse(dx: i64, dy: i64, buttons: u32, wheel: i32) -> bool {
 pub fn take_mouse_presses() -> u32 {
     std::mem::take(&mut NAV.lock().mpressed)
 }
+/// How far the wheel was turned since the last look (up: more than 0).
+pub fn take_wheel() -> i32 {
+    std::mem::take(&mut NAV.lock().wheel)
+}
 
 /// A script request (`GaPrint(MARKER, cmd, ...)`): the answers.
 pub fn call(args: &[String]) -> Vec<String> {
@@ -238,6 +242,7 @@ pub fn call(args: &[String]) -> Vec<String> {
         },
         // input -> pressed buttons, held buttons, stick x y, pointer x y, moved, mouse pressed, mouse held, wheel
         "input" => {
+            let chooses = crate::pc_settings::chooses();
             let mut n = NAV.lock();
             let held = if n.held == u32::MAX { 0 } else { n.held };
             let out = vec![
@@ -252,7 +257,11 @@ pub fn call(args: &[String]) -> Vec<String> {
                 n.mbuttons.to_string(),
                 n.wheel.to_string(),
             ];
-            (n.pressed, n.mpressed, n.wheel, n.moved) = (0, 0, 0, false);
+            (n.pressed, n.moved) = (0, false);
+            // (While a key or button is being chosen they are the choice's, `pc_settings::bind_poll`.)
+            if !chooses {
+                (n.mpressed, n.wheel) = (0, 0);
+            }
             out
         }
         "log" => {

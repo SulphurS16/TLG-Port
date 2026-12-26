@@ -178,6 +178,9 @@ fn buttons_named(l: &[u8]) -> String {
 
 /// A key or mouse button being chosen: for which row (`bind:<name>`), and the keys held when the choice began.
 static CAPTURE: Mutex<Option<(String, [bool; 256])>> = Mutex::new(None);
+pub fn chooses() -> bool {
+    CAPTURE.lock().is_some()
+}
 
 /// Starts choosing a control's key (`bind:<name>`): "ok" and what the page says meanwhile.
 pub fn bind_start(key: &str) -> Vec<String> {
@@ -195,6 +198,7 @@ pub fn bind_start(key: &str) -> Vec<String> {
     };
     let held = std::array::from_fn(|k| crate::window::key_down(k as u8));
     crate::pc_menu::take_mouse_presses();
+    crate::pc_menu::take_wheel();
     *CAPTURE.lock() = Some((name.to_string(), held));
     vec!["ok".into(), tr(&format!("Press the new key for {}. Backspace clears it, Escape keeps it.", tr(label)))]
 }
@@ -235,7 +239,7 @@ pub fn bind_poll() -> String {
     let down = |k: usize| crate::window::key_down(k as u8);
     // (A key newly down; Shift, Ctrl and Alt by their left/right codes.)
     let key = (8..256usize).find(|&k| !matches!(k, 0x10 | 0x11 | 0x12) && down(k) && !held[k]);
-    let mouse = crate::pc_menu::take_mouse_presses();
+    let (mouse, wheel) = (crate::pc_menu::take_mouse_presses(), crate::pc_menu::take_wheel());
     let input = match key {
         Some(0x1B) => {
             *cap = None;
@@ -243,8 +247,8 @@ pub fn bind_poll() -> String {
         }
         Some(0x08) => None,
         Some(k) => Some(Input::Key(k as u8)),
-        None if mouse & 1 != 0 => Some(Input::Mouse(0)),
-        None if mouse & 2 != 0 => Some(Input::Mouse(1)),
+        None if mouse != 0 => Some(Input::Mouse(mouse.trailing_zeros() as u8)),
+        None if wheel != 0 => Some(if wheel > 0 { Input::WheelUp } else { Input::WheelDown }),
         None => return "wait".into(),
     };
     let name = name.clone();

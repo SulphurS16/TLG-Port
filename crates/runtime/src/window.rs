@@ -224,7 +224,7 @@ pub fn inject_click(mask: u32, ms: u64) {
     });
 }
 
-/// The mouse buttons a PC settings page has seen held (bit 0 left, 1 right).
+/// The mouse buttons a PC settings page has seen held (bit 0 left, 1 right, the others for the page that binds them).
 static PC_BUTTONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Mouse input is live: captured, or injected motion pending.
@@ -358,7 +358,7 @@ unsafe fn raw_input(lp: LPARAM) {
     if crate::pc_menu::is_open() {
         let (dx, dy) = if m.usFlags & 1 == 0 { (m.lLastX as i64, m.lLastY as i64) } else { (0, 0) };
         let mut held = PC_BUTTONS.load(Ordering::Relaxed);
-        for b in 0..2 {
+        for b in 0..5 {
             if flags & (1 << (2 * b)) != 0 {
                 held |= 1 << b;
             }
