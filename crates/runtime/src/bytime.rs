@@ -86,6 +86,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["track", seconds, name, of] => crate::track::start(n(seconds)?, name, Some(of))?,
         ["who"] => crate::track::who(),
         ["ticks", how] => crate::steps::command(how)?,
+        ["ticks", a, b] => crate::steps::command(&format!("{a} {b}"))?,
         ["shares", how] => crate::shares::command(how)?,
         ["rests", how @ ..] => crate::native::resting::command(how)?,
         ["steps", low, high] => search(n(low)? as u32, n(high)? as u32),

@@ -5,11 +5,14 @@
 //! console that is right: 12 ticks a frame. At other rates the ticks come uneven (1, 2, 1, 2 at 240 frames a second), and everything on the screen
 //! moves in jerks, however even the frames are.
 //!
-//! Here the step is what the last frames took on average (`Even`), and the physics takes any length: as many steps of the solver as there are whole
-//! ticks nearest to it, each as long as it has to be, up to 1/60 s in one pass. A frame of 1/60 s does exactly what the console does twice in its
-//! frame, one of 1/30 s exactly what the console does.
+//! Here the step is what the last frames took on average (`Even`), and the physics takes any length: about as many steps of the solver as there are ticks in it, each as long as it has to be, up to
+//! 1/60 s in one pass. A frame of 1/60 s does exactly what the console does twice in its frame, one of 1/30 s exactly what the console does.
 //!
-//! Control command: `pretend ticks whole|any` (`whole`: the game's rounding, with what it leaves out carried over, as the port had it up to 0.8.3).
+//! The solver itself goes by its steps, not by time: how stiff a joint is, how much of what slides is held back. So there are as many of them a second as on the console, 360 (at 240 frames a second one
+//! and two in turns, above 360 one a frame), and what each takes back goes by how long it is (`shares`). Without that the boy on a chain swung a third too far at 240 and more than twice as far at 480.
+//!
+//! Control commands: `pretend ticks whole|any` (`whole`: the game's rounding, with what it leaves out carried over, as the port had it up to 0.8.3), `pretend ticks solver ours|own` (`own`: the nearest
+//! number of steps, each taking back what one of the console's does).
 
 use crate::patch::Patcher;
 use parking_lot::Mutex;
@@ -89,6 +92,11 @@ static WHOLE: AtomicBool = AtomicBool::new(false);
 static LEFT: AtomicU32 = AtomicU32::new(0);
 
 pub fn command(s: &str) -> Result<(), String> {
+    if let Some(w) = s.strip_prefix("solver ") {
+        SOLVER_OWN.store(match w { "ours" => false, "own" => true, _ => return Err("pretend ticks solver ours|own".into()) }, Relaxed);
+        crate::info!("the physics' solver: {w}");
+        return Ok(());
+    }
     WHOLE.store(match s { "whole" => true, "any" => false, _ => return Err("pretend ticks whole|any".into()) }, Relaxed);
     LEFT.store(0, Relaxed);
     crate::info!("the game's step: {}", if WHOLE.load(Relaxed) { "whole ticks of 1/360 s" } else { "any length" });
@@ -160,15 +168,55 @@ fn passes(step: f32) -> (u32, u32, f32) {
         let first = (n * 0.5).round();
         return (first as u32, (n - first) as u32, 1.0 / 360.0);
     }
-    let n = ticks.round().max(1.0);
+    let n = if SOLVER_OWN.load(Relaxed) { ticks.round().max(1.0) } else { in_turns(ticks) };
     // (Up to 1/60 s one pass, as long as one of the console's two.)
     let first = if step <= 1.02 / 60.0 { n } else { (n * 0.5).round() };
     (first as u32, (n - first) as u32, step / n)
 }
 
+/// How many steps of the solver a frame of so many ticks has: whole ones, but as many over several frames as there are ticks in them.
+fn in_turns(ticks: f32) -> f32 {
+    /// Steps still owed; less than none: taken ahead.
+    static OWED: AtomicU32 = AtomicU32::new(0);
+    let owed = f32::from_bits(OWED.load(Relaxed)) + ticks;
+    // (The little more: halves that are a hair short go up all the same.)
+    let n = (owed + 1e-3).round().max(1.0);
+    OWED.store((owed - n).clamp(-0.5, 0.5).to_bits(), Relaxed);
+    n
+}
+
+/// `pretend ticks solver own`.
+static SOLVER_OWN: AtomicBool = AtomicBool::new(false);
+/// What the solver takes back in one of its steps: the share of a joint's error, and of what a contact slid (`hknpSolverInfo`, at +0x390 of the library's world). One step of the console's is 1/360 s long.
+const TAKES: [f32; 2] = [0.6, 0.3];
+/// Where they stand, each of them itself and what one is divided by it.
+const SOLVER: u64 = 0x390;
+
+/// The solver takes steps of `length` seconds from here on.
+///
+/// # Safety
+/// `world` is the library's.
+unsafe fn shares(world: u64, length: f32) {
+    let k = if SOLVER_OWN.load(Relaxed) { 1.0 } else { length * 360.0 };
+    let [joint, slid] = TAKES.map(|t| if (k - 1.0).abs() < 1e-3 { t } else { 1.0 - (1.0 - t).powf(k) });
+    let put = |at: u64, v: f32| unsafe { *((world + SOLVER + at) as *mut f32) = v };
+    put(0, joint);
+    put(4, slid);
+    for i in 0..3 {
+        put(0xf0 + i * 4, joint);
+        put(0x100 + i * 4, 1.0 / joint);
+    }
+    put(0x130, 1.0 / joint);
+    put(0x134, joint);
+    put(0x138, 1.0 / slid);
+    put(0x13c, slid);
+}
+
 /// The first pass's steps in the lower half, all in the upper one.
-extern "sysv64" fn counted(step: f32) -> u64 {
+extern "sysv64" fn counted(step: f32, world: u64) -> u64 {
     let (first, second, length) = passes(step);
+    // SAFETY: the library's world, about to be stepped.
+    unsafe { shares(world, length) };
     crate::native::resting::passes(first as f32 * length, second as f32 * length);
     let a = LENGTH.load(Relaxed);
     if a != 0 {
@@ -198,6 +246,7 @@ pub fn patch(p: &mut Patcher) -> Result<(), String> {
     p.detour(COUNT_SITE, &COUNT_BYTES, |a, ins| {
         // (The game calls roundf right here: nothing but what a call keeps is in use, and the stack is as calls want it.)
         a.add_instruction(*ins)?;
+        a.mov(rdi, r13)?;
         a.mov(rax, counted as *const () as usize as u64)?;
         a.call(rax)?;
         a.mov(ebx, eax)?;
@@ -292,9 +341,16 @@ mod tests {
         assert_eq!((a, b), (6, 0));
         assert!((l - 1.0 / 360.0).abs() < 1e-7);
         for rate in [450.0f32, 250.0, 240.0, 165.0, 144.0, 100.0, 50.0, 40.0, 25.0, 20.0] {
-            let (a, b, l) = passes(1.0 / rate);
-            assert!(((a + b) as f32 * l * rate - 1.0).abs() < 1e-4, "{rate}");
-            assert!(l < 1.5 / 360.0, "{rate} {l}");
+            let mut n = 0;
+            for _ in 0..(rate * 10.0) as u32 {
+                let (a, b, l) = passes(1.0 / rate);
+                assert!(((a + b) as f32 * l * rate - 1.0).abs() < 1e-4, "{rate}");
+                assert!(l < 2.0 / 360.0, "{rate} {l}");
+                n += a + b;
+            }
+            // (One a frame at least.)
+            let want = 3600.0f32.max(rate * 10.0);
+            assert!((n as f32 - want).abs() <= 2.0, "{rate}: {n} in ten seconds");
         }
     }
 }

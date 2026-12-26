@@ -525,6 +525,21 @@ const PLACES: &[Place] = &[
     // Steps and stairs: how fast he is lifted. The slope his walk is laid along.
     Place(0x781f79, 0x0, After, All(&[(X(1), Takes)])),
     Place(0x8102ff, 0x0, After, All(&[(X(3), Keeps)])),
+    // The same slope while he carries something, and on what else gives way under him.
+    Place(0x7fc845, 0x0, After, All(&[(X(3), Keeps)])),
+    Place(0x833084, 0x0, After, All(&[(X(4), Keeps)])),
+    // On a chain: how his body comes to hang straight down from his hands, and to its place in the moment he takes hold.
+    Place(0x8077e7, 0x0, After, All(&[(X(0), Takes)])),
+    Place(0x8080ad, 0x0, After, All(&[(X(4), Takes)])),
+    // The first fifth of a second in his other states, where he is drawn to his new place by a growing share of the way left. (Most keep where he came from and need none of this.)
+    Place(0x7fa5c2, 0x0, After, All(&[(X(2), Takes)])),
+    Place(0x7fa606, 0x0, After, All(&[(X(0), Takes)])),
+    Place(0x7fad72, 0x0, After, All(&[(X(2), Takes)])),
+    Place(0x7fadb0, 0x0, After, All(&[(X(0), Takes)])),
+    Place(0x8130c6, 0x0, After, All(&[(X(3), Takes)])),
+    Place(0x82a890, 0x0, After, All(&[(X(0), Takes)])),
+    Place(0x82d732, 0x0, After, All(&[(X(0), Takes)])),
+    Place(0x838e23, 0x0, After, All(&[(X(1), Takes)])),
     // Falling: the way of a frame goes by the speed at its end, so the console's long frames fall further. The rest of that is added.
     Place(0x7f8442, 0x0, After, Own(|h, k| {
             let at = h.whole(14) + 0xf4;
