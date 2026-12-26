@@ -1,7 +1,8 @@
 //! Device memory in blocks, handed out in pieces: best fit in an ordered list of holes. (Tried on 2026-12-22 and left: the fullest block
 //! first, blocks of 64 MB, images drawn into apart from those only read: over a tour of the lamps the card held 5 % less on the mean and
 //! more at the most, with eight times as many slow block allocations.) What the system leaves this program of the card
-//! (`VK_EXT_memory_budget`) is kept to for textures: beyond 97 % of it they lie in the processor's memory. (From another port, `crates/gpu/src/vk/memory.rs`, 2026-12-24.)
+//! (`VK_EXT_memory_budget`) is kept to for textures: beyond 97 % of it they lie in the processor's memory. (From another port, `crates/gpu/src/vk/memory.rs`, 2026-12-24 and as of 5e3bc4f,
+//! 2026-12-26: blocks that rest, smaller ones in the PC's memory, no call into the driver while others wait.)
 
 use super::err;
 use crate::gpu_log;
@@ -11,6 +12,12 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
 const BLOCK: u64 = 128 << 20;
+/// The same in the PC's memory, where little is kept for long: what is on its way to the card, and what comes back from there. (With 128 MiB there as well 896 lay in the PC's memory for 241 in use, 128 of them for one small
+/// buffer that is read back; 2026-12-25.)
+const SMALL: u64 = 16 << 20;
+/// How long a block with nothing in it rests before the system gets it back: in the PC's memory, in the card's, in the part of the card's the processor writes directly. A call into the driver for one takes milliseconds, and
+/// until 2026-12-25 whoever needed memory waited meanwhile. (After other ports.)
+const REST: [std::time::Duration; 3] = [std::time::Duration::from_secs(20), std::time::Duration::from_secs(10), std::time::Duration::from_secs(3)];
 
 /// What a piece of memory is for. (Only ever printed.)
 #[allow(dead_code)]
@@ -93,6 +100,8 @@ struct Block {
     /// (offset, size), by offset.
     holes: Vec<(u64, u64)>,
     whole: bool,
+    /// Nothing has lain in it since then.
+    empty: Option<Instant>,
 }
 
 pub(crate) struct Allocator {
@@ -288,9 +297,19 @@ impl Allocator {
     fn alloc_from(&self, dev: &ash::Device, req: vk::MemoryRequirements, ty: u32, linear: bool, spill: bool) -> Result<Option<Memory>, String> {
         let align = req.alignment.max(1);
         let size = req.size.next_multiple_of(align.min(4096));
+        let block = if self.on_card(ty) { BLOCK } else { SMALL };
+        let big = size > block / 4;
         let mut blocks = self.blocks.lock();
-        let big = size > BLOCK / 4;
-        if !big {
+        if big {
+            // One of about that size that rests: the smallest.
+            let fits = |x: &Block| x.whole && x.empty.is_some() && x.ty == ty && x.linear == linear && x.size >= size && x.size - size <= size / 4;
+            if let Some((_, i)) = blocks.iter().enumerate().filter_map(|(i, x)| x.as_ref().filter(|x| fits(x)).map(|x| (x.size, i))).min() {
+                let x = blocks[i].as_mut().unwrap();
+                x.empty = None;
+                x.holes = if x.size > size { vec![(size, x.size - size)] } else { vec![] };
+                return Ok(Some(Memory { raw: x.raw, offset: 0, size, ptr: x.ptr, block: i as u32, card: self.on_card(ty) }));
+            }
+        } else {
             // The smallest hole that fits.
             let mut best: Option<(u64, usize, usize, u64)> = None;
             for (b, x) in blocks.iter().enumerate() {
@@ -307,6 +326,7 @@ impl Allocator {
             }
             if let Some((_, b, h, at)) = best {
                 let x = blocks[b].as_mut().unwrap();
+                x.empty = None;
                 let (o, n) = x.holes.remove(h);
                 let mut i = h;
                 if at > o {
@@ -323,9 +343,16 @@ impl Allocator {
         let mappable = t.property_flags.contains(vk::MemoryPropertyFlags::HOST_VISIBLE);
         let direct = mappable && t.property_flags.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL);
         let heap = self.props.memory_heaps[t.heap_index as usize].size;
-        let bytes = if big { size } else { BLOCK.min(heap / 16).max(size) };
+        let bytes = if big { size } else { block.min(heap / 16).max(size) };
+        let held = |blocks: &[Option<Block>]| blocks.iter().flatten().filter(|b| self.on_card(b.ty)).map(|b| b.size).sum::<u64>();
+        let mut now = held(&blocks);
+        // (From here on others go on with the blocks there are: what comes now asks the driver.)
+        drop(blocks);
         if self.card_limit != 0 && self.on_card(ty) {
-            let held: u64 = blocks.iter().flatten().filter(|b| self.on_card(b.ty)).map(|b| b.size).sum();
+            if now + bytes > self.card_limit && self.give_back(dev, t.heap_index) > 0 {
+                now = held(&self.blocks.lock());
+            }
+            let held = now;
             if held + bytes > self.card_limit {
                 if self.refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4 {
                     gpu_log!(0, "memory type {ty}: {} MiB refused: {} of the card's {} MiB held (GPU_CARD_MB)", bytes >> 20, held >> 20, self.card_limit >> 20);
@@ -335,10 +362,12 @@ impl Allocator {
         }
         // What the system leaves this program of the card's memory: beyond it, it would move pieces to and fro while drawing (a stall each
         // time); rather the next memory type that fits, as the card were full, for what may lie there.
+        let full = || self.heap_budget(t.heap_index).filter(|(budget, use_)| use_ + bytes > budget / 100 * 97);
         if spill
             && self.on_card(ty)
-            && let Some((budget, use_)) = self.heap_budget(t.heap_index)
-            && use_ + bytes > budget / 100 * 97
+            && full().is_some()
+            && (self.give_back(dev, t.heap_index) == 0 || full().is_some())
+            && let Some((budget, use_)) = full()
         {
             if self.refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4 {
                 gpu_log!(0, "memory type {ty}: {} MiB refused: {} of the {} MiB the system leaves in use", bytes >> 20, use_ >> 20, budget >> 20);
@@ -353,7 +382,7 @@ impl Allocator {
             if self.addresses {
                 info = info.push_next(&mut flags);
             }
-            let raw = match dev.allocate_memory(&info, None) {
+            let raw = match dev.allocate_memory(&info, None).or_else(|e| if self.give_back(dev, t.heap_index) > 0 { dev.allocate_memory(&info, None) } else { Err(e) }) {
                 Ok(m) => m,
                 Err(e) => {
                     gpu_log!(1, "memory type {ty}: {} MiB refused ({e})", bytes >> 20);
@@ -382,7 +411,8 @@ impl Allocator {
                 g.blocks.push((raw.as_raw(), a, bytes, ty, linear, None));
             }
             let holes = if bytes > size { vec![(size, bytes - size)] } else { vec![] };
-            let block = Block { raw, size: bytes, ptr, ty, linear, holes, whole: big };
+            let block = Block { raw, size: bytes, ptr, ty, linear, holes, whole: big, empty: None };
+            let mut blocks = self.blocks.lock();
             let i = match blocks.iter().position(|b| b.is_none()) {
                 Some(i) => {
                     blocks[i] = Some(block);
@@ -397,7 +427,7 @@ impl Allocator {
         }
     }
 
-    pub fn free(&self, dev: &ash::Device, m: Memory) {
+    pub fn free(&self, m: Memory) {
         if m.block == u32::MAX {
             return;
         }
@@ -412,10 +442,6 @@ impl Allocator {
             }
         }
         let mut blocks = self.blocks.lock();
-        let spare = {
-            let ty = blocks[m.block as usize].as_ref().unwrap().ty;
-            blocks.iter().flatten().filter(|b| b.ty == ty && !b.whole && b.holes == [(0, b.size)]).count()
-        };
         let b = blocks[m.block as usize].as_mut().unwrap();
         let i = b.holes.partition_point(|h| h.0 < m.offset);
         b.holes.insert(i, (m.offset, m.size));
@@ -427,18 +453,57 @@ impl Allocator {
             b.holes[i - 1].1 += b.holes[i].1;
             b.holes.remove(i);
         }
-        // An empty block goes back, but one of its kind is kept.
-        if b.holes == [(0, b.size)] && (b.whole || spare > 0) {
-            let t = self.props.memory_types[b.ty as usize].property_flags;
-            if t.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL | vk::MemoryPropertyFlags::HOST_VISIBLE) {
-                self.direct_used.fetch_sub(b.size, std::sync::atomic::Ordering::Relaxed);
-            }
-            if let Some(x) = self.diary.lock().blocks.iter_mut().rev().find(|x| x.0 == b.raw.as_raw() && x.5.is_none()) {
-                x.5 = Some(Instant::now());
-            }
-            // SAFETY: nothing lies in it.
-            unsafe { dev.free_memory(b.raw, None) };
-            blocks[m.block as usize] = None;
+        if b.holes == [(0, b.size)] {
+            b.empty = Some(Instant::now());
         }
+    }
+
+    /// Gives blocks back that have rested long enough (called again and again by the cleaner's thread, which nobody waits for). One of each kind always stays; where the card is nearly full none of its own rests at all.
+    pub fn tidy(&self, dev: &ash::Device) {
+        let tight = self.card_budget().is_some_and(|(budget, used)| used > budget / 100 * 80);
+        loop {
+            let gone = {
+                let mut blocks = self.blocks.lock();
+                let long = |x: &Block| {
+                    let card = self.on_card(x.ty);
+                    let direct = self.props.memory_types[x.ty as usize].property_flags.contains(vk::MemoryPropertyFlags::HOST_VISIBLE);
+                    let rest = if card && tight { std::time::Duration::ZERO } else { REST[if !card { 0 } else if direct { 2 } else { 1 }] };
+                    x.empty.is_some_and(|t| t.elapsed() >= rest)
+                };
+                let spare = |x: &Block| !x.whole && blocks.iter().flatten().filter(|y| (y.ty, y.linear) == (x.ty, x.linear) && !y.whole && y.empty.is_some()).count() < 2;
+                let found = blocks.iter().position(|b| b.as_ref().is_some_and(|x| long(x) && !spare(x)));
+                found.and_then(|i| blocks[i].take())
+            };
+            match gone {
+                Some(b) => self.drop_block(dev, b),
+                None => return,
+            }
+        }
+    }
+    /// Gives back every block of a heap that rests: there is no room for more. How many.
+    fn give_back(&self, dev: &ash::Device, heap: u32) -> usize {
+        let l: Vec<Block> = {
+            let mut blocks = self.blocks.lock();
+            let here = |x: &Block| x.empty.is_some() && self.props.memory_types[x.ty as usize].heap_index == heap;
+            blocks.iter_mut().filter(|b| b.as_ref().is_some_and(here)).filter_map(|b| b.take()).collect()
+        };
+        let n = l.len();
+        l.into_iter().for_each(|b| self.drop_block(dev, b));
+        if n > 0 {
+            // (What the system said before no longer holds.)
+            *self.budget_seen.lock() = None;
+        }
+        n
+    }
+    fn drop_block(&self, dev: &ash::Device, b: Block) {
+        let t = self.props.memory_types[b.ty as usize].property_flags;
+        if t.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL | vk::MemoryPropertyFlags::HOST_VISIBLE) {
+            self.direct_used.fetch_sub(b.size, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(x) = self.diary.lock().blocks.iter_mut().rev().find(|x| x.0 == b.raw.as_raw() && x.5.is_none()) {
+            x.5 = Some(Instant::now());
+        }
+        // SAFETY: nothing lies in it, and nobody finds it any more.
+        unsafe { dev.free_memory(b.raw, None) };
     }
 }

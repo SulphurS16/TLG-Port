@@ -169,6 +169,7 @@ fn passes(step: f32) -> (u32, u32, f32) {
 /// The first pass's steps in the lower half, all in the upper one.
 extern "sysv64" fn counted(step: f32) -> u64 {
     let (first, second, length) = passes(step);
+    crate::native::resting::passes(first as f32 * length, second as f32 * length);
     let a = LENGTH.load(Relaxed);
     if a != 0 {
         // SAFETY: our slots beside the game's program.
@@ -212,6 +213,9 @@ pub fn patch(p: &mut Patcher) -> Result<(), String> {
         a.jne(second)?;
         a.jmp(base + PAST_SECOND)?;
         a.set_label(&mut second)?;
+        // (Whether the second one counts for what is at rest.)
+        a.mov(rax, crate::native::resting::COUNTS.as_ptr() as u64)?;
+        a.shr(word_ptr(rax), 8)?;
         a.jmp(base + (SECOND_SITE + SECOND_BYTES.len()) as u64)
     })?;
     p.detour(ROUND_SITE, &ROUND_BYTES[..8], |a, _| {

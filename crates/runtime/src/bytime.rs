@@ -87,10 +87,11 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["who"] => crate::track::who(),
         ["ticks", how] => crate::steps::command(how)?,
         ["shares", how] => crate::shares::command(how)?,
+        ["rests", how @ ..] => crate::native::resting::command(how)?,
         ["steps", low, high] => search(n(low)? as u32, n(high)? as u32),
         ["jitter", l @ ..] if !l.is_empty() => pretend(&l.iter().map(|s| n(s)).collect::<Result<Vec<_>, _>>()?),
         [rate] => pretend(&[n(rate)?]),
-        _ => return Err("pretend <rate> | jitter <rate>... | play <file> | track <seconds> <name> | who | ticks whole|any | shares on|off|tell | steps <low> <high>".into()),
+        _ => return Err("pretend <rate> | jitter <rate>... | play <file> | track <seconds> <name> | who | ticks whole|any | shares on|off|tell | rests on|off | steps <low> <high>".into()),
     }
     Ok(())
 }

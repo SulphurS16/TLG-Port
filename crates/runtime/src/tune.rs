@@ -99,8 +99,10 @@ pub const REV_AB: usize = 17;
 pub const HRT_FAST: usize = 18;
 /// How many of the game's threads may wait awake at once for a moment before they sleep (`sync`; `TLG_SYNC_AWAKE`, -1: a third of what runs at once; 0: none).
 pub const SYNC_AWAKE: usize = 19;
+/// How many microseconds each of them does so at most (`TLG_SYNC_FOR`, 20).
+pub const SYNC_FOR: usize = 20;
 
-const TABLE: [(&str, &str, i64); 20] = [
+const TABLE: [(&str, &str, i64); 21] = [
     ("sema_wake", "TLG_SEMA_WAKE", 1),
     ("mutex_spins", "TLG_MUTEX_SPINS", 4000),
     ("kick_wait", "TLG_KICK_WAIT", 100),
@@ -121,6 +123,7 @@ const TABLE: [(&str, &str, i64); 20] = [
     ("rev_ab", "TLG_REV_AB", 0),
     ("hrt_fast", "TLG_HRT_FAST", 1),
     ("sync_awake", "TLG_SYNC_AWAKE", -1),
+    ("sync_for", "TLG_SYNC_FOR", 20),
 ];
 const UNSET: i64 = i64::MIN;
 static VALUES: [AtomicI64; TABLE.len()] = [const { AtomicI64::new(UNSET) }; TABLE.len()];
@@ -149,14 +152,15 @@ pub fn set(name: &str, value: &str) -> Result<(), String> {
     let i = TABLE.iter().position(|t| t.0 == name).ok_or_else(|| format!("unknown tunable '{name}' (known: {})", TABLE.map(|t| t.0).join(", ")))?;
     let v: i64 = value.parse().map_err(|_| format!("tune {name}: '{value}' is not an integer"))?;
     VALUES[i].store(v, Ordering::Relaxed);
-    if i == SYNC_AWAKE {
+    if i == SYNC_AWAKE || i == SYNC_FOR {
         awake();
     }
     Ok(())
 }
 
-/// Tells `sync` how many threads may wait awake.
+/// Tells `sync` how many threads may wait awake, and for how long.
 pub fn awake() {
     let n = get(SYNC_AWAKE);
     sync::few_awake(if n < 0 { (cores::count() as u32 / 3).max(1) } else { n as u32 });
+    sync::awake_for(get(SYNC_FOR).clamp(0, 1000) as u32);
 }

@@ -9,7 +9,7 @@
 //! submissions: with that another port lost the card while an area loaded.
 
 use parking_lot::Mutex;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 /// A recording that isn't handed over for this long holds nothing back any more.
@@ -21,10 +21,9 @@ pub type Counts = [u64; 2];
 pub struct Rest<G>(Mutex<Inner<G>>);
 
 struct Inner<G> {
-    /// Recordings begun, counted; those neither handed over nor thrown away; the oldest of them, and since when it is.
+    /// Recordings begun, counted; those neither handed over nor thrown away, and since when each is there.
     begun: u64,
-    open: BTreeSet<u64>,
-    oldest: Option<(u64, Instant)>,
+    open: BTreeMap<u64, Instant>,
     /// Dropped while some of the first so many recordings were open.
     waits: VecDeque<(u64, G)>,
     /// All of those are handed over: it goes once the device is done with these submissions.
@@ -40,7 +39,7 @@ pub struct Due<G> {
 
 impl<G> Default for Rest<G> {
     fn default() -> Rest<G> {
-        Rest(Mutex::new(Inner { begun: 0, open: BTreeSet::new(), oldest: None, waits: VecDeque::new(), goes: VecDeque::new() }))
+        Rest(Mutex::new(Inner { begun: 0, open: BTreeMap::new(), waits: VecDeque::new(), goes: VecDeque::new() }))
     }
 }
 
@@ -50,7 +49,7 @@ impl<G> Rest<G> {
         let mut i = self.0.lock();
         i.begun += 1;
         let n = i.begun;
-        i.open.insert(n);
+        i.open.insert(n, Instant::now());
         n
     }
 
@@ -79,19 +78,16 @@ impl<G> Rest<G> {
     pub fn due(&self, submitted: impl Fn() -> Counts, finished: Counts, now: Instant) -> Due<G> {
         let mut guard = self.0.lock();
         let i = &mut *guard;
+        // (All that are too old at once. One after the other, half a minute each, forty of them held everything back for twenty minutes in another port.)
         let mut lost = None;
-        let mut first = i.open.first().copied();
-        match (first, i.oldest) {
-            (Some(n), Some((o, since))) if n == o => {
-                if !i.waits.is_empty() && now.duration_since(since) > LOST {
-                    i.open.remove(&n);
-                    lost = Some(n);
-                    first = i.open.first().copied();
-                    i.oldest = first.map(|n| (n, now));
-                }
-            }
-            (n, _) => i.oldest = n.map(|n| (n, now)),
+        while !i.waits.is_empty()
+            && let Some((&n, &since)) = i.open.first_key_value()
+            && now.duration_since(since) > LOST
+        {
+            i.open.remove(&n);
+            lost = Some(n);
         }
+        let first = i.open.first_key_value().map(|x| *x.0);
         // (Read behind `open`: what isn't there any more has its number by now.)
         let sent = submitted();
         while i.waits.front().is_some_and(|w| first.is_none_or(|n| w.0 < n)) {
@@ -141,6 +137,7 @@ mod tests {
     fn a_forgotten_recording_is_given_up() {
         let r: Rest<u32> = Rest::default();
         let now = Instant::now();
+        r.begin();
         let n = r.begin();
         r.put(1);
         assert!(r.due(|| [0, 0], [0, 0], now).over.is_empty());

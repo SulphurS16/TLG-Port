@@ -32,8 +32,17 @@ fn me() -> u32 {
 // ---------------------------------------------------------------------------
 // Waiting awake
 
-/// The longest a thread waits awake.
-const AWAKE: Duration = Duration::from_micros(40);
+/// The longest a thread waits awake, in microseconds. (40 until 2026-12-26. another port measured 20 to cost no frames and to save 3 to 4 % of all it uses of the processor, 10 and less to cost frames.)
+const AWAKE: u32 = 20;
+/// Where waits took longer than this lately, nobody waits awake.
+const PATIENT: u32 = 160;
+static AWAKE_FOR: AtomicU32 = AtomicU32::new(AWAKE);
+/// (To compare.)
+pub fn awake_for(us: u32) {
+    AWAKE_FOR.store(us, Relaxed);
+}
+/// How often and for how long threads waited awake (in nanoseconds), where it didn't come and where it did.
+pub static WAITED_AWAKE: [[AtomicU64; 2]; 2] = [const { [const { AtomicU64::new(0) }; 2] }; 2];
 /// Waits longer than this count as this long.
 const LONG: u32 = 400;
 
@@ -67,14 +76,16 @@ impl Patience {
     }
     /// Waits for `there` awake, for as long as that pays. True: it came.
     pub fn awake(&self, mut there: impl FnMut() -> bool) -> bool {
-        if self.0.load(Relaxed) > 4 * AWAKE.as_micros() as u32 {
+        let most = AWAKE_FOR.load(Relaxed);
+        if most == 0 || self.0.load(Relaxed) > PATIENT {
             return false;
         }
         if WAKEFUL.fetch_add(1, Relaxed) >= most_awake() {
             WAKEFUL.fetch_sub(1, Relaxed);
             return false;
         }
-        let end = Instant::now() + AWAKE;
+        let began = Instant::now();
+        let end = began + Duration::from_micros(most as u64);
         let came = 'wait: loop {
             for _ in 0..16 {
                 if there() {
@@ -87,6 +98,8 @@ impl Patience {
             }
         };
         WAKEFUL.fetch_sub(1, Relaxed);
+        WAITED_AWAKE[came as usize][0].fetch_add(1, Relaxed);
+        WAITED_AWAKE[came as usize][1].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
         came
     }
     pub fn took(&self, t: Duration) {

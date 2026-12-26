@@ -798,6 +798,7 @@ impl Gpu {
     /// The cleaner, a thread of its own: both freeing things and making a recording ready to be used again can take longer than
     /// the threads that draw have.
     fn cleaner(&'static self) {
+        let mut tidied = std::time::Instant::now();
         loop {
             {
                 let mut g = self.clean.0.lock();
@@ -807,6 +808,10 @@ impl Gpu {
             }
             self.make_ready();
             self.free_garbage();
+            if tidied.elapsed().as_millis() >= 500 {
+                tidied = std::time::Instant::now();
+                self.memory.tidy(&self.dev);
+            }
         }
     }
 
@@ -822,7 +827,7 @@ impl Gpu {
                 match g {
                     Garbage::Image(i, m) => {
                         self.dev.destroy_image(i, None);
-                        self.memory.free(&self.dev, m);
+                        self.memory.free(m);
                     }
                     Garbage::View(v, sampled, storage) => {
                         self.table.free(sampled, storage);
@@ -832,7 +837,7 @@ impl Gpu {
                         self.fault.freed(address);
                         self.table.free_buffer(index);
                         self.dev.destroy_buffer(b, None);
-                        self.memory.free(&self.dev, m);
+                        self.memory.free(m);
                     }
                     Garbage::Texels(v, read, write) => {
                         self.table.free_texels(read, write);

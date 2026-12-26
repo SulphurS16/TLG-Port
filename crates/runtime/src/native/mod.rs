@@ -20,9 +20,11 @@ mod known;
 pub mod layer;
 pub mod leaves;
 pub mod look;
+mod makers;
 mod newborn;
 pub mod patch;
 pub mod pixels;
+pub mod resting;
 mod room;
 pub mod screen;
 mod showing;
@@ -195,7 +197,10 @@ pub fn start() -> Result<(), String> {
 /// Puts our functions in place of the game's, as its code is loaded.
 pub fn install(p: &mut crate::patch::Patcher) {
     let watched = if heap::on() { heap::table() } else { Vec::new() };
-    match patch::install(p, &[layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), watched]) {
+    if let Err(e) = makers::patch(p) {
+        log(1, &format!("makers are run as the engine has it: {e}"));
+    }
+    match patch::install(p, &[layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
         Ok(n) => {
             log(0, &format!("{n} functions of the game's graphics layer taken over"));
             // (`TLG_JOBS=own`: the threads for jobs as they were, to compare with.)

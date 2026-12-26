@@ -151,7 +151,7 @@ pub fn apply(p: &mut Patcher, name: &str) {
     crate::sizes::RENDER_SIZE.store((w as u64) << 32 | h as u64, Ordering::Relaxed);
     match patch_render_size(p, w, h) {
         Ok(heap) => {
-            let more = heap.map_or(String::new(), |s| format!("; graphics heap {} MB (+{} MB; the PS4 Pro's {} MB)", s >> 20, (s - HEAP_BASE) >> 20, HEAP_PRO >> 20));
+            let more = heap.map_or(String::new(), |s| format!("; graphics heap {} MB (the PS4's {} MB)", s >> 20, HEAP_BASE >> 20));
             crate::info!("render resolution: {w}x{h} (the game's display mode, {name}+{MODE_TABLE:#x}){more}");
         }
         Err(e) => crate::warn!("render resolution: {name}: {e}; the game renders 1920x1080"),
@@ -219,28 +219,10 @@ const HEAP_SITES: [(usize, [u8; 4]); 5] = [
 const HEAP_NEO_LEA: usize = 0xdd3a8c;
 const HEAP_NEO_LEA_BYTES: [u8; 7] = [0x4D, 0x8D, 0xAF, 0x00, 0x00, 0x00, 0x20];
 const HEAP_BASE: u64 = 0xb000_0000;
-const HEAP_PRO: u64 = 0xd000_0000;
-/// The largest heap given (4,032 MB, what 3840x2160 needs; the Pro's size
-/// already exceeds a signed 32-bit size, so the game's arithmetic takes
-/// sizes below 4 GiB).
-const HEAP_MAX: u64 = 0xfc00_0000;
-/// Graphics-heap bytes the game's render targets take per pixel of its
-/// render size: at boot 466 MB at 1920x1080 and 1,138 MB at 3840x2160
-/// (runs 20261015-162327, 20261106-114511), ~108 bytes per pixel.
-const TARGET_BYTES_PER_PIXEL: u64 = 108;
-
-/// The heap for a display mode of `pixels`: the PS4 Pro's size plus the
-/// render targets' growth above 1080p, so the game keeps the headroom a
-/// 1080p Pro has. At 3840x2160 the Pro's own size left less than the base
-/// PS4 had at 1080p: 91% of it in use after loading the Canyon's start
-/// from a save (run 20261106-114931); played out of the cave, with the
-/// cave still loaded, a texture's creation failed and the game crashed on
-/// its own error path (GitHub issue #10: launch_tricom+0x20654b in
-/// JsCreateTextureFromFile, the texture pointer null + 0x70).
-fn heap_size(pixels: u64) -> u64 {
-    let more = pixels.saturating_sub(1920 * 1080) * TARGET_BYTES_PER_PIXEL;
-    (HEAP_PRO + more.div_ceil(64 << 20) * (64 << 20)).min(HEAP_MAX)
-}
+/// The game's own memory for the card, for every size of the picture: 4,032 MB, the most its arithmetic takes (sizes below 4 GiB). The PS4 gives it 2,816 and the Pro 3,328. That ran out where
+/// two areas are there at once: in the ending's last cutscene (GitHub issue #7), on the way out of the cave at 4K (#10), and here whenever the boy is moved through areas faster than the game lets
+/// go of them. The game then waits ten seconds and ends (0x1476321). What it doesn't use takes no memory.
+const HEAP: u64 = 0xfc00_0000;
 
 /// The Shadows setting's shadow map size (the game's `_rcfg.shadowMapSize`:
 /// one 32-bit depth map, 2048 on the PS4). 0.8.0's Ultra (8192, a 256 MB
@@ -258,26 +240,12 @@ pub fn shadow_map_size(setting: &str) -> u32 {
     }
 }
 
-/// The graphics heap a shadow map of `size` needs beyond the PS4's (in
-/// 64 MB steps): +64 MB for 4096.
-fn shadow_heap(size: u32) -> u64 {
-    let (s, base) = (size as u64, 2048u64);
-    if s <= base { 0 } else { ((s * s - base * base) * 4).div_ceil(64 << 20) * (64 << 20) }
-}
-
 /// The shadow map size for this run, decided at start with the graphics
 /// heap (`patch_render_size`; 0: the game's own). A changed setting waits
 /// for the next start: the map is resized at the title, while the heap is
 /// still nearly empty - resized in play the game may find no block that
 /// large any more (GitHub issue #12).
 pub static SHADOW_MAP: AtomicU32 = AtomicU32::new(0);
-
-/// The graphics heap with room for a shadow map of `size` beside a heap of
-/// `heap` bytes, up to the largest heap (at 3840x2160 the heap is at its
-/// largest already: High's map then takes 48 MB of the game's headroom).
-fn heap_with_shadows(heap: u64, size: u32) -> u64 {
-    (heap + shadow_heap(size)).min(HEAP_MAX.max(heap))
-}
 
 /// The cameras' projection (eboot 0xde04fd: the perspective path of the
 /// camera's matrix update, every view's): m00 = 1 / tan(fov / 2) - the
@@ -383,7 +351,7 @@ fn patch_view_shape(p: &mut Patcher, w: u32, h: u32) -> Result<(f32, f32), Strin
 /// cutscene, loads it over the area before (Gomalloc "Garlic: Out of
 /// Memory", "vram allocation failed! wait for 10 secs...", then a crash in
 /// its loader at launch_tricom+0x1476321; GitHub issue #7: all 2816 MB in
-/// use); above 1080p it grows with the render targets (`heap_size`).
+/// use). It gets the largest there is (`HEAP`).
 /// Returns the heap's size in bytes when it grew (`TLG_PRO_HEAP=0` keeps
 /// the base size).
 fn patch_render_size(p: &mut Patcher, w: u32, h: u32) -> Result<Option<u64>, String> {
@@ -425,19 +393,13 @@ fn patch_render_size(p: &mut Patcher, w: u32, h: u32) -> Result<Option<u64>, Str
     for (off, _) in HEAP_SITES {
         p.image[off..off + 4].copy_from_slice(&[0x0F, 0x1F, 0x40, 0x00]); // nop: the Neo size stays
     }
-    let px = |b: [u8; 4]| u32::from_le_bytes(b) as u64 & 0xffff;
-    let pixels = (px(r) * (u32::from_le_bytes(r) as u64 >> 16)).max(px(v) * (u32::from_le_bytes(v) as u64 >> 16));
-    let size = heap_size(pixels);
-    // (The Shadows setting's map, with the heap it needs on top.)
     SHADOW_MAP.store(wanted, Ordering::Relaxed);
-    let with = heap_with_shadows(size, wanted);
     if wanted != 2048 {
-        crate::info!("shadows: {wanted}x{wanted} shadow map (the PS4's 2048x2048){}", if with > size { format!(", graphics heap +{} MB for it", (with - size) >> 20) } else { String::new() });
+        crate::info!("shadows: {wanted}x{wanted} shadow map (the PS4's 2048x2048)");
     }
-    let size = with;
-    p.image[HEAP_NEO_LEA + 3..HEAP_NEO_LEA + 7].copy_from_slice(&((size - HEAP_BASE) as u32).to_le_bytes());
-    crate::mem::add_dmem(size - HEAP_BASE);
-    Ok(Some(size))
+    p.image[HEAP_NEO_LEA + 3..HEAP_NEO_LEA + 7].copy_from_slice(&((HEAP - HEAP_BASE) as u32).to_le_bytes());
+    crate::mem::add_dmem(HEAP - HEAP_BASE);
+    Ok(Some(HEAP))
 }
 
 /// Mouse-look data next to the module: pending pitch and yaw change
@@ -1275,29 +1237,8 @@ mod tests {
     #[test]
     fn shadow_maps_and_the_heap() {
         assert_eq!((shadow_map_size("low"), shadow_map_size("ps4"), shadow_map_size("high"), shadow_map_size("ultra")), (1024, 2048, 4096, 4096));
-        assert_eq!(shadow_heap(1024), 0);
-        assert_eq!(shadow_heap(2048), 0);
-        assert_eq!(shadow_heap(4096), 64 << 20);
-        // 1080p and 1440p: +64 MB for High's map.
-        assert_eq!(heap_with_shadows(heap_size(1920 * 1080), 4096), HEAP_PRO + (64 << 20));
-        assert_eq!(heap_with_shadows(heap_size(2560 * 1440), 4096), heap_size(2560 * 1440) + (64 << 20));
-        // 3840x2160: the heap is at its largest already.
-        assert_eq!(heap_with_shadows(heap_size(3840 * 2160), 4096), HEAP_MAX);
-        assert_eq!(heap_with_shadows(heap_size(1920 * 1080), 2048), HEAP_PRO);
-    }
-
-    #[test]
-    fn heap_grows_with_the_render_size() {
-        assert_eq!(heap_size(1280 * 720), HEAP_PRO);
-        assert_eq!(heap_size(1920 * 1080), HEAP_PRO);
-        // 2560x1440: +175 MB of targets, in 64 MB steps.
-        assert_eq!(heap_size(2560 * 1440), HEAP_PRO + (192 << 20));
-        // 3840x2160: +641 MiB -> +704 MiB, the cap.
-        assert_eq!(heap_size(3840 * 2160), HEAP_PRO + (704 << 20));
-        assert_eq!(heap_size(3840 * 2160), HEAP_MAX);
-        assert_eq!(heap_size(7680 * 4320), HEAP_MAX);
-        // The Neo displacement stays a positive 32-bit value.
-        assert!(HEAP_MAX - HEAP_BASE < 0x8000_0000);
+        // (The Neo size's displacement stays a positive number of 32 bits.)
+        assert!(HEAP > HEAP_BASE && HEAP - HEAP_BASE < 0x8000_0000 && HEAP < 1 << 32);
     }
 
     /// Decodes the trampoline a site's `jmp rel32` leads to, up to and
