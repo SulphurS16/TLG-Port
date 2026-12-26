@@ -15,6 +15,27 @@ const BLOCK: u64 = 128 << 20;
 /// The same in the PC's memory, where little is kept for long: what is on its way to the card, and what comes back from there. (With 128 MiB there as well 896 lay in the PC's memory for 241 in use, 128 of them for one small
 /// buffer that is read back; 2026-12-25.)
 const SMALL: u64 = 16 << 20;
+/// On a card with less than so much of its own memory large pieces lie alone and small ones in small blocks, each for pieces of about one size: images come and go with the player's way, in sizes from
+/// kilobytes to many megabytes, and in blocks of 128 MiB for all of them a third of what the card gave lay in holes (2.4 GB used, 3.3 taken). A large card has that to spare and is spared the calls into
+/// the driver. (The sizes are another port's, found there by trying them on what a run asked for.)
+const SMALL_CARD: u64 = 7 << 30;
+/// How large a block is, and from how many bytes on a piece has one of its own: data; images that are only read; those the device writes.
+fn shares(linear: bool, read: bool) -> (u64, u64) {
+    match (linear, read) {
+        (true, _) => (32 << 20, 8 << 20),
+        (_, true) => (8 << 20, 1 << 20),
+        _ => (16 << 20, 2 << 20),
+    }
+}
+/// What shares a block there: data; images of about one size, those only read apart from those the device writes.
+fn class(size: u64, linear: bool, read: bool) -> u8 {
+    match size {
+        _ if linear => 0,
+        0..0x4_0000 => 1 + 2 * read as u8,
+        _ => 2 + 2 * read as u8,
+    }
+}
+
 /// How long a block with nothing in it rests before the system gets it back: in the PC's memory, in the card's, in the part of the card's the processor writes directly. A call into the driver for one takes milliseconds, and
 /// until 2026-12-25 whoever needed memory waited meanwhile. (After other ports.)
 const REST: [std::time::Duration; 3] = [std::time::Duration::from_secs(20), std::time::Duration::from_secs(10), std::time::Duration::from_secs(3)];
@@ -97,6 +118,8 @@ struct Block {
     ty: u32,
     /// Images laid out for speed and plain data never share a block.
     linear: bool,
+    /// What it is for on a small card (`class`; 0 elsewhere).
+    class: u8,
     /// (offset, size), by offset.
     holes: Vec<(u64, u64)>,
     whole: bool,
@@ -203,6 +226,12 @@ impl Allocator {
         self.props.memory_heaps[t.heap_index as usize].flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL)
     }
 
+    fn small_card(&self) -> bool {
+        let heaps = &self.props.memory_heaps[..self.props.memory_heap_count as usize];
+        let most = heaps.iter().filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL)).map(|h| h.size).max().unwrap_or(0);
+        (if self.card_limit != 0 { most.min(self.card_limit) } else { most }) < SMALL_CARD
+    }
+
     /// What the blocks hold, by memory type and kind.
     pub fn census(&self) -> Vec<Census> {
         let mut out: Vec<Census> = Vec::new();
@@ -297,8 +326,15 @@ impl Allocator {
     fn alloc_from(&self, dev: &ash::Device, req: vk::MemoryRequirements, ty: u32, linear: bool, spill: bool) -> Result<Option<Memory>, String> {
         let align = req.alignment.max(1);
         let size = req.size.next_multiple_of(align.min(4096));
-        let block = if self.on_card(ty) { BLOCK } else { SMALL };
-        let big = size > block / 4;
+        let (block, from, class) = if !self.on_card(ty) {
+            (SMALL, SMALL / 4, 0)
+        } else if self.small_card() {
+            let (block, from) = shares(linear, spill);
+            (block, from, class(size, linear, spill))
+        } else {
+            (BLOCK, BLOCK / 4, 0)
+        };
+        let big = size > from;
         let mut blocks = self.blocks.lock();
         if big {
             // One of about that size that rests: the smallest.
@@ -314,7 +350,7 @@ impl Allocator {
             let mut best: Option<(u64, usize, usize, u64)> = None;
             for (b, x) in blocks.iter().enumerate() {
                 let Some(x) = x else { continue };
-                if x.ty != ty || x.linear != linear || x.whole {
+                if x.ty != ty || x.linear != linear || x.class != class || x.whole {
                     continue;
                 }
                 for (h, &(o, n)) in x.holes.iter().enumerate() {
@@ -411,7 +447,7 @@ impl Allocator {
                 g.blocks.push((raw.as_raw(), a, bytes, ty, linear, None));
             }
             let holes = if bytes > size { vec![(size, bytes - size)] } else { vec![] };
-            let block = Block { raw, size: bytes, ptr, ty, linear, holes, whole: big, empty: None };
+            let block = Block { raw, size: bytes, ptr, ty, linear, class, holes, whole: big, empty: None };
             let mut blocks = self.blocks.lock();
             let i = match blocks.iter().position(|b| b.is_none()) {
                 Some(i) => {
@@ -470,7 +506,7 @@ impl Allocator {
                     let rest = if card && tight { std::time::Duration::ZERO } else { REST[if !card { 0 } else if direct { 2 } else { 1 }] };
                     x.empty.is_some_and(|t| t.elapsed() >= rest)
                 };
-                let spare = |x: &Block| !x.whole && blocks.iter().flatten().filter(|y| (y.ty, y.linear) == (x.ty, x.linear) && !y.whole && y.empty.is_some()).count() < 2;
+                let spare = |x: &Block| !x.whole && blocks.iter().flatten().filter(|y| (y.ty, y.linear, y.class) == (x.ty, x.linear, x.class) && !y.whole && y.empty.is_some()).count() < 2;
                 let found = blocks.iter().position(|b| b.as_ref().is_some_and(|x| long(x) && !spare(x)));
                 found.and_then(|i| blocks[i].take())
             };

@@ -633,6 +633,15 @@ pub struct Anew<'a> {
 
 // --- While the commands are made ----------------------------------------------------------------------------------------------------------
 
+/// The port's own programs for rays, made ahead where the card has rays (`prepare`).
+pub fn ready_programs() -> Result<(), String> {
+    let g = device().gpu;
+    if g.caps.rays {
+        (Scene::new(g)?, Light::new(g)?);
+    }
+    Ok(())
+}
+
 /// What makes the rays, on the thread that hands recordings over, one after another.
 struct Work {
     scene: Option<Scene>,

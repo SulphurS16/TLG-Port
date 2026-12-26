@@ -2,9 +2,9 @@
 
 use crate::update::{self, Offer};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tlg_config::exit;
 use tlg_config::paths::GAME;
@@ -23,8 +23,11 @@ pub enum Told {
     Picked(For, Option<PathBuf>),
     /// The game has ended, with this code.
     Ended(u32),
-    /// The game wrote down what this PC offers.
-    ThisPc,
+    /// The game wrote down what this PC offers, or couldn't.
+    ThisPc(bool),
+    /// So much of what the graphics driver has to make is there (0 to 1), and: all of it, or as much as there will be.
+    Preparing(f32),
+    Prepared,
     Release(Result<Option<Offer>, String>),
     /// How far the download is.
     Far(f32),
@@ -50,12 +53,14 @@ impl Tell {
 pub struct Work {
     pub tell: Tell,
     from: Receiver<Told>,
+    /// The game's program while it prepares.
+    prepares: Arc<Mutex<Option<Child>>>,
 }
 
 impl Work {
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Work {
         let (to, from) = channel();
-        Work { tell: Tell { to, wake }, from }
+        Work { tell: Tell { to, wake }, from, prepares: Arc::default() }
     }
     pub fn next(&self) -> Option<Told> {
         self.from.try_recv().ok()
@@ -69,14 +74,70 @@ impl Work {
         std::thread::spawn(move || f(&tell));
     }
 
+    /// Has the game's program get everything ready for this graphics card (`tlg --prepare`), unless it is at it already. With everything there that is over in a moment.
+    pub fn prepare(&self, program: &Path) {
+        let mut l = self.prepares.lock().unwrap();
+        if l.is_some() {
+            return;
+        }
+        let mut c = Command::new(program);
+        c.current_dir(program.parent().unwrap_or(Path::new("."))).arg("--prepare");
+        update::quiet(c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()));
+        let Ok(mut c) = c.spawn() else {
+            drop(l);
+            return self.tell.tell(Told::Prepared);
+        };
+        let out = c.stdout.take();
+        *l = Some(c);
+        drop(l);
+        let held = self.prepares.clone();
+        self.on(move |t| {
+            use std::io::BufRead;
+            let mut told = false;
+            for l in out.into_iter().flat_map(|o| std::io::BufReader::new(o).lines()).map_while(Result::ok) {
+                if l.trim() == "ready" {
+                    told = true;
+                    t.tell(Told::Prepared);
+                } else if let Some((n, of)) = l.split_once(' ').and_then(|(n, of)| Some((n.parse::<f32>().ok()?, of.trim().parse::<f32>().ok()?))) {
+                    t.tell(Told::Preparing(n / of.max(1.0)));
+                }
+            }
+            // (Nobody there any more: it was ended for the game to begin, and nothing is told.)
+            if let Some(mut c) = held.lock().unwrap().take() {
+                let _ = c.wait();
+                if !told {
+                    t.tell(Told::Prepared);
+                }
+            }
+        });
+    }
+    /// Ends that, if it goes on: what it has made by then is kept. It is asked to first: killed, whatever the driver was at then would count as something it crashes in (`gpu`'s guard).
+    fn leave_it(&self) {
+        let Some(mut c) = self.prepares.lock().unwrap().take() else { return };
+        drop(c.stdin.take());
+        let from = Instant::now();
+        while matches!(c.try_wait(), Ok(None)) && from.elapsed() < Duration::from_secs(4) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+
     /// Starts the game; `Ended` comes when it, or what it started in its own place, has ended.
     pub fn play(&self, last_run: &Path, program: &Path, safe: bool) -> Result<(), String> {
+        self.leave_it();
         let mut c = Command::new(program);
         c.current_dir(program.parent().unwrap_or(Path::new("."))).arg("--from-launcher").args(safe.then_some("--safe"));
         // (Tests hand the game more.)
         c.args(std::env::var("TLG_LAUNCHER_ARGS").unwrap_or_default().split_whitespace());
         update::quiet(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()));
         let mut child = c.spawn().map_err(|e| e.to_string())?;
+        // (Its window may come to the front, which the system lets only whoever is there now say.)
+        #[cfg(windows)]
+        // SAFETY: a number.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id())
+        };
         let last = last_run.to_path_buf();
         self.on(move |t| {
             let mut pid = child.id();
@@ -109,9 +170,7 @@ impl Work {
         c.arg("--this-pc").current_dir(program.parent().unwrap_or(Path::new(".")));
         update::quiet(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()));
         self.on(move |t| {
-            if c.status().is_ok_and(|s| s.success()) {
-                t.tell(Told::ThisPc);
-            }
+            t.tell(Told::ThisPc(c.status().is_ok_and(|s| s.success())));
         });
     }
     pub fn release(&self) {
@@ -133,6 +192,12 @@ impl Work {
     pub fn install(&self, root: &Path, names: Vec<String>, o: &Offer) {
         let (root, o) = (root.to_path_buf(), o.clone());
         self.on(move |t| t.tell(Told::Installed(update::install(&root, &names, &o))));
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.leave_it();
     }
 }
 

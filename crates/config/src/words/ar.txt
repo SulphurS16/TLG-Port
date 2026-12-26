@@ -3,31 +3,32 @@
 Game	اللعبة
 Display	العرض
 Graphics	الرسوميات
+Image	الصورة
 Effects	المؤثرات
-Sound	الصوت
 Controls	التحكم
+General	عام
 Keys and Buttons	المفاتيح والأزرار
-Interface	الواجهة
+Rebind Keys	إعادة تعيين المفاتيح
+Choose an action, then press its new key or mouse button.	اختر إجراء ثم اضغط مفتاحه الجديد أو زر الفأرة.
+Rebind Controller	إعادة تعيين يد التحكم
+Choose an action, then press its new controller button.	اختر إجراء ثم اضغط زره الجديد في يد التحكم.
 Saves	الحفظ
 Extras	إضافات
 PC Settings	إعدادات الكمبيوتر
 Frame rate, resolution, screen and window.	معدل الإطارات والدقة والشاشة والنافذة.
-Anti-aliasing, upscaling, shadows and lighting.	تنعيم الحواف والتكبير والظلال والإضاءة.
+Quality, ray tracing and the camera.	الجودة وتتبع الأشعة والكاميرا.
+Anti-aliasing, upscaling, HUD and menus.	تنعيم الحواف ورفع الدقة وواجهة اللعب والقوائم.
 Blur, glow and other effects.	الضبابية والتوهج ومؤثرات أخرى.
-Volume, speakers and audio device.	مستوى الصوت والسماعات وجهاز الصوت.
 Mouse, button prompts, keys and buttons.	الفأرة ورموز الأزرار والمفاتيح والأزرار.
-Language, menu size and intro logos.	اللغة وحجم القوائم وشعارات البداية.
+Sound, language and more.	الصوت واللغة والمزيد.
+Save folder, backups and PS4 saves.	مجلد الحفظ والنسخ وحفظات PS4.
 Where saves are kept.	مكان الملفات المحفوظة.
 Cut content still in the game's files.	محتوى محذوف ما زال في ملفات اللعبة.
-A key or mouse button for every control.	مفتاح أو زر فأرة لكل تحكم.
-Controller Buttons	أزرار وحدة التحكم
-A controller button for every control.	زر من وحدة التحكم لكل تحكم.
-The trophies you have and those still to come.	الجوائز التي لديك والتي لم تأت بعد.
 # Settings and what they are for
 Frame Rate Limit	حد معدل الإطارات
-The most frames per second. The game keeps its speed.	أقصى عدد إطارات في الثانية. تبقى سرعة اللعبة كما هي.
+The most frames per second.	أقصى عدد للإطارات في الثانية.
 Enter a number from {} to {}.	أدخل رقما من {} إلى {}.
-Stops tearing. Fast has less delay. Off has the least.	يمنع تمزق الصورة. سريع أقل تأخيرا، وإيقاف الأقل على الإطلاق.
+Stops tearing. Off has the least delay.	تمنع تمزق الشاشة. إيقافها يعطي أقل تأخير.
 Low Latency	تأخير منخفض
 Starts each frame as late as possible for faster response.	يبدأ كل إطار في آخر وقت ممكن لاستجابة أسرع.
 Frames In Between	إطارات بينية
@@ -56,33 +57,33 @@ How bright white is in HDR.	مدى سطوع الأبيض في HDR.
 Graphics Card	بطاقة الرسوميات
 The card that draws the game.	البطاقة التي ترسم اللعبة.
 Quality Preset	إعداد الجودة
-Sets filtering, shadows and lighting together.	يضبط الترشيح والظلال والإضاءة معا.
+Sets filtering, shadows and detail together.	يضبط الترشيح والظلال والتفاصيل معا.
 Anti-Aliasing	تنعيم الحواف
-Smooths edges. DLSS, FSR and XeSS can also upscale.	ينعم الحواف. يمكن أن يكبر DLSS وFSR وXeSS الصورة أيضا.
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	يجعل الحواف أكثر نعومة. كما ترفع DLSS وFSR وXeSS الدقة عند خفض مقياس دقة العرض.
 Download DLSS	تنزيل DLSS
 Render Scale	مقياس الرسم
 Lower is faster. Higher is smoother.	الأقل أسرع. الأعلى أنعم.
 Sharpening	الحدة
 Makes the picture crisper.	يجعل الصورة أوضح.
 Shadow Quality	جودة الظلال
-How sharp shadows are. High needs more video memory.	مدى حدة الظلال. عال يحتاج إلى ذاكرة رسوميات أكثر.
+How sharp shadows are.	مدى حدة الظلال.
 Texture Filtering	ترشيح الأسطح
 Keeps textures sharp at an angle.	يبقي الأسطح حادة عند النظر بزاوية.
 Ambient Occlusion	الإطباق المحيطي
 Soft shading in corners.	تظليل ناعم في الزوايا.
 Ray-Traced AO	إطباق محيطي بتتبع الأشعة
-Truer shading in corners. Half Resolution is faster.	تظليل أدق في الزوايا. نصف الدقة أسرع.
+Truer shading in corners.	تظليل أصدق في الزوايا.
 Ray-Traced Shadows	ظلال بتتبع الأشعة
 Truer shadows of the sun.	ظلال أدق للشمس.
 This graphics card has no ray tracing.	بطاقة الرسوميات هذه لا تدعم تتبع الأشعة.
 Field of View	مجال الرؤية
 How much you see at once.	كم ترى في وقت واحد.
 Camera Distance	مسافة الكاميرا
-How far the camera stays behind the boy.	كم تبقى الكاميرا خلف الصبي.
+How far the camera stays behind you.	بُعد الكاميرا خلفك.
 Detail Distance	مسافة التفاصيل
 How far away models keep their detail.	إلى أي مسافة تحتفظ المجسمات بتفاصيلها.
 Motion Blur	ضبابية الحركة
-Blurs the picture when the camera turns quickly.	يضبب الصورة عندما تدور الكاميرا بسرعة.
+Blurs fast movement.	يضفي ضبابية على الحركة السريعة.
 Depth of Field	عمق الميدان
 Blurs what is out of focus.	يضبب ما هو خارج التركيز.
 Bloom	التوهج
@@ -98,7 +99,7 @@ Fog that light shines through.	ضباب يخترقه الضوء.
 Light Shafts	أشعة الضوء
 Rays of light through mist and gaps.	أشعة ضوء عبر الضباب والفتحات.
 Volume	مستوى الصوت
-How loud the whole game is.	مستوى صوت اللعبة كلها.
+How loud the game is.	مدى علو صوت اللعبة.
 Speaker Setup	إعداد السماعات
 Headphones needs Windows Sonic or Dolby Atmos.	تحتاج سماعة الرأس إلى Windows Sonic أو Dolby Atmos.
 Audio Device	جهاز الصوت
@@ -117,10 +118,6 @@ Invert Mouse X	عكس الفأرة أفقيا
 Moving the mouse right looks left.	تحريك الفأرة يمينا ينظر يسارا.
 Invert Mouse Y	عكس الفأرة عموديا
 Moving the mouse forward looks down.	تحريك الفأرة إلى الأمام ينظر إلى أسفل.
-Mouse in Menus	الفأرة في القوائم
-Left selects, right goes back, the wheel moves.	الأيسر يختار، والأيمن يعود، والعجلة تتنقل.
-Mouse Pointer	مؤشر الفأرة
-Point and click in the menus.	أشر وانقر في القوائم.
 Button Prompts	رموز الأزرار
 Controller Layout	توزيع أزرار وحدة التحكم
 What the controller's buttons do.	ما تفعله أزرار وحدة التحكم.
@@ -129,11 +126,11 @@ The buttons the game shows. Automatic follows the last device used.	الأزرا
 Vibration	الاهتزاز
 How strongly the controller vibrates.	قوة اهتزاز وحدة التحكم.
 Language	اللغة
-The language of menus, subtitles and voices.	لغة القوائم والترجمة والأصوات.
+The language of voices and texts.	لغة الأصوات والنصوص.
 Menu Size	حجم القوائم
-The size of menus and subtitles.	حجم القوائم والترجمة.
+The size of the menus.	حجم القوائم.
 HUD Size	حجم الواجهة
-The size of the hints in play.	حجم التلميحات أثناء اللعب.
+The size of the HUD.	حجم شاشة العرض الرأسية.
 HUD Width	عرض واجهة اللعب
 Where the HUD sits on wide screens.	مكان واجهة اللعب على الشاشات العريضة.
 HUD Edge Distance	بعد الواجهة عن الحافة
@@ -144,7 +141,7 @@ Performance Overlay	لوحة الأداء
 Shows the frame rate and more in the corner.	تعرض معدل الإطارات والمزيد في الزاوية.
 Save Folder	مجلد الحفظ
 Save Backups	نسخ احتياطية
-How many backups to keep of each save.	عدد النسخ الاحتياطية لكل ملف محفوظ.
+How many backups to keep.	عدد النسخ الاحتياطية المحفوظة.
 Trico's Drool	لعاب تريكو
 Trico drools over the smell pots. Cut before release.	يسيل لعاب تريكو فوق جرار الرائحة. حذف قبل الإصدار.
 Cut Narration	سرد محذوف
@@ -178,6 +175,7 @@ Custom	مخصص
 Custom...	مخصص...
 {} (Custom)	{} (مخصص)
 Automatic	تلقائي
+Automatic ({})	تلقائي ({})
 Default	افتراضي
 Documents	المستندات
 Unlimited	بلا حد
@@ -270,9 +268,10 @@ Back	رجوع
 Yes	نعم
 No	لا
 Trophies	الجوائز
+{} of {} trophies earned.	تم كسب {} من {} جائزة.
 Quit Game	إنهاء اللعبة
 Quit the game?	هل تريد إنهاء اللعبة؟
-Progress is kept up to the last checkpoint.	يبقى التقدم حتى آخر نقطة حفظ.
+Ends the game. The last moments may not be saved.	ينهي اللعبة. قد لا تحفظ اللحظات الأخيرة.
 Put this page back to default?	إعادة هذه الصفحة إلى الافتراضي؟
 Counts from the next start.	يسري من التشغيل التالي.
 That can't be changed right now.	لا يمكن تغيير ذلك الآن.
@@ -301,6 +300,13 @@ Play	العب
 Reset Settings	إعادة ضبط الإعدادات
 Open Logs	فتح السجلات
 Join the Discord	انضم إلى Discord
+Choosing settings for this PC...	يجري اختيار الإعدادات لهذا الحاسوب...
+Settings are chosen for {}.	تم اختيار الإعدادات من أجل {}.
+Preparing for your graphics card, {} %	التحضير لبطاقة الرسوميات، {} %
+Play now? The game may stutter until your graphics card is prepared.	اللعب الآن؟ قد تتقطع اللعبة حتى يكتمل تحضير بطاقة الرسوميات.
+Play Now	العب الآن
+Wait	انتظار
+The game starts when your graphics card is prepared, {} %	تبدأ اللعبة عند اكتمال تحضير بطاقة الرسوميات، {} %
 Uninstall	إزالة التثبيت
 Update	تحديث
 Undo Update	التراجع عن التحديث

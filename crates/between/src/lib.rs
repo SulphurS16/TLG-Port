@@ -163,6 +163,15 @@ impl Camera {
     pub fn at(&self) -> Option<[f64; 3]> {
         inverse(&self.to_view).map(|m| [m[3][0], m[3][1], m[3][2]])
     }
+    /// By what angle this one looks elsewhere than `o` (radians).
+    pub fn angle(&self, o: &Camera) -> f64 {
+        // (The axis it looks along lies in the third column.)
+        let ahead = |c: &Camera| [0, 1, 2].map(|r| c.to_view[r][2]);
+        let (a, b) = (ahead(self), ahead(o));
+        let long = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        // (By how far their ends are apart: right for small angles too, where the cosine says nothing.)
+        2.0 * (long([0, 1, 2].map(|k| a[k] / long(a).max(1e-9) - b[k] / long(b).max(1e-9))) / 2.0).clamp(0.0, 1.0).asin()
+    }
     /// Which way it looks: to the left from the world's third axis on, and up, in radians.
     pub fn look(&self) -> Option<[f64; 2]> {
         let m = inverse(&self.to_view)?;

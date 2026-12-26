@@ -12,9 +12,11 @@
 //! removed) refit full-screen windows to their monitor.
 //!
 //! Keyboard state comes from key messages (left/right modifiers kept apart).
-//! The mouse is read as raw input (relative counts, no pointer acceleration)
-//! while it is captured: a click into the window captures it (cursor hidden
-//! and confined), losing focus or the release key (`input.txt`) frees it.
+//! What the mouse is for goes by itself (`Hand`): while the game is played it
+//! turns the view, read as raw input (relative counts, no pointer acceleration),
+//! out of sight and kept in the window; in a menu it is the system's own
+//! pointer; while another window is in front, or after the release key
+//! (`input.txt`), it is nothing of the game's.
 
 use crate::config::DisplayMode;
 use parking_lot::Mutex;
@@ -24,7 +26,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK_EX, MapVirtualKeyW};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, ReleaseCapture, SetCapture, SetFocus};
 use windows_sys::Win32::UI::Input::{GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE, RegisterRawInputDevices};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -45,16 +47,57 @@ pub static KEYS: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
 static KEY_TAPS: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
 static MOUSE_TAPS: AtomicU32 = AtomicU32::new(0);
 
-/// The mouse is captured (raw counts and buttons go to the game).
-pub static CAPTURED: AtomicBool = AtomicBool::new(false);
-/// Raw mouse counts accumulated while captured (taken by `take_mouse`).
+/// What the mouse is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hand {
+    /// Nothing of the game's: another window is in front, or the player let go of it.
+    Away,
+    /// It turns the view, out of sight and kept in the window; what it says comes from the device itself.
+    Looks,
+    /// A menu is there: it is the system's own pointer, as fast and as large as everywhere on this PC, and no frame of the game's holds it up. (As in another port.)
+    Points,
+}
+impl Hand {
+    /// `front`: the window is in front. `let_go`: by the release key. `menu`: one is there to be pointed at. `looks`: the player uses the mouse to play.
+    fn of(front: bool, let_go: bool, menu: bool, looks: bool) -> Hand {
+        if !front || let_go {
+            Hand::Away
+        } else if menu || !looks {
+            Hand::Points
+        } else {
+            Hand::Looks
+        }
+    }
+}
+static HAND: AtomicU32 = AtomicU32::new(0);
+/// What it is for now.
+pub fn hand() -> Hand {
+    [Hand::Away, Hand::Looks, Hand::Points][HAND.load(Ordering::Relaxed) as usize % 3]
+}
+/// The window is in front; the player let go of the mouse.
+static FRONT: AtomicBool = AtomicBool::new(false);
+static LET_GO: AtomicBool = AtomicBool::new(false);
+/// The system's pointer over the window. (The window's own thread alone.)
+struct Arrow {
+    /// Out of sight, because it rests or the mouse turns the view.
+    hidden: bool,
+    moved: std::time::Instant,
+    /// Where it was last, in the window, and when a menu was last there.
+    at: (i32, i32),
+    menu: Option<std::time::Instant>,
+}
+static ARROW: Mutex<Option<Arrow>> = Mutex::new(None);
+/// It goes out of sight when it has rested so long.
+const RESTS: std::time::Duration = std::time::Duration::from_secs(3);
+/// Raw mouse counts accumulated while it turns the view (taken by `take_mouse`).
 static MOUSE_DX: AtomicI64 = AtomicI64::new(0);
 static MOUSE_DY: AtomicI64 = AtomicI64::new(0);
-/// Wheel notches (WHEEL_DELTA units / 120) accumulated while captured.
+/// Wheel notches accumulated, and what there is of the next one (WHEEL_DELTA units: fine wheels turn by parts of a notch).
 static WHEEL: AtomicI32 = AtomicI32::new(0);
-/// Mouse buttons down while captured: bit 0 left, 1 right, 2 middle, 3/4 side buttons.
+static WHEEL_PART: AtomicI32 = AtomicI32::new(0);
+/// Mouse buttons down that are the game's: bit 0 left, 1 right, 2 middle, 3/4 side buttons.
 pub static MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
-/// Virtual key that releases the captured mouse (set from `input.txt`).
+/// Virtual key that lets go of the mouse (set from `input.txt`).
 pub static RELEASE_KEY: AtomicU32 = AtomicU32::new(0x70); // F1
 
 /// The window's display state (the ui thread changes it).
@@ -164,18 +207,80 @@ pub fn inject_mouse(dx: i64, dy: i64, ms: u64) {
         let (mut sx, mut sy) = (0i64, 0i64);
         for i in 1..=steps {
             let (tx, ty) = (dx * i / steps, dy * i / steps);
-            if crate::pc_menu::is_open() {
-                crate::pc_menu::mouse(tx - sx, ty - sy, PC_BUTTONS.load(Ordering::Relaxed), 0);
-            } else if !crate::input::mouse_motion(tx - sx, ty - sy) {
-                MOUSE_DX.fetch_add(tx - sx, Ordering::Relaxed);
-                MOUSE_DY.fetch_add(ty - sy, Ordering::Relaxed);
-            }
+            hand_moved(tx - sx, ty - sy);
             (sx, sy) = (tx, ty);
             if i < steps {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
     });
+}
+
+/// Debug (control `mouse hand <ms> [<how strongly>] [<which>]`): a hand that looks about as players do, a thousand times a second: quick, uneven turns of a tenth to a third of a second, some back at
+/// once, a little up and down with each, rests between them, and the small shake every hand has.
+pub fn inject_hand(ms: u64, strong: f64, which: u64) {
+    INJECTED_UNTIL.store(crate::log::elapsed_ms() as i64 + ms as i64 + 500, Ordering::Relaxed);
+    let _ = std::thread::Builder::new().name("mouse-inject".into()).spawn(move || {
+        let mut seed = which.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut dice = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let start = std::time::Instant::now();
+        let now = || start.elapsed().as_secs_f64() * 1e3;
+        // Where the hand goes from, by how much, from when on, for how long.
+        let (mut from, mut by, mut at, mut long) = ([0f64; 2], [0f64; 2], 0.0, 1.0);
+        let mut sent = [0i64; 2];
+        while now() < ms as f64 {
+            let t = now();
+            if t >= at + long {
+                (0..2).for_each(|i| from[i] += by[i]);
+                let back = by[0] != 0.0 && dice() < 0.35;
+                let far = (150.0 + 1900.0 * dice() * dice()) * strong;
+                let side = if back { -by[0].signum() } else if dice() < 0.5 { -1.0 } else { 1.0 };
+                by = [side * far, (dice() - 0.5) * 0.5 * far];
+                // (A long way goes quicker, but takes longer.)
+                long = 80.0 + 60.0 * dice() + 160.0 * (far / 2000.0).sqrt();
+                at = t + if dice() < 0.4 { 0.0 } else { 160.0 * dice() };
+            }
+            let p = ((t - at) / long).clamp(0.0, 1.0);
+            let way = p * p * p * (10.0 - 15.0 * p + 6.0 * p * p);
+            let shake = |k: f64| if p > 0.0 && p < 1.0 { 1.5 * (t * 0.0628 * k).sin() } else { 0.0 };
+            let to: [i64; 2] = [0, 1].map(|i| (from[i] + by[i] * way + shake(1.0 + 0.3 * i as f64)).round() as i64);
+            if to != sent {
+                hand_moved(to[0] - sent[0], to[1] - sent[1]);
+                sent = to;
+            }
+            std::thread::sleep(std::time::Duration::from_micros(900));
+        }
+    });
+}
+/// Debug (control `mouse spin <counts a second> <ms>`): round and round, now a little faster, now a little slower.
+pub fn inject_spin(speed: f64, ms: u64) {
+    INJECTED_UNTIL.store(crate::log::elapsed_ms() as i64 + ms as i64 + 500, Ordering::Relaxed);
+    let _ = std::thread::Builder::new().name("mouse-inject".into()).spawn(move || {
+        let (start, mut sent) = (std::time::Instant::now(), 0i64);
+        while start.elapsed().as_millis() < ms as u128 {
+            let t = start.elapsed().as_secs_f64();
+            let to = (speed * (t - 0.12 * (t * 2.3).cos() / 2.3 - 0.06 * (t * 7.1).cos() / 7.1)).round() as i64;
+            if to != sent {
+                hand_moved(to - sent, 0);
+                sent = to;
+            }
+            std::thread::sleep(std::time::Duration::from_micros(900));
+        }
+    });
+}
+/// What a mouse that isn't there says: to the menus' pointer, or to the view.
+fn hand_moved(dx: i64, dy: i64) {
+    if crate::pc_menu::is_open() {
+        crate::pc_menu::mouse(dx, dy, PC_BUTTONS.load(Ordering::Relaxed), 0);
+    } else if !crate::menu_pointer::moved(dx, dy) && !crate::input::mouse_motion(dx, dy) {
+        MOUSE_DX.fetch_add(dx, Ordering::Relaxed);
+        MOUSE_DY.fetch_add(dy, Ordering::Relaxed);
+    }
 }
 
 /// Debug (control `mouse wave <counts> <period ms> <ms>`): a hand that swings to and fro, by so many counts to each side, as a mouse says it a thousand times a second.
@@ -227,9 +332,9 @@ pub fn inject_click(mask: u32, ms: u64) {
 /// The mouse buttons a PC settings page has seen held (bit 0 left, 1 right, the others for the page that binds them).
 static PC_BUTTONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// Mouse input is live: captured, or injected motion pending.
+/// Mouse input is live: it is the game's, or injected motion pending.
 pub fn mouse_live() -> bool {
-    CAPTURED.load(Ordering::Relaxed) || crate::log::elapsed_ms() as i64 <= INJECTED_UNTIL.load(Ordering::Relaxed)
+    hand() != Hand::Away || crate::log::elapsed_ms() as i64 <= INJECTED_UNTIL.load(Ordering::Relaxed)
 }
 
 const VK_SHIFT: usize = 0x10;
@@ -302,96 +407,296 @@ fn clear_input() {
     }
     MOUSE_BUTTONS.store(0, Ordering::Relaxed);
     MOUSE_TAPS.store(0, Ordering::Relaxed);
+    PC_BUTTONS.store(0, Ordering::Relaxed);
     MOUSE_DX.store(0, Ordering::Relaxed);
     MOUSE_DY.store(0, Ordering::Relaxed);
     WHEEL.store(0, Ordering::Relaxed);
 }
 
-/// Confines the (hidden) cursor to the client area.
-unsafe fn clip(hwnd: HWND) {
+/// The middle of the window, on the screen.
+unsafe fn middle(hwnd: HWND) -> POINT {
     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    unsafe {
-        GetClientRect(hwnd, &mut r);
-        let mut tl = POINT { x: r.left, y: r.top };
-        let mut br = POINT { x: r.right, y: r.bottom };
-        ClientToScreen(hwnd, &mut tl);
-        ClientToScreen(hwnd, &mut br);
-        let screen = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
-        ClipCursor(&screen);
-    }
+    unsafe { GetClientRect(hwnd, &mut r) };
+    let mut p = POINT { x: r.right / 2, y: r.bottom / 2 };
+    unsafe { ClientToScreen(hwnd, &mut p) };
+    p
 }
-
-unsafe fn capture(hwnd: HWND) {
-    if CAPTURED.swap(true, Ordering::SeqCst) {
+/// Keeps the pointer, which nobody sees then, in the middle of the window. (Done again where another program or the system took that back.)
+unsafe fn hold(hwnd: HWND) {
+    if BEHIND.load(Ordering::Relaxed) {
         return;
     }
+    let (m, mut now) = (unsafe { middle(hwnd) }, RECT { left: 0, top: 0, right: 0, bottom: 0 });
+    let r = RECT { left: m.x, top: m.y, right: m.x + 1, bottom: m.y + 1 };
     unsafe {
-        clip(hwnd);
-        ShowCursor(0);
+        if GetClipCursor(&mut now) == 0 || (now.left, now.top, now.right, now.bottom) != (r.left, r.top, r.right, r.bottom) {
+            ClipCursor(&r);
+        }
     }
-    MOUSE_DX.store(0, Ordering::Relaxed);
-    MOUSE_DY.store(0, Ordering::Relaxed);
+}
+/// The system's pointer as it is to be over the window now.
+unsafe fn arrow(hidden: bool) {
+    if !BEHIND.load(Ordering::Relaxed) {
+        unsafe { SetCursor(if hidden { std::ptr::null_mut() } else { LoadCursorW(std::ptr::null_mut(), IDC_ARROW) }) };
+    }
 }
 
-unsafe fn release() {
-    if !CAPTURED.swap(false, Ordering::SeqCst) {
+/// What the mouse is for may have changed: a menu came or went, the window is in front or not. Asked at whatever the window is told, and thirty times a second. (On its own thread.)
+unsafe fn look_at_hand(hwnd: HWND) {
+    let menu = crate::menu_pointer::shows();
+    let is = Hand::of(FRONT.load(Ordering::Relaxed), LET_GO.load(Ordering::Relaxed), menu, crate::input::mouse_plays());
+    let was = hand();
+    let now = std::time::Instant::now();
+    let mut g = ARROW.lock();
+    let a = g.get_or_insert_with(|| Arrow { hidden: false, moved: now, at: (0, 0), menu: None });
+    if is == was {
+        match is {
+            Hand::Looks => unsafe { hold(hwnd) },
+            Hand::Points if !a.hidden && now - a.moved > RESTS => {
+                a.hidden = true;
+                unsafe { arrow(true) };
+            }
+            _ => {}
+        }
+        if is == Hand::Points {
+            a.menu = Some(now);
+        }
         return;
     }
-    unsafe {
-        ClipCursor(std::ptr::null());
-        ShowCursor(1);
+    HAND.store(is as u32, Ordering::Relaxed);
+    // (Buttons that are down stay with what they were pressed for until they come up: `input`.)
+    let back = was == Hand::Looks && a.menu.is_some_and(|t| now - t < std::time::Duration::from_secs(1));
+    if was == Hand::Looks && !BEHIND.load(Ordering::Relaxed) {
+        unsafe { ClipCursor(std::ptr::null()) };
     }
-    MOUSE_BUTTONS.store(0, Ordering::Relaxed);
+    a.hidden = match is {
+        Hand::Looks => {
+            (MOUSE_DX.store(0, Ordering::Relaxed), MOUSE_DY.store(0, Ordering::Relaxed));
+            unsafe { hold(hwnd) };
+            true
+        }
+        Hand::Points => {
+            // It begins in the middle, or where it was if the menu was only gone for a moment.
+            if was == Hand::Looks {
+                let mut p = POINT { x: a.at.0, y: a.at.1 };
+                unsafe { ClientToScreen(hwnd, &mut p) };
+                let p = if back { p } else { unsafe { middle(hwnd) } };
+                if !BEHIND.load(Ordering::Relaxed) {
+                    unsafe { SetCursorPos(p.x, p.y) };
+                }
+                if !back {
+                    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    unsafe { GetClientRect(hwnd, &mut r) };
+                    a.at = (r.right / 2, r.bottom / 2);
+                    crate::menu_pointer::rests_at(crate::native::screen::on_menus(a.at));
+                }
+            }
+            a.menu = Some(now);
+            a.moved = now;
+            // (Whoever plays with a controller sees it when the mouse moves.)
+            crate::pc_prompts::last_used() != crate::pc_prompts::Style::Keyboard
+        }
+        Hand::Away => false,
+    };
+    let hidden = a.hidden;
+    drop(g);
+    unsafe { arrow(hidden) };
+    if is == Hand::Away {
+        MOUSE_BUTTONS.store(0, Ordering::Relaxed);
+        PC_BUTTONS.store(0, Ordering::Relaxed);
+    }
+    if crate::log::enabled(crate::log::Level::Debug) || FRONT_TEST.load(Ordering::Relaxed) {
+        crate::info!("mouse: {}", ["nothing of the game's", "turns the view", "points"][is as usize]);
+    }
 }
 
+/// The pointer is there now, in the window.
+unsafe fn pointed(hwnd: HWND, x: i32, y: i32) {
+    if hand() != Hand::Points {
+        return;
+    }
+    let mut g = ARROW.lock();
+    let Some(a) = g.as_mut() else { return };
+    // (Told again where it is, as something under it changed: that is no movement.)
+    if a.at == (x, y) {
+        return;
+    }
+    let far = (a.at.0 - x).abs() + (a.at.1 - y).abs() > 2;
+    (a.at, a.moved) = ((x, y), std::time::Instant::now());
+    let shows = std::mem::take(&mut a.hidden);
+    drop(g);
+    if shows {
+        unsafe { arrow(false) };
+    }
+    if far {
+        crate::pc_prompts::used(crate::pc_prompts::Style::Keyboard);
+    }
+    let _ = hwnd;
+    crate::menu_pointer::point(crate::native::screen::on_menus((x, y)));
+}
+
+/// A button of the mouse went down or up over the window (0 left, 1 right, 2 middle, 3 and 4 at the side).
+unsafe fn pressed(hwnd: HWND, button: u32, down: bool) {
+    if hand() != Hand::Points {
+        // The click that brings the mouse back is no more than that.
+        if down && LET_GO.swap(false, Ordering::Relaxed) {
+            unsafe { look_at_hand(hwnd) };
+        }
+        return;
+    }
+    if let Some(a) = ARROW.lock().as_mut() {
+        a.moved = std::time::Instant::now();
+    }
+    button_is(button, down);
+    // (Pulled out of the window a slider still follows.)
+    if !BEHIND.load(Ordering::Relaxed) {
+        let held = MOUSE_BUTTONS.load(Ordering::Relaxed) | PC_BUTTONS.load(Ordering::Relaxed);
+        unsafe {
+            if down {
+                SetCapture(hwnd);
+            } else if held == 0 {
+                ReleaseCapture();
+            }
+        }
+    }
+}
+/// The same for whoever wants it: a page of the port's, or the game.
+fn button_is(button: u32, down: bool) {
+    let bit = 1 << button;
+    if crate::pc_menu::is_open() {
+        let held = PC_BUTTONS.load(Ordering::Relaxed);
+        let held = if down { held | bit } else { held & !bit };
+        PC_BUTTONS.store(held, Ordering::Relaxed);
+        MOUSE_BUTTONS.fetch_and(!bit, Ordering::Relaxed);
+        crate::pc_menu::mouse(0, 0, held, 0);
+        return;
+    }
+    PC_BUTTONS.fetch_and(!bit, Ordering::Relaxed);
+    if down {
+        MOUSE_BUTTONS.fetch_or(bit, Ordering::Relaxed);
+        MOUSE_TAPS.fetch_or(bit, Ordering::Relaxed);
+    } else {
+        MOUSE_BUTTONS.fetch_and(!bit, Ordering::Relaxed);
+    }
+}
+/// The wheel turned by so many units, 120 to a notch.
+fn wheel_turned(by: i32) {
+    // (Turned back it begins anew.)
+    let part = WHEEL_PART.load(Ordering::Relaxed);
+    let all = if part * by < 0 { by } else { part + by };
+    WHEEL_PART.store(all % 120, Ordering::Relaxed);
+    let notches = all / 120;
+    if notches == 0 {
+        return;
+    }
+    if crate::pc_menu::is_open() {
+        crate::pc_menu::mouse(0, 0, PC_BUTTONS.load(Ordering::Relaxed), notches);
+    } else {
+        WHEEL.fetch_add(notches, Ordering::Relaxed);
+    }
+}
+
+/// What the window is told of the pointer, its buttons and the wheel. None: something else.
+unsafe fn pointing(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    let button = |x: usize| if x & 1 != 0 { 3 } else { 4 };
+    unsafe {
+        match msg {
+            WM_MOUSEMOVE => pointed(hwnd, lp as i16 as i32, (lp >> 16) as i16 as i32),
+            WM_LBUTTONDOWN => pressed(hwnd, 0, true),
+            WM_LBUTTONUP => pressed(hwnd, 0, false),
+            WM_RBUTTONDOWN => pressed(hwnd, 1, true),
+            WM_RBUTTONUP => pressed(hwnd, 1, false),
+            WM_MBUTTONDOWN => pressed(hwnd, 2, true),
+            WM_MBUTTONUP => pressed(hwnd, 2, false),
+            WM_XBUTTONDOWN | WM_XBUTTONUP => {
+                pressed(hwnd, button(wp >> 16 & 0xFFFF), msg == WM_XBUTTONDOWN);
+                return Some(1);
+            }
+            WM_MOUSEWHEEL if hand() == Hand::Points => wheel_turned((wp >> 16) as i16 as i32),
+            WM_MOUSEWHEEL => {}
+            // (Its own look over the window: none while it is out of sight.)
+            WM_SETCURSOR if lp & 0xFFFF == HTCLIENT as LPARAM => {
+                arrow(ARROW.lock().as_ref().is_some_and(|a| a.hidden));
+                return Some(1);
+            }
+            _ => return None,
+        }
+    }
+    Some(0)
+}
+/// For tests (control `point <x> <y>`, `front on|off`): a message of these as if it had come, which a window behind others never gets.
+const WM_APP_POINTING: u32 = WM_APP + 11;
+const WM_APP_FRONT: u32 = WM_APP + 12;
+pub fn test_message(msg: u32, wp: usize, lp: isize) -> Result<(), String> {
+    let w = WINDOW.get().ok_or("no window (headless run)")?;
+    // (Two halves in one: which message, and its first word.)
+    unsafe { PostMessageW(w.hwnd as HWND, WM_APP_POINTING, (msg as usize) << 32 | wp & 0xFFFF_FFFF, lp) };
+    Ok(())
+}
+static FRONT_TEST: AtomicBool = AtomicBool::new(false);
+pub fn test_front(on: bool) -> Result<(), String> {
+    FRONT_TEST.store(true, Ordering::Relaxed);
+    let w = WINDOW.get().ok_or("no window (headless run)")?;
+    unsafe { PostMessageW(w.hwnd as HWND, WM_APP_FRONT, on as usize, 0) };
+    Ok(())
+}
+/// The window has come to the front, or another one has.
+unsafe fn front(hwnd: HWND, is: bool) {
+    FRONT.store(is, Ordering::Relaxed);
+    LET_GO.store(false, Ordering::Relaxed);
+    if !is {
+        clear_input();
+    }
+    unsafe { look_at_hand(hwnd) };
+}
+
+/// Where a device that tells places instead of ways (a tablet, a remote desktop) was last, in 65536ths of the screens.
+static PLACED: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+
+/// What the mouse says itself: only while it turns the view. (In menus the system's pointer counts, `pointing`.)
 unsafe fn raw_input(lp: LPARAM) {
     let mut ri: RAWINPUT = unsafe { std::mem::zeroed() };
     let mut size = std::mem::size_of::<RAWINPUT>() as u32;
     let n = unsafe { GetRawInputData(lp as HRAWINPUT, RID_INPUT, &mut ri as *mut RAWINPUT as *mut _, &mut size, std::mem::size_of::<RAWINPUTHEADER>() as u32) };
-    if n == u32::MAX || ri.header.dwType != RIM_TYPEMOUSE || !CAPTURED.load(Ordering::Relaxed) {
+    if n == u32::MAX || ri.header.dwType != RIM_TYPEMOUSE {
         return;
     }
     let m = unsafe { ri.data.mouse };
     let flags = unsafe { m.Anonymous.Anonymous.usButtonFlags } as u32;
     let data = unsafe { m.Anonymous.Anonymous.usButtonData } as i16;
-    // (A PC settings page takes the mouse whole: its pointer, buttons, wheel.)
-    if crate::pc_menu::is_open() {
-        let (dx, dy) = if m.usFlags & 1 == 0 { (m.lLastX as i64, m.lLastY as i64) } else { (0, 0) };
-        let mut held = PC_BUTTONS.load(Ordering::Relaxed);
-        for b in 0..5 {
-            if flags & (1 << (2 * b)) != 0 {
-                held |= 1 << b;
-            }
-            if flags & (2 << (2 * b)) != 0 {
-                held &= !(1 << b);
-            }
-        }
-        PC_BUTTONS.store(held, Ordering::Relaxed);
-        let wheel = if flags & RI_MOUSE_WHEEL as u32 != 0 { data as i32 / 120 } else { 0 };
-        crate::pc_menu::mouse(dx, dy, held, wheel);
-        return;
-    }
-    PC_BUTTONS.store(0, Ordering::Relaxed);
-    // (Absolute-position devices such as tablets and remote desktops are not
-    // raw counts: MOUSE_MOVE_ABSOLUTE.)
-    // (Into the game camera at once - `input::mouse_motion` - or kept for
-    // the pad read.)
-    if m.usFlags & 1 == 0 && !crate::input::mouse_motion(m.lLastX as i64, m.lLastY as i64) {
-        MOUSE_DX.fetch_add(m.lLastX as i64, Ordering::Relaxed);
-        MOUSE_DY.fetch_add(m.lLastY as i64, Ordering::Relaxed);
-    }
+    let looks = hand() == Hand::Looks;
+    // (A button that went down for the game comes up for it, wherever the mouse is by then.)
     for b in 0..5 {
-        let (down, up) = (1u32 << (2 * b), 2u32 << (2 * b));
-        if flags & down != 0 {
-            MOUSE_BUTTONS.fetch_or(1 << b, Ordering::Relaxed);
-            MOUSE_TAPS.fetch_or(1 << b, Ordering::Relaxed);
-        }
-        if flags & up != 0 {
+        if flags & 2 << (2 * b) != 0 && MOUSE_BUTTONS.load(Ordering::Relaxed) & 1 << b != 0 {
             MOUSE_BUTTONS.fetch_and(!(1 << b), Ordering::Relaxed);
         }
     }
+    if !looks {
+        return;
+    }
+    let (dx, dy) = if m.usFlags & 1 == 0 {
+        (m.lLastX as i64, m.lLastY as i64)
+    } else {
+        let all = m.usFlags & 2 != 0;
+        let (w, h) = unsafe { if all { (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) } else { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) } };
+        let was = PLACED.lock().replace((m.lLastX, m.lLastY)).unwrap_or((m.lLastX, m.lLastY));
+        let way = |a: i32, b: i32, n: i32| (a - b) as i64 * n as i64 / 65536;
+        let by = (way(m.lLastX, was.0, w), way(m.lLastY, was.1, h));
+        // (Put somewhere else, not moved there.)
+        if by.0.abs() > w as i64 / 3 || by.1.abs() > h as i64 / 3 { (0, 0) } else { by }
+    };
+    // (Into the game camera at once - `input::mouse_motion` - or kept for the pad read.)
+    if (dx, dy) != (0, 0) && !crate::input::mouse_motion(dx, dy) {
+        MOUSE_DX.fetch_add(dx, Ordering::Relaxed);
+        MOUSE_DY.fetch_add(dy, Ordering::Relaxed);
+    }
+    for b in 0..5 {
+        if flags & 1 << (2 * b) != 0 {
+            button_is(b, true);
+        }
+    }
     if flags & RI_MOUSE_WHEEL as u32 != 0 {
-        WHEEL.fetch_add(data as i32 / 120, Ordering::Relaxed);
+        wheel_turned(data as i32);
     }
 }
 
@@ -770,7 +1075,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return 0;
             }
             WM_MOUSEACTIVATE => return MA_NOACTIVATEANDEAT as LRESULT,
-            WM_INPUT | WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => return 0,
+            WM_INPUT | WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP | WM_ACTIVATE | WM_SETFOCUS | WM_KILLFOCUS => return 0,
+            WM_MOUSEMOVE..=WM_MOUSEWHEEL | WM_XBUTTONDOWN | WM_XBUTTONUP | WM_SETCURSOR => return 0,
             _ => {}
         }
     }
@@ -787,16 +1093,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 CLIENT_H.store(h, Ordering::Relaxed);
                 RESIZED.store(true, Ordering::SeqCst);
             }
-            if CAPTURED.load(Ordering::Relaxed) {
-                unsafe { clip(hwnd) };
-            }
             0
         }
         WM_MOVE => {
             unsafe { look_at_rate(hwnd, false) };
-            if CAPTURED.load(Ordering::Relaxed) {
-                unsafe { clip(hwnd) };
-            }
+            0
+        }
+        // (What the mouse is for goes by the game, too, which tells the window nothing.)
+        WM_TIMER => {
+            unsafe { look_at_hand(hwnd) };
+            0
+        }
+        WM_APP_POINTING => unsafe { pointing(hwnd, (wp >> 32) as u32, wp & 0xFFFF_FFFF, lp).unwrap_or(0) },
+        WM_APP_FRONT => {
+            unsafe { front(hwnd, wp != 0) };
             0
         }
         WM_EXITSIZEMOVE => {
@@ -847,19 +1157,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             raw_input(lp);
             DefWindowProcW(hwnd, msg, wp, lp)
         },
-        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
-            // The first click captures the mouse; it is not a game input.
-            if !CAPTURED.load(Ordering::Relaxed) && crate::input::mouse_capture_enabled() {
-                unsafe { capture(hwnd) };
-            }
-            0
-        }
+        // (The click that brings the window to the front is no more than that.)
+        WM_MOUSEACTIVATE if lp & 0xFFFF == HTCLIENT as LPARAM => MA_ACTIVATEANDEAT as LRESULT,
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let vk = (wp & 0xFF) as u32;
             let alt = (lp >> 29) & 1 != 0;
             let repeat = (lp >> 30) & 1 != 0;
-            if vk == RELEASE_KEY.load(Ordering::Relaxed) && CAPTURED.load(Ordering::Relaxed) {
-                unsafe { release() };
+            if vk == RELEASE_KEY.load(Ordering::Relaxed) && hand() == Hand::Looks {
+                LET_GO.store(true, Ordering::Relaxed);
+                unsafe { look_at_hand(hwnd) };
                 return 0;
             }
             // Alt+Enter and F11 switch the display mode (not game input).
@@ -899,18 +1205,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_ACTIVATE => {
-            if wp & 0xFFFF == 0 {
-                unsafe { release() };
-                clear_input();
+            // (Minimized it can be active, too: then it is brought back first, `WM_ACTIVATEAPP`, and told again.)
+            let (is, small) = (wp & 0xFFFF != 0, wp >> 16 & 0xFFFF != 0);
+            let r = unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+            if is && !small {
+                // (Whatever way it came to the front: the keyboard is its own again.)
+                unsafe { SetFocus(hwnd) };
             }
-            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+            unsafe { front(hwnd, is && !small) };
+            r
         }
-        WM_KILLFOCUS => {
-            unsafe { release() };
-            clear_input();
+        WM_SETFOCUS => {
+            unsafe { front(hwnd, true) };
             0
         }
-        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+        WM_KILLFOCUS => {
+            unsafe { front(hwnd, false) };
+            0
+        }
+        _ => unsafe { pointing(hwnd, msg, wp, lp).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp)) },
     }
 }
 
@@ -927,6 +1240,9 @@ fn set_to(s: &std::sync::atomic::AtomicU8, key: &str) -> bool {
 }
 pub fn away(is: bool) {
     AWAY.store(is, Ordering::Relaxed);
+}
+pub fn is_away() -> bool {
+    AWAY.load(Ordering::Relaxed)
 }
 /// No sound now.
 pub fn muted() -> bool {
@@ -1054,6 +1370,7 @@ pub fn create(title: &str) -> Result<&'static Window, String> {
                 SetForegroundWindow(hwnd);
             }
             look_at_rate(hwnd, true);
+            SetTimer(hwnd, 1, 30, None);
             let _ = tx.send(Ok((hwnd as isize, hinst as isize)));
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {

@@ -32,7 +32,7 @@ fn ask(g: &gpu::Gpu) -> Here {
 fn rest() -> Here {
     let has = |code: &str| crate::hle::kernel::fs::host_path_existing(&format!("/app0/trico_{code}.psarc")).is_some();
     let languages = tlg_config::settings::Language::available(has).into_iter().map(|(l, _, c)| (l.key().to_string(), tlg_config::settings::variant_label(c).to_string())).collect();
-    Here { sound: crate::audio::devices(), first: crate::pc_auto::picks(), screens: tlg_config::screens::list(), languages, ..Here::default() }
+    Here { sound: crate::audio::devices(), first: crate::pc_auto::known(), screens: tlg_config::screens::list(), languages, ..Here::default() }
 }
 
 fn note(h: &Here, p: &tlg_config::paths::Paths) {
@@ -65,6 +65,7 @@ pub fn here() -> Here {
 pub fn this_pc(p: &tlg_config::paths::Paths) {
     crate::layers::prepare(false);
     crate::native::upscaling::find_libraries();
+    crate::pc_auto::measure();
     let h = match gpu::Gpu::new(&[], false, "", Some(&upscale::Wishes)) {
         Ok(g) => {
             upscale::attach(g);

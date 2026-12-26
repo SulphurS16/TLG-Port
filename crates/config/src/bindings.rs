@@ -448,12 +448,11 @@ pub struct Bindings {
     pub invert_x: bool,
     pub invert_y: bool,
     pub release_key: u8,
-    pub menu_mouse: bool,
 }
 
 impl Default for Bindings {
     fn default() -> Self {
-        let mut b = Bindings { map: CONTROLS.iter().map(|c| (c.control, Vec::new())).collect(), pads: PADS.iter().map(|p| (p.0, pad_inputs(p.1).unwrap_or_default())).collect(), mouse_look: true, sensitivity_x: 1.0, sensitivity_y: 1.0, invert_x: false, invert_y: false, release_key: 0x70, menu_mouse: true };
+        let mut b = Bindings { map: CONTROLS.iter().map(|c| (c.control, Vec::new())).collect(), pads: PADS.iter().map(|p| (p.0, pad_inputs(p.1).unwrap_or_default())).collect(), mouse_look: true, sensitivity_x: 1.0, sensitivity_y: 1.0, invert_x: false, invert_y: false, release_key: 0x70 };
         b.lines(keys());
         b.pads = laid_out(&[]);
         b.mouse(&Values::default());
@@ -494,7 +493,7 @@ impl Bindings {
     /// The mouse's settings as these values have them.
     pub fn mouse(&mut self, v: &Values) {
         let speed = |k: &str| v.get(k).parse().unwrap_or(1.0);
-        (self.mouse_look, self.menu_mouse) = (v.on("mouse_look"), v.on("menu_mouse"));
+        self.mouse_look = v.on("mouse_look");
         (self.sensitivity_x, self.sensitivity_y) = (speed("mouse_sensitivity_x"), speed("mouse_sensitivity_y"));
         (self.invert_x, self.invert_y) = (v.on("mouse_invert_x"), v.on("mouse_invert_y"));
         self.release_key = key_code(&v.get("release_mouse")).unwrap_or(0x70);
@@ -516,6 +515,10 @@ impl Bindings {
                     Ok(l) => p.1 = l,
                     Err(n) => errs.push(format!("input.txt: '{line}': unknown input '{n}'")),
                 }
+                continue;
+            }
+            // (What earlier versions had here and nobody needs any more.)
+            if crate::table::GONE.contains(&k.as_str()) {
                 continue;
             }
             let Some(info) = CONTROLS.iter().find(|c| c.name == k) else {
@@ -662,7 +665,7 @@ mod tests {
         assert!(b.pads.iter().all(|p| !p.1.is_empty() && CONTROLS.iter().any(|c| c.name == p.0)));
         assert_eq!(b.inputs(Control::Button(BTN_TRIANGLE)), &[Input::Key(0x20)]);
         assert_eq!(b.inputs(Control::Button(BTN_CIRCLE)), &[Input::Key(b'E'), Input::Mouse(0)]);
-        assert!(b.mouse_look && b.menu_mouse);
+        assert!(b.mouse_look);
         assert_eq!(b.release_key, 0x70);
         assert!(b.conflicts().is_empty(), "{:?}", b.conflicts());
     }

@@ -3,31 +3,32 @@
 Game	游戏
 Display	显示
 Graphics	图像
+Image	画面
 Effects	特效
-Sound	声音
 Controls	操作
+General	一般
 Keys and Buttons	按键设置
-Interface	界面
+Rebind Keys	更改按键
+Choose an action, then press its new key or mouse button.	选择操作，然后按下新的按键或鼠标键
+Rebind Controller	更改控制器按键
+Choose an action, then press its new controller button.	选择一个动作，再按下新的控制器按钮
 Saves	存档
 Extras	附加内容
 PC Settings	PC 设置
 Frame rate, resolution, screen and window.	FPS、分辨率、屏幕和窗口
-Anti-aliasing, upscaling, shadows and lighting.	抗锯齿、放大、阴影和光照
+Quality, ray tracing and the camera.	画质、光线追踪与摄影机
+Anti-aliasing, upscaling, HUD and menus.	抗锯齿、升频、HUD 和菜单
 Blur, glow and other effects.	模糊、光晕等特效
-Volume, speakers and audio device.	音量、扬声器和音频设备
 Mouse, button prompts, keys and buttons.	鼠标、按键提示、按键设置
-Language, menu size and intro logos.	语言、菜单大小和开场标志
+Sound, language and more.	音效、语言等
+Save folder, backups and PS4 saves.	存档文件夹、备份和 PS4 存档
 Where saves are kept.	存档的保存位置
 Cut content still in the game's files.	仍留在游戏文件中的删减内容
-A key or mouse button for every control.	为每个操作设置按键或鼠标键
-Controller Buttons	控制器按钮
-A controller button for every control.	为每个操作设置控制器按钮
-The trophies you have and those still to come.	已获得的奖杯和尚未获得的奖杯
 # Settings and what they are for
 Frame Rate Limit	FPS 上限
-The most frames per second. The game keeps its speed.	每秒最多画面数（FPS）。游戏速度不变
+The most frames per second.	每秒最多画面数（FPS）
 Enter a number from {} to {}.	请输入 {} 到 {} 之间的数字
-Stops tearing. Fast has less delay. Off has the least.	防止画面撕裂。快速延迟较低，关闭时最低
+Stops tearing. Off has the least delay.	防止画面撕裂。关闭时延迟最低
 Low Latency	低延迟
 Starts each frame as late as possible for faster response.	尽量推迟每个画面开始，反应更快
 Frames In Between	中间画面
@@ -56,33 +57,33 @@ How bright white is in HDR.	HDR 中白色的亮度
 Graphics Card	显卡
 The card that draws the game.	绘制游戏的显卡
 Quality Preset	画质预设
-Sets filtering, shadows and lighting together.	一并设置过滤、阴影和光照
+Sets filtering, shadows and detail together.	一起设置过滤、阴影和细节
 Anti-Aliasing	抗锯齿
-Smooths edges. DLSS, FSR and XeSS can also upscale.	平滑边缘。DLSS、FSR 和 XeSS 还可放大画面
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	平滑边缘。DLSS、FSR 和 XeSS 还可放大低绘制比例
 Download DLSS	下载 DLSS
 Render Scale	绘制比例
 Lower is faster. Higher is smoother.	越低越快，越高越平滑
 Sharpening	锐化
 Makes the picture crisper.	让画面更清晰
 Shadow Quality	阴影质量
-How sharp shadows are. High needs more video memory.	阴影的清晰度。高需要更多显存
+How sharp shadows are.	阴影的清晰度
 Texture Filtering	纹理过滤
 Keeps textures sharp at an angle.	让斜视角的纹理保持清晰
 Ambient Occlusion	环境光遮蔽
 Soft shading in corners.	角落的柔和阴影
 Ray-Traced AO	光线追踪环境光遮蔽
-Truer shading in corners. Half Resolution is faster.	角落阴影更真实。半分辨率更快
+Truer shading in corners.	角落的阴影更真实
 Ray-Traced Shadows	光线追踪阴影
 Truer shadows of the sun.	日光阴影更真实
 This graphics card has no ray tracing.	此显卡不支持光线追踪
 Field of View	视野角度
 How much you see at once.	一次可见的范围
 Camera Distance	摄影机距离
-How far the camera stays behind the boy.	摄影机在少年后方的距离
+How far the camera stays behind you.	镜头在你身后的距离
 Detail Distance	细节距离
 How far away models keep their detail.	模型保持细节的距离
 Motion Blur	动态模糊
-Blurs the picture when the camera turns quickly.	视角快速转动时画面变模糊
+Blurs fast movement.	模糊快速移动的画面
 Depth of Field	景深
 Blurs what is out of focus.	模糊焦点以外的事物
 Bloom	泛光
@@ -98,7 +99,7 @@ Fog that light shines through.	光线穿过的雾
 Light Shafts	光束
 Rays of light through mist and gaps.	穿过雾气和空隙的光束
 Volume	音量
-How loud the whole game is.	整个游戏的音量
+How loud the game is.	游戏的音量
 Speaker Setup	扬声器配置
 Headphones needs Windows Sonic or Dolby Atmos.	耳机需要 Windows Sonic 或 Dolby Atmos
 Audio Device	音频设备
@@ -117,10 +118,6 @@ Invert Mouse X	鼠标左右反转
 Moving the mouse right looks left.	鼠标右移时向左看
 Invert Mouse Y	鼠标上下反转
 Moving the mouse forward looks down.	鼠标前移时向下看
-Mouse in Menus	菜单中使用鼠标
-Left selects, right goes back, the wheel moves.	左键选择，右键返回，滚轮移动
-Mouse Pointer	鼠标指针
-Point and click in the menus.	在菜单中指向并点击
 Button Prompts	按键提示
 Controller Layout	控制器配置
 What the controller's buttons do.	控制器按键的功能
@@ -129,11 +126,11 @@ The buttons the game shows. Automatic follows the last device used.	游戏显示
 Vibration	振动
 How strongly the controller vibrates.	手柄振动的强度
 Language	语言
-The language of menus, subtitles and voices.	菜单、字幕和语音的语言
+The language of voices and texts.	语音和文字的语言
 Menu Size	菜单大小
-The size of menus and subtitles.	菜单和字幕的大小。
+The size of the menus.	菜单的大小
 HUD Size	HUD 大小
-The size of the hints in play.	游戏中提示的大小。
+The size of the HUD.	HUD 的大小
 HUD Width	抬头显示器宽度
 Where the HUD sits on wide screens.	宽屏上 HUD 的位置
 HUD Edge Distance	抬头显示器边距
@@ -144,7 +141,7 @@ Performance Overlay	性能显示
 Shows the frame rate and more in the corner.	在角落显示 FPS 等信息
 Save Folder	存档文件夹
 Save Backups	存档备份
-How many backups to keep of each save.	每个存档保留的备份数量
+How many backups to keep.	保留的备份数量
 Trico's Drool	Trico 的口水
 Trico drools over the smell pots. Cut before release.	Trico 会对着香气罐流口水。发售前被删减
 Cut Narration	删减的旁白
@@ -178,6 +175,7 @@ Custom	自定义
 Custom...	自定义...
 {} (Custom)	{}（自定义）
 Automatic	自动
+Automatic ({})	自动（{}）
 Default	默认
 Documents	文档
 Unlimited	无限制
@@ -270,9 +268,10 @@ Back	返回
 Yes	是
 No	否
 Trophies	奖杯
+{} of {} trophies earned.	已获得 {} / {} 个奖杯
 Quit Game	退出游戏
 Quit the game?	退出游戏？
-Progress is kept up to the last checkpoint.	进度保留到最后的检查点
+Ends the game. The last moments may not be saved.	结束游戏。最后片刻可能不会保存
 Put this page back to default?	将此页恢复为默认？
 Counts from the next start.	下次启动时生效
 That can't be changed right now.	现在无法更改
@@ -301,6 +300,13 @@ Play	开始游戏
 Reset Settings	重置设置
 Open Logs	打开日志
 Join the Discord	加入 Discord
+Choosing settings for this PC...	正在为这台电脑选择设置...
+Settings are chosen for {}.	已为 {} 选择设置
+Preparing for your graphics card, {} %	正在为你的显卡准备，{} %
+Play now? The game may stutter until your graphics card is prepared.	现在要玩吗？显卡准备好之前可能会卡顿
+Play Now	立即游玩
+Wait	等待
+The game starts when your graphics card is prepared, {} %	显卡准备好后游戏就会开始，{} %
 Uninstall	卸载
 Update	更新
 Undo Update	撤销更新

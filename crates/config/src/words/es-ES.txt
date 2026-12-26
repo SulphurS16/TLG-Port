@@ -3,31 +3,32 @@
 Game	Juego
 Display	Pantalla
 Graphics	Gráficos
+Image	Imagen
 Effects	Efectos
-Sound	Sonido
 Controls	Controles
+General	General
 Keys and Buttons	Teclas y botones
-Interface	Interfaz
+Rebind Keys	Reasignar teclas
+Choose an action, then press its new key or mouse button.	Elige una acción y pulsa su nueva tecla o botón del ratón.
+Rebind Controller	Reasignar mando
+Choose an action, then press its new controller button.	Elige una acción y pulsa su nuevo botón del mando.
 Saves	Partidas guardadas
 Extras	Extras
 PC Settings	Ajustes de PC
 Frame rate, resolution, screen and window.	Fotogramas, resolución, pantalla y ventana.
-Anti-aliasing, upscaling, shadows and lighting.	Suavizado, reescalado, sombras e iluminación.
+Quality, ray tracing and the camera.	Calidad, trazado de rayos y cámara.
+Anti-aliasing, upscaling, HUD and menus.	Antialiasing, reescalado, interfaz y menús.
 Blur, glow and other effects.	Desenfoque, resplandor y otros efectos.
-Volume, speakers and audio device.	Volumen, altavoces y dispositivo de audio.
 Mouse, button prompts, keys and buttons.	Ratón, iconos de botones, teclas y botones.
-Language, menu size and intro logos.	Idioma, tamaño de los menús y logos de inicio.
+Sound, language and more.	Sonido, idioma y más.
+Save folder, backups and PS4 saves.	Carpeta, copias y partidas de PS4.
 Where saves are kept.	Dónde se guardan las partidas.
 Cut content still in the game's files.	Contenido eliminado que sigue en los archivos del juego.
-A key or mouse button for every control.	Una tecla o botón del ratón para cada control.
-Controller Buttons	Botones del mando
-A controller button for every control.	Un botón del mando para cada control.
-The trophies you have and those still to come.	Los trofeos que tienes y los que faltan.
 # Settings and what they are for
 Frame Rate Limit	Límite de fotogramas
-The most frames per second. The game keeps its speed.	Máximo de fotogramas por segundo. La velocidad del juego no cambia.
+The most frames per second.	El máximo de fotogramas por segundo.
 Enter a number from {} to {}.	Introduce un número de {} a {}.
-Stops tearing. Fast has less delay. Off has the least.	Evita los cortes. Rápida tiene menos retardo. No tiene el menor.
+Stops tearing. Off has the least delay.	Evita los cortes. No tiene el menor retardo.
 Low Latency	Baja latencia
 Starts each frame as late as possible for faster response.	Empieza cada fotograma lo más tarde posible para responder antes.
 Frames In Between	Fotogramas intermedios
@@ -56,33 +57,33 @@ How bright white is in HDR.	Cuánto brilla el blanco en HDR.
 Graphics Card	Tarjeta gráfica
 The card that draws the game.	La tarjeta que dibuja el juego.
 Quality Preset	Ajuste de calidad
-Sets filtering, shadows and lighting together.	Ajusta a la vez filtrado, sombras e iluminación.
+Sets filtering, shadows and detail together.	Ajusta a la vez filtrado, sombras y detalle.
 Anti-Aliasing	Antialiasing
-Smooths edges. DLSS, FSR and XeSS can also upscale.	Suaviza bordes. DLSS, FSR y XeSS también pueden reescalar.
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	Suaviza bordes. DLSS, FSR y XeSS también reescalan con una escala de renderizado menor.
 Download DLSS	Descargar DLSS
 Render Scale	Escala de renderizado
 Lower is faster. Higher is smoother.	Más bajo es más rápido. Más alto es más suave.
 Sharpening	Nitidez
 Makes the picture crisper.	Hace la imagen más nítida.
 Shadow Quality	Calidad de las sombras
-How sharp shadows are. High needs more video memory.	Lo nítidas que son las sombras. Alto usa más memoria de vídeo.
+How sharp shadows are.	Lo nítidas que son las sombras.
 Texture Filtering	Filtrado de texturas
 Keeps textures sharp at an angle.	Mantiene nítidas las texturas vistas en ángulo.
 Ambient Occlusion	Oclusión ambiental
 Soft shading in corners.	Sombreado suave en los rincones.
 Ray-Traced AO	Oclusión ambiental RT
-Truer shading in corners. Half Resolution is faster.	Sombreado más fiel en rincones. Media resolución es más rápida.
+Truer shading in corners.	Sombreado más fiel en los rincones.
 Ray-Traced Shadows	Sombras con trazado de rayos
 Truer shadows of the sun.	Sombras del sol más fieles.
 This graphics card has no ray tracing.	Esta tarjeta gráfica no tiene trazado de rayos.
 Field of View	Campo de visión
 How much you see at once.	Cuánto se ve a la vez.
 Camera Distance	Distancia de la cámara
-How far the camera stays behind the boy.	A qué distancia queda la cámara tras el niño.
+How far the camera stays behind you.	A qué distancia te sigue la cámara.
 Detail Distance	Distancia de detalle
 How far away models keep their detail.	Hasta qué distancia conservan detalle los modelos.
 Motion Blur	Desenfoque de movimiento
-Blurs the picture when the camera turns quickly.	Desenfoca la imagen cuando la cámara gira rápido.
+Blurs fast movement.	Desenfoca el movimiento rápido.
 Depth of Field	Profundidad de campo
 Blurs what is out of focus.	Desenfoca lo que no está enfocado.
 Bloom	Resplandor (bloom)
@@ -98,7 +99,7 @@ Fog that light shines through.	Niebla que atraviesa la luz.
 Light Shafts	Rayos de luz
 Rays of light through mist and gaps.	Haces de luz entre niebla y huecos.
 Volume	Volumen
-How loud the whole game is.	El volumen de todo el juego.
+How loud the game is.	El volumen del juego.
 Speaker Setup	Configuración de altavoces
 Headphones needs Windows Sonic or Dolby Atmos.	Auriculares necesita Windows Sonic o Dolby Atmos.
 Audio Device	Dispositivo de audio
@@ -117,10 +118,6 @@ Invert Mouse X	Invertir ratón X
 Moving the mouse right looks left.	Al mover el ratón a la derecha se mira a la izquierda.
 Invert Mouse Y	Invertir ratón Y
 Moving the mouse forward looks down.	Al mover el ratón adelante se mira abajo.
-Mouse in Menus	Ratón en los menús
-Left selects, right goes back, the wheel moves.	Izquierdo elige, derecho vuelve, la rueda mueve.
-Mouse Pointer	Puntero del ratón
-Point and click in the menus.	Apunta y haz clic en los menús.
 Button Prompts	Iconos de botones
 Controller Layout	Disposición del mando
 What the controller's buttons do.	Qué hacen los botones del mando.
@@ -129,11 +126,11 @@ The buttons the game shows. Automatic follows the last device used.	Los botones 
 Vibration	Vibración
 How strongly the controller vibrates.	Con qué fuerza vibra el mando.
 Language	Idioma
-The language of menus, subtitles and voices.	El idioma de menús, subtítulos y voces.
+The language of voices and texts.	El idioma de las voces y los textos.
 Menu Size	Tamaño de los menús
-The size of menus and subtitles.	El tamaño de los menús y subtítulos.
+The size of the menus.	El tamaño de los menús.
 HUD Size	Tamaño del HUD
-The size of the hints in play.	El tamaño de las pistas durante el juego.
+The size of the HUD.	El tamaño de la interfaz.
 HUD Width	Anchura de la interfaz
 Where the HUD sits on wide screens.	Dónde va la interfaz en pantallas anchas.
 HUD Edge Distance	Margen de la interfaz
@@ -144,7 +141,7 @@ Performance Overlay	Datos de rendimiento
 Shows the frame rate and more in the corner.	Muestra los fotogramas y más en la esquina.
 Save Folder	Carpeta de guardado
 Save Backups	Copias de datos guardados
-How many backups to keep of each save.	Cuántas copias se guardan de cada partida.
+How many backups to keep.	Cuántas copias se guardan.
 Trico's Drool	Baba de Trico
 Trico drools over the smell pots. Cut before release.	Trico babea sobre las vasijas aromáticas. Eliminado antes del lanzamiento.
 Cut Narration	Narración eliminada
@@ -178,6 +175,7 @@ Custom	Personalizado
 Custom...	Personalizado...
 {} (Custom)	{} (personalizado)
 Automatic	Automático
+Automatic ({})	Automático ({})
 Default	Predeterminado
 Documents	Documentos
 Unlimited	Sin límite
@@ -270,9 +268,10 @@ Back	Atrás
 Yes	Sí
 No	No
 Trophies	Trofeos
+{} of {} trophies earned.	{} de {} trofeos conseguidos.
 Quit Game	Salir del juego
 Quit the game?	¿Salir del juego?
-Progress is kept up to the last checkpoint.	El progreso se conserva hasta el último punto de control.
+Ends the game. The last moments may not be saved.	Cierra el juego. Puede que no se guarden los últimos instantes.
 Put this page back to default?	¿Restablecer esta página?
 Counts from the next start.	Cuenta desde el próximo inicio.
 That can't be changed right now.	Ahora no se puede cambiar.
@@ -301,6 +300,13 @@ Play	Jugar
 Reset Settings	Restablecer ajustes
 Open Logs	Abrir registros
 Join the Discord	Unirse al Discord
+Choosing settings for this PC...	Eligiendo ajustes para este PC...
+Settings are chosen for {}.	Los ajustes son para {}.
+Preparing for your graphics card, {} %	Preparando para tu tarjeta gráfica, {} %
+Play now? The game may stutter until your graphics card is prepared.	¿Jugar ahora? Puede haber tirones hasta que la tarjeta gráfica esté lista.
+Play Now	Jugar ahora
+Wait	Esperar
+The game starts when your graphics card is prepared, {} %	El juego empieza cuando la tarjeta gráfica esté lista, {} %
 Uninstall	Desinstalar
 Update	Actualizar
 Undo Update	Deshacer actualización

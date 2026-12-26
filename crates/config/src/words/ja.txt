@@ -3,31 +3,32 @@
 Game	ゲーム
 Display	表示
 Graphics	グラフィック
+Image	映像
 Effects	エフェクト
-Sound	サウンド
 Controls	操作
+General	全般
 Keys and Buttons	キーとボタン
-Interface	インターフェース
+Rebind Keys	キー設定の変更
+Choose an action, then press its new key or mouse button.	操作を選び、新しいキーかマウスボタンを押します
+Rebind Controller	コントローラ設定の変更
+Choose an action, then press its new controller button.	操作を選び、新しいコントローラーボタンを押してください
 Saves	セーブ
 Extras	エクストラ
 PC Settings	PC設定
 Frame rate, resolution, screen and window.	フレームレート、解像度、画面とウィンドウ
-Anti-aliasing, upscaling, shadows and lighting.	アンチエイリアス、アップスケール、影と光
+Quality, ray tracing and the camera.	画質、レイトレーシング、カメラ
+Anti-aliasing, upscaling, HUD and menus.	アンチエイリアス、アップスケーリング、HUDとメニュー
 Blur, glow and other effects.	ブラー、輝きなどのエフェクト
-Volume, speakers and audio device.	音量、スピーカー、音声機器
 Mouse, button prompts, keys and buttons.	マウス、ボタン表示、キーとボタン
-Language, menu size and intro logos.	言語、メニューの大きさ、起動時のロゴ
+Sound, language and more.	サウンド、言語など
+Save folder, backups and PS4 saves.	セーブフォルダー、バックアップ、PS4のセーブ
 Where saves are kept.	セーブの保存場所
 Cut content still in the game's files.	ゲームのファイルに残るカットされた内容
-A key or mouse button for every control.	すべての操作にキーかマウスボタンを割り当てます
-Controller Buttons	コントローラのボタン
-A controller button for every control.	すべての操作にコントローラのボタンを割り当てます
-The trophies you have and those still to come.	獲得したトロフィーとこれからのトロフィー
 # Settings and what they are for
 Frame Rate Limit	フレームレート上限
-The most frames per second. The game keeps its speed.	毎秒の最大フレーム数。ゲームの速さは変わりません
+The most frames per second.	毎秒の最大フレーム数。
 Enter a number from {} to {}.	{}から{}の数値を入力してください
-Stops tearing. Fast has less delay. Off has the least.	ティアリングを防ぎます。高速は遅延が少なく、OFFは最小です
+Stops tearing. Off has the least delay.	ティアリングを防ぎます。OFFは遅延が最小です
 Low Latency	低遅延
 Starts each frame as late as possible for faster response.	各フレームの開始をできるだけ遅らせ、反応を速くします
 Frames In Between	中間フレーム
@@ -56,33 +57,33 @@ How bright white is in HDR.	HDRでの白の明るさ
 Graphics Card	グラフィックカード
 The card that draws the game.	ゲームを描画するカード
 Quality Preset	画質プリセット
-Sets filtering, shadows and lighting together.	フィルタリング、影、光をまとめて設定します
+Sets filtering, shadows and detail together.	フィルタリング、影、細部をまとめて設定します
 Anti-Aliasing	アンチエイリアス
-Smooths edges. DLSS, FSR and XeSS can also upscale.	輪郭を滑らかにします。DLSS、FSR、XeSSは拡大もできます
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	輪郭を滑らかにします。DLSS、FSR、XeSSは低いレンダースケールから拡大もします
 Download DLSS	DLSSをダウンロード
 Render Scale	レンダースケール
 Lower is faster. Higher is smoother.	低いと高速、高いと滑らか
 Sharpening	シャープネス
 Makes the picture crisper.	映像をくっきりさせます
 Shadow Quality	影の品質
-How sharp shadows are. High needs more video memory.	影の鮮明さ。高はビデオメモリを多く使います
+How sharp shadows are.	影の鮮明さ
 Texture Filtering	テクスチャフィルタリング
 Keeps textures sharp at an angle.	斜めのテクスチャも鮮明に保ちます
 Ambient Occlusion	アンビエントオクルージョン
 Soft shading in corners.	隅の柔らかい陰影
 Ray-Traced AO	レイトレースAO
-Truer shading in corners. Half Resolution is faster.	隅の陰影がより正確になります。半解像度のほうが高速です
+Truer shading in corners.	隅の陰影がよりリアルになります
 Ray-Traced Shadows	レイトレースシャドウ
 Truer shadows of the sun.	太陽の影がより正確になります
 This graphics card has no ray tracing.	このグラフィックカードはレイトレーシングに対応していません
 Field of View	視野角
 How much you see at once.	一度に見える範囲
 Camera Distance	カメラ距離
-How far the camera stays behind the boy.	カメラが少年の後ろに離れる距離
+How far the camera stays behind you.	カメラが後ろに離れる距離
 Detail Distance	ディテール距離
 How far away models keep their detail.	モデルが細部を保つ距離
 Motion Blur	モーションブラー
-Blurs the picture when the camera turns quickly.	カメラが速く回ると映像がぼけます
+Blurs fast movement.	速い動きをぼかします
 Depth of Field	被写界深度
 Blurs what is out of focus.	ピントの外をぼかします
 Bloom	ブルーム
@@ -98,7 +99,7 @@ Fog that light shines through.	光が差し込む霧
 Light Shafts	光の筋
 Rays of light through mist and gaps.	霧や隙間を通る光の筋
 Volume	音量
-How loud the whole game is.	ゲーム全体の音量
+How loud the game is.	ゲームの音量
 Speaker Setup	スピーカー構成
 Headphones needs Windows Sonic or Dolby Atmos.	ヘッドホンにはWindows SonicかDolby Atmosが必要です
 Audio Device	音声デバイス
@@ -117,10 +118,6 @@ Invert Mouse X	マウス左右反転
 Moving the mouse right looks left.	マウスを右に動かすと左を向きます
 Invert Mouse Y	マウス上下反転
 Moving the mouse forward looks down.	マウスを前に動かすと下を向きます
-Mouse in Menus	メニューでマウスを使う
-Left selects, right goes back, the wheel moves.	左で決定、右で戻る、ホイールで移動します
-Mouse Pointer	マウスポインター
-Point and click in the menus.	メニューで指してクリックします
 Button Prompts	ボタン表示
 Controller Layout	コントローラ配置
 What the controller's buttons do.	コントローラの各ボタンの操作
@@ -129,11 +126,11 @@ The buttons the game shows. Automatic follows the last device used.	ゲームに
 Vibration	振動
 How strongly the controller vibrates.	コントローラーの振動の強さ
 Language	言語
-The language of menus, subtitles and voices.	メニュー、字幕、音声の言語
+The language of voices and texts.	音声とテキストの言語
 Menu Size	メニューの大きさ
-The size of menus and subtitles.	メニューと字幕の大きさです。
+The size of the menus.	メニューの大きさ
 HUD Size	HUDの大きさ
-The size of the hints in play.	プレイ中のヒントの大きさです。
+The size of the HUD.	HUDの大きさ
 HUD Width	HUDの幅
 Where the HUD sits on wide screens.	横長の画面でのHUDの位置
 HUD Edge Distance	HUDの端からの距離
@@ -144,7 +141,7 @@ Performance Overlay	パフォーマンス表示
 Shows the frame rate and more in the corner.	隅にフレームレートなどを表示します
 Save Folder	セーブ先フォルダ
 Save Backups	セーブのバックアップ
-How many backups to keep of each save.	各セーブで残すバックアップの数
+How many backups to keep.	残すバックアップの数
 Trico's Drool	トリコのよだれ
 Trico drools over the smell pots. Cut before release.	トリコが匂いの壺によだれを垂らします。発売前にカットされました
 Cut Narration	カットされた語り
@@ -178,6 +175,7 @@ Custom	カスタム
 Custom...	指定...
 {} (Custom)	{}（指定値）
 Automatic	自動
+Automatic ({})	自動（{}）
 Default	標準
 Documents	ドキュメント
 Unlimited	無制限
@@ -270,9 +268,10 @@ Back	戻る
 Yes	はい
 No	いいえ
 Trophies	トロフィー
+{} of {} trophies earned.	トロフィー {} / {} 獲得
 Quit Game	ゲームの終了
 Quit the game?	ゲームを終了しますか？
-Progress is kept up to the last checkpoint.	最後のチェックポイントまで保存されます
+Ends the game. The last moments may not be saved.	ゲームを終了します。直前の内容は保存されないことがあります
 Put this page back to default?	このページを初期化しますか？
 Counts from the next start.	次の起動から有効になります
 That can't be changed right now.	今は変更できません
@@ -301,6 +300,13 @@ Play	プレイ
 Reset Settings	設定を初期化
 Open Logs	ログを開く
 Join the Discord	Discordに参加
+Choosing settings for this PC...	このPC向けの設定を選んでいます...
+Settings are chosen for {}.	{}向けの設定になっています
+Preparing for your graphics card, {} %	グラフィックカード用に準備中、{} %
+Play now? The game may stutter until your graphics card is prepared.	今すぐ遊びますか？準備が終わるまで動きが途切れることがあります
+Play Now	今すぐプレイ
+Wait	待つ
+The game starts when your graphics card is prepared, {} %	グラフィックカードの準備が終わると始まります、{} %
 Uninstall	アンインストール
 Update	更新
 Undo Update	更新を取り消す

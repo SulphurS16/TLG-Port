@@ -37,6 +37,11 @@ impl Bound {
     pub fn key(&self) -> (usize, u32) {
         (self.buffer as usize, self.offset)
     }
+    /// Where the processor writes it, of a part of the frame's memory. (To be written only: it may lie on the card.)
+    pub fn ptr(&self) -> Option<*mut u8> {
+        // SAFETY: kept as `get` says; within the buffer, as whoever made this one was given it.
+        self.get().map(|b| b.ptr()).filter(|p| !p.is_null()).map(|p| unsafe { p.add(self.offset as usize) })
+    }
     pub fn get(&self) -> Option<&Buffer> {
         // SAFETY: kept by the device for as long as a tape can name it.
         unsafe { self.buffer.as_ref() }
@@ -203,6 +208,8 @@ pub struct Tape {
     pub given: Option<std::time::Instant>,
     /// Numbers of the same kind that end with its own (`Memory`).
     pub(crate) holds: Vec<u64>,
+    /// Done when its commands are made, right before they go to the device: what changes until the last moment is written into the frame's memory then.
+    pub last: Option<Box<dyn FnOnce() + Send>>,
 }
 // SAFETY: the addresses in it are kept until it has run. While it is run, several threads only read it (its pieces of work are
 // taken out before that, and handed out one by one).
@@ -253,6 +260,7 @@ impl Tape {
         self.chunks.clear();
         self.spare = (0, 0, 0);
         self.late.clear();
+        self.last = None;
         self.kind = 0;
         (self.frame, self.given) = (0, None);
     }

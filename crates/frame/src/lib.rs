@@ -18,6 +18,7 @@ mod profile;
 mod programs;
 mod recorder;
 mod resource;
+mod store;
 mod tape;
 
 pub use crew::Crew;

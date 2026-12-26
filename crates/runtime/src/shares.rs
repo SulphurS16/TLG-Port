@@ -71,7 +71,7 @@ pub fn length() -> f32 {
 
 /// How many of the console's frames have gone by with the frame that begins: for what counts them. (At thirty a second one each time.)
 static GONE: AtomicU32 = AtomicU32::new(1);
-fn gone() -> i32 {
+pub fn gone() -> i32 {
     GONE.load(Relaxed) as i32
 }
 /// The same in quarters of those.
@@ -312,6 +312,74 @@ thread_local! {
 /// q = f^k and b = sqrt((1 - q) / ((1 - f) k)), the speeds times q / (f b), s and the step times b before it, the speeds times b after it. What f is only
 /// shows within it (it goes by the wind), so the last frame's is taken.
 extern "sysv64" fn swing(step: f32, o: u64) {
+    swings(step, o);
+    if NOTES.load(Relaxed) {
+        // SAFETY: the object the game's function has just worked on.
+        note_swing(step, o, unsafe { [rd::<[f32; 3]>(o + 0x100), rd::<[f32; 3]>(o + 0x110)] });
+    }
+}
+
+/// For tests (`pretend swings <seconds> <name>`): how fast what swings is, by half seconds of the game's time, into `swings-<name>.txt` of the run's folder: a line for each thing and half second, the time,
+/// the thing (in the order they came), how many frames, its two speeds in the mean of the time and at most. The same scene at other rates has to look alike (`tools/native/clothes.py`).
+static NOTES: AtomicBool = AtomicBool::new(false);
+struct Notes {
+    name: String,
+    until: f64,
+    /// The game's time since then, by the thing it was told of first in each frame.
+    time: f64,
+    frame: u64,
+    things: std::collections::HashMap<u64, usize>,
+    /// By half second and thing: frames, time, speeds times time, the most.
+    sums: std::collections::BTreeMap<(u32, usize), (u32, f64, [f64; 2], [f32; 2])>,
+}
+static NOTED: Mutex<Option<Notes>> = Mutex::new(None);
+impl Notes {
+    fn write(self) {
+        let mut t = String::new();
+        for ((half, thing), (frames, time, sums, most)) in &self.sums {
+            let mean = sums.map(|s| s / time.max(1e-9));
+            t.push_str(&format!("{:.1} {thing} {frames} {:.5} {:.5} {:.5} {:.5}\n", *half as f64 / 2.0, mean[0], mean[1], most[0], most[1]));
+        }
+        if let Some(d) = crate::run_dir() {
+            let f = d.join(format!("swings-{}.txt", self.name));
+            let _ = std::fs::write(&f, t);
+            crate::info!("shares: {} things that swing noted in {}", self.things.len(), f.display());
+        }
+    }
+}
+fn note_swing(step: f32, o: u64, v: [[f32; 3]; 2]) {
+    let mut g = NOTED.lock();
+    let Some(n) = g.as_mut() else { return };
+    let now = crate::bytime::frames();
+    if n.frame != now {
+        (n.frame, n.time) = (now, n.time + step.max(0.0) as f64);
+    }
+    if n.time > n.until {
+        NOTES.store(false, Relaxed);
+        g.take().unwrap().write();
+        return;
+    }
+    let count = n.things.len();
+    let thing = *n.things.entry(o).or_insert(count);
+    let e = n.sums.entry(((n.time * 2.0) as u32, thing)).or_default();
+    let fast = v.map(|v| v.iter().map(|x| x * x).sum::<f32>().sqrt());
+    (e.0, e.1) = (e.0 + 1, e.1 + step.max(0.0) as f64);
+    for i in 0..2 {
+        e.2[i] += (fast[i] * step.max(0.0)) as f64;
+        e.3[i] = e.3[i].max(fast[i]);
+    }
+}
+pub fn note_swings(seconds: f64, name: &str) {
+    // (`pretend swings 0 x`: what there is by now is enough. Where nothing swings nobody would say so.)
+    if let (true, Some(n)) = (seconds <= 0.0, NOTED.lock().take()) {
+        NOTES.store(false, Relaxed);
+        return n.write();
+    }
+    *NOTED.lock() = Some(Notes { name: name.to_string(), until: seconds, time: 0.0, frame: 0, things: Default::default(), sums: Default::default() });
+    NOTES.store(true, Relaxed);
+}
+
+fn swings(step: f32, o: u64) {
     static KNOWN: Mutex<Option<std::collections::HashMap<u64, f32>>> = Mutex::new(None);
     /// Both speeds, a row each; how much the way of what it hangs on counts.
     const SPEEDS: [u64; 6] = [0x100, 0x104, 0x108, 0x110, 0x114, 0x118];

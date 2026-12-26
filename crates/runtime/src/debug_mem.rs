@@ -61,7 +61,7 @@ fn readable(addr: u64, len: u64) -> bool {
         return false;
     }
     let st = crate::mem::map_read();
-    st.find(addr).is_some_and(|v| v.kind != crate::mem::VmaKind::Reserved && addr + len <= v.end())
+    st.find(addr).is_some_and(|v| !v.kind.empty() && addr + len <= v.end())
 }
 
 pub fn peek(expr: &str, n: u64) -> Result<(), String> {

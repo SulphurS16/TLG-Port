@@ -4,7 +4,7 @@
 use super::layer::{self, Counts};
 use super::patch::{base, rd, wr};
 use super::room::{Room, Work};
-use super::{between, device, frames, latency, look, screen, showing, things, watching};
+use super::{between, device, eyes, frames, latency, look, screen, showing, things, watching};
 use crate::{pacing, spans};
 use gpu::Access;
 use parking_lot::{Condvar, Mutex};
@@ -255,13 +255,13 @@ impl Shown {
         l.rec.other(&uses, |_| {});
     }
     /// It has been handed to the device: on its way to the window. (On the thread for frames.) `between`: how far on from the last frame it is, if it isn't the engine's own.
-    fn send(&self, submission: u64, at: Option<(Instant, Duration)>, between: Option<Option<f32>>, view: Option<super::view::View>) {
+    fn send(&self, submission: u64, at: Option<(Instant, Duration)>, between: Option<Option<f32>>, view: Option<super::view::View>, of: u32) {
         if let Some(p) = self.picture {
             watching::shown(p, self.motion, between.flatten(), view);
         }
         // (As many images of the window as pictures between need, for as long as there may be some: to make them again takes a tenth of a second.)
         let ready = self.picture.and_then(|p| screen::put(p, self.hdr, if between::wanted() != 0 { 2 } else { 0 }));
-        showing::coming(showing::Coming { ready, submission, at, frame: self.frame, last: !matches!(between, Some(Some(_))), recorded: self.recorded, handed: Instant::now() });
+        showing::coming(showing::Coming { ready, submission, at, frame: self.frame, last: !matches!(between, Some(Some(_))), recorded: self.recorded, handed: Instant::now(), part: (between.flatten().unwrap_or(1.0), of), view, had: super::turn::had() });
     }
 }
 
@@ -277,7 +277,7 @@ fn run(m: &mut frame::Made, told: between::Many, shown: Shown, first: Instant, a
         let t = Instant::now();
         let mut wrong = None;
         let behind = apart * (i - 1);
-        let n = device().run_made(m, |c| wrong = told.tell(i, first + behind, apart, c).err())?;
+        let n = device().run_made(m, |c| wrong = told.tell(i, latency::on_screen(first + behind), apart, c).err())?;
         if let Some(e) = wrong {
             super::log(1, &format!("picture {i} between two frames: {e}"));
         }
@@ -286,7 +286,7 @@ fn run(m: &mut frame::Made, told: between::Many, shown: Shown, first: Instant, a
         }
         // (Without what the window takes to give an image: that is no work.)
         let took = t.elapsed().as_nanos() as u64;
-        shown.send(n, Some((first + behind, behind)), Some((i < told.n).then_some(i as f32 / told.n as f32)), told.view());
+        shown.send(n, Some((first + behind, behind)), Some((i < told.n).then_some(i as f32 / told.n as f32)), told.view(), told.n);
         let old = RUNNING.load(Relaxed);
         RUNNING.store((old * 31 + took.min(old * 4 + 300_000)) / 32, Relaxed);
         (before, last) = (last, n);
@@ -330,8 +330,12 @@ pub fn present(renderer: u64, scene: u64) {
             super::rays::over(l, None);
         }
         // (For the watch over the pictures: how the points of this one moved.)
-        let (motion, view) = if watching::on() { super::upscaling::motion(l).unzip() } else { (None, None) };
+        let (motion, view) = if watching::on() || eyes::on() { super::upscaling::motion(l).unzip() } else { (None, None) };
         let shown = Shown { picture, motion, hdr, recorded: t0, frame: latency::recorded() };
+        let late = if pictures.is_none() { between::late(l) } else { None };
+        if super::turn::LOG.load(Relaxed) && pictures.is_none() {
+            crate::info!("turn: a frame of one picture, to be turned late {}", late.is_some());
+        }
         // What all recordings of the frame name goes when the last one has run.
         let mut hold = between::hold(l);
         let mut many = 1;
@@ -375,7 +379,9 @@ pub fn present(renderer: u64, scene: u64) {
         l.frame += 1;
         super::upscaling::next_frame(l, hdr);
         let steps = l.rec.counts();
+        let turned = late.is_some() && many == 1;
         let after = move |submission| {
+            let view = if turned { between::Late::view() } else { view.flatten() };
             screen::write(shots, submission);
             if let Some(lines) = lines {
                 look::trace(lines, frame, taken.as_ref().map(|t| t.1.as_str()));
@@ -386,10 +392,17 @@ pub fn present(renderer: u64, scene: u64) {
             }
             if many == 1 {
                 // (Without a limit it is shown as soon as it is done.)
-                shown.send(submission, (first > t0).then_some((first, Duration::ZERO)), None, view.flatten());
+                shown.send(submission, (first > t0).then_some((first, Duration::ZERO)), None, view, 1);
             }
         };
-        let n = l.hand_over_as(Some(Box::new(after)), |t| hold.into_iter().for_each(|h| t.give_memory(h)));
+        let n = l.hand_over_as(Some(Box::new(after)), |t| {
+            hold.into_iter().for_each(|h| t.give_memory(h));
+            // (The newest movement of the mouse, right before the frame goes to the card.)
+            if let Some(late) = late.filter(|_| many == 1) {
+                let step = Duration::from_secs_f64((crate::shares::length() as f64 / 30.0).clamp(0.0, 0.2));
+                t.last = Some(Box::new(move || late.tell(latency::on_screen(first.max(Instant::now())), step)));
+            }
+        });
         f.plan();
         between::frame_begins(l);
         super::rays::frame_begins(l);

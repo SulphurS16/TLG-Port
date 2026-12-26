@@ -17,8 +17,9 @@
 //! mouse buttons select (left: Cross) and go back (right: Circle) and the
 //! wheel moves the selection (d-pad), instead of their bindings
 //! (`menu_mouse`); a button keeps its meaning until released.
-//! Mouse: a click into the window captures it (raw counts, no pointer
-//! acceleration); F1 or leaving the window releases it. Mouse look turns the
+//! Mouse: what it is for goes by itself (`window::Hand`: the view while
+//! playing, the system's own pointer in menus); F1 lets go of it until the
+//! next click. Mouse look turns the
 //! game camera by the raw counts (`title_patches` camera hook: no dead zone,
 //! response curve or smoothing; sensitivity per axis). It is never turned
 //! into right-stick input: while that camera is not updating (menus, other
@@ -361,11 +362,10 @@ fn mouse_scale(s: &Bindings) -> (f32, f32) {
     (if s.invert_x != ix { -bx } else { bx }, if s.invert_y != iy { -by } else { by })
 }
 
-/// Whether a click captures the mouse (mouse look, menu mouse or a mouse
-/// button bound).
-pub fn mouse_capture_enabled() -> bool {
+/// Whether the player plays with the mouse at all: it turns the view, or one of its buttons does something.
+pub fn mouse_plays() -> bool {
     let s = settings();
-    s.mouse_look || s.menu_mouse || s.map.iter().any(|(_, ins)| ins.iter().any(|i| !matches!(i, Input::Key(_))))
+    s.mouse_look || s.map.iter().any(|(_, ins)| ins.iter().any(|i| !matches!(i, Input::Key(_))))
 }
 
 /// Wheel notches turn into presses of this length.
@@ -413,7 +413,6 @@ fn mouse_sample(s: &Bindings, m: &mut MouseState, in_menu: bool) -> ((f32, f32),
     if dt >= 4.0 || !captured {
         let (dx, dy, wheel) = window::take_mouse();
         m.last = now;
-        let (dx, dy) = if in_menu && captured && (dx != 0 || dy != 0) && crate::menu_pointer::moved(dx, dy) { (0, 0) } else { (dx, dy) };
         let (sx, sy) = mouse_scale(s);
         let rad = DEG_PER_COUNT.to_radians();
         m.rs = (0.0, 0.0);
@@ -432,7 +431,7 @@ fn mouse_sample(s: &Bindings, m: &mut MouseState, in_menu: bool) -> ((f32, f32),
             note_dropped_motion(dx.unsigned_abs() + dy.unsigned_abs());
         }
         if wheel != 0 {
-            m.wheel_menu = in_menu && s.menu_mouse;
+            m.wheel_menu = in_menu;
         }
         if wheel > 0 {
             m.wheel_up_until = now + WHEEL_PRESS_MS;
@@ -452,10 +451,6 @@ fn mouse_sample(s: &Bindings, m: &mut MouseState, in_menu: bool) -> ((f32, f32),
 pub fn mouse_motion(dx: i64, dy: i64) -> bool {
     if dx.abs() + dy.abs() > 2 {
         crate::pc_prompts::used(crate::pc_prompts::Style::Keyboard);
-    }
-    // (In menus the motion moves the menu pointer.)
-    if crate::title_patches::in_menu() == Some(true) && crate::menu_pointer::moved(dx, dy) {
-        return true;
     }
     if crate::tune::get(crate::tune::MOUSE_DIRECT) == 0 || !crate::title_patches::camera_hooked() {
         return false;
@@ -511,7 +506,7 @@ fn keyboard_mouse(st: &mut PadState) {
     // Mouse buttons pressed in a menu stay menu input until released (and
     // buttons held from play stay play input).
     m.menu_buttons &= buttons;
-    if s.menu_mouse && in_menu {
+    if in_menu {
         let new = buttons & !m.prev_buttons;
         // (A left click's buttons are chosen as it goes down: by the menu
         // pointer's place.)

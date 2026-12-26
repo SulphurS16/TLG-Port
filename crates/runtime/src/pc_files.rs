@@ -584,11 +584,50 @@ impl Archive {
     /// A file by name (the base archives hash names as they are, the patch
     /// archives upper-case).
     fn read(&self, name: &str) -> Option<Vec<u8>> {
-        [name.to_ascii_uppercase(), name.to_string(), format!("/{name}"), format!("/{name}").to_ascii_uppercase()]
-            .iter()
-            .find_map(|v| self.by_md5.get(&md5(v.as_bytes())))
-            .and_then(|&i| self.entry(i))
+        self.place(name).and_then(|i| self.entry(i))
     }
+    fn place(&self, name: &str) -> Option<usize> {
+        [name.to_ascii_uppercase(), name.to_string(), format!("/{name}"), format!("/{name}").to_ascii_uppercase()].iter().find_map(|v| self.by_md5.get(&md5(v.as_bytes())).copied())
+    }
+    /// The names of all others, which the first entry holds, with their places: a line each in the game's archives, in the entries' order; with a zero behind each in the update's, in another order.
+    fn names(&self) -> Vec<(String, usize)> {
+        let all = self.entry(0).unwrap_or_default();
+        String::from_utf8_lossy(&all).split(['\n', '\0']).map(|n| n.trim_end_matches('\r')).filter(|n| !n.is_empty()).filter_map(|n| Some((n.to_string(), self.place(n)?))).collect()
+    }
+}
+
+/// All files of the archives that come with the start, in these folders, whose names end so: each name once, the first folder's and the update's (`trico_bootp`) before the game's own.
+pub fn all_of(folders: &[std::path::PathBuf], ending: &str) -> Vec<Vec<u8>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for name in ["trico_bootp.psarc", "trico_boot.psarc"] {
+        for f in folders {
+            let Some(a) = Archive::open(&f.join(name)) else { continue };
+            let mut l: Vec<usize> =
+                a.names().into_iter().map(|(n, i)| (n.trim_start_matches('/').to_ascii_lowercase(), i)).filter(|(n, _)| n.ends_with(ending) && seen.insert(n.clone())).map(|x| x.1).collect();
+            l.sort_unstable();
+            // (Tens of thousands of small ones: read by several threads, in their order in the file.)
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let found = Mutex::new(Vec::with_capacity(l.len()));
+            std::thread::scope(|s| {
+                for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8) {
+                    s.spawn(|| {
+                        let mut mine = Vec::new();
+                        loop {
+                            let from = next.fetch_add(64, Ordering::Relaxed);
+                            let Some(some) = l.get(from..l.len().min(from + 64)).filter(|s| !s.is_empty()) else { break };
+                            mine.extend(some.iter().filter_map(|&i| Some((i, a.entry(i)?))));
+                        }
+                        found.lock().append(&mut mine);
+                    });
+                }
+            });
+            let mut found = found.into_inner();
+            found.sort_by_key(|x| x.0);
+            out.extend(found.into_iter().map(|x| x.1));
+        }
+    }
+    out
 }
 
 /// A file of the game's archives (patch over base; the language's first,

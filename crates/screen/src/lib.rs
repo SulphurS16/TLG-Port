@@ -95,6 +95,11 @@ impl Screen {
         Ok(self.made.len() - 1)
     }
 
+    /// Has its programs made for windows of these formats, before one is there.
+    pub fn ready(&mut self, formats: &[Format]) -> Result<(), String> {
+        formats.iter().try_for_each(|f| self.pipeline(*f).map(drop))
+    }
+
     /// Draws a picture (its place in the table, readable now) into an image of the window that can be drawn to now, black around
     /// it. Not within a pass.
     pub fn draw(&mut self, c: &mut Commands, picture: u32, size: (u32, u32), to: &View, window: (u32, u32), at: Rect, look: &Look) -> Result<(), String> {

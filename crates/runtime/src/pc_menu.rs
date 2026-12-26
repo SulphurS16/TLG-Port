@@ -8,9 +8,8 @@
 //! the port, `title_patches`): a call whose first argument is `MARKER`
 //! is a request (`call`), its answers pushed back as strings. While a PC
 //! page is open the game's pad reads see a neutral pad (`take_pad`) and the
-//! page gets the input instead; in menus the captured mouse moves a pointer
-//! the script draws (raw counts, no acceleration), and its buttons and
-//! wheel select, go back and scroll.
+//! page gets the input instead; the mouse is the system's own pointer
+//! (`window::Hand`), and its buttons and wheel select, go back and scroll.
 
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -144,19 +143,23 @@ pub fn take_pad(mut st: crate::input::PadState) -> crate::input::PadState {
     crate::input::PadState::default()
 }
 
-/// Mouse input while a menu has the pointer: raw counts move it; buttons
-/// (bit 0 left, bit 1 right) and wheel notches. Returns whether it was taken.
+/// The pointer is there now, in 1920x1080 units.
+pub fn point(x: f32, y: f32) {
+    let mut n = NAV.lock();
+    (n.px, n.py, n.moved) = (x, y, true);
+}
+
+/// The mouse while a page is open: buttons (bit 0 left, bit 1 right) and wheel notches, and for tests how far it moved. Returns whether it was taken.
 pub fn mouse(dx: i64, dy: i64, buttons: u32, wheel: i32) -> bool {
     if !is_open() {
         return false;
     }
     let mut n = NAV.lock();
-    // (One count, one 1080p pixel: the pointer moves like the desktop's at
-    // its default speed without acceleration.)
     if dx != 0 || dy != 0 {
         n.px = (n.px + dx as f32).clamp(0.0, 1919.0);
         n.py = (n.py + dy as f32).clamp(0.0, 1079.0);
         n.moved = true;
+        crate::menu_pointer::rests_at((n.px, n.py));
     }
     n.mpressed |= buttons & !n.mbuttons;
     n.mbuttons = buttons;
@@ -214,6 +217,7 @@ pub fn call(args: &[String]) -> Vec<String> {
             OPEN.store(true, Ordering::Relaxed);
             let mut n = NAV.lock();
             (n.held, n.pressed, n.mbuttons, n.mpressed, n.wheel) = (u32::MAX, 0, 0, 0, 0);
+            (n.px, n.py) = crate::menu_pointer::at();
             vec![]
         }
         "closed" => {
@@ -270,9 +274,6 @@ pub fn call(args: &[String]) -> Vec<String> {
         }
         // lua -> queued script text (development console)
         "lua" => std::mem::take(&mut *LUA_QUEUE.lock()),
-        // menu_ptr -> x y shown-seconds kind (the menu pointer in the
-        // game's own menus: menu_pointer)
-        "menu_ptr" => crate::menu_pointer::script(),
         // guide_slots -> the prompts' picture slots' texture names (the
         // script loads them ahead of the guides)
         // trophy_toast -> name, line above, icon u0 v0 u1 v1 (nothing waiting: nothing)

@@ -121,6 +121,14 @@ fn frame_in(w: f32, h: f32) -> (f32, f32) {
     if w * 9.0 > h * 16.0 { (h * 16.0 / 9.0, h) } else { (w, w * 9.0 / 16.0) }
 }
 
+/// A point of the picture, as parts of its width and height, in the menus' own units: 1920x1080 over the area they are drawn in.
+pub fn on_menus(x: f32, y: f32) -> (f32, f32) {
+    let r = RENDER_SIZE.load(std::sync::atomic::Ordering::Relaxed);
+    let (w, h) = if r == 0 { (1920.0, 1080.0) } else { ((r >> 32) as f32, r as u32 as f32) };
+    let (left, top, wide, high) = ui_area(w, h);
+    ((x * w - left) / wide * 1920.0, (y * h - top) / high * 1080.0)
+}
+
 /// The interface area in a `w` x `h` target: x, y, width, height - the
 /// largest 16:9 area in the middle, at the menus and HUD size.
 pub fn ui_area(w: f32, h: f32) -> (f32, f32, f32, f32) {

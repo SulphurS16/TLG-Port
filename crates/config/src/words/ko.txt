@@ -3,31 +3,32 @@
 Game	게임
 Display	표시
 Graphics	화질
+Image	영상
 Effects	효과
-Sound	소리
 Controls	조작
+General	일반
 Keys and Buttons	키와 버튼
-Interface	인터페이스
+Rebind Keys	키 설정 변경
+Choose an action, then press its new key or mouse button.	조작을 고르고 새 키나 마우스 버튼을 누르십시오
+Rebind Controller	컨트롤러 설정 변경
+Choose an action, then press its new controller button.	동작을 고른 뒤 새 컨트롤러 버튼을 누르세요
 Saves	저장
 Extras	추가 콘텐츠
 PC Settings	PC 설정
 Frame rate, resolution, screen and window.	프레임, 해상도, 화면과 창
-Anti-aliasing, upscaling, shadows and lighting.	안티앨리어싱, 업스케일링, 그림자와 조명
+Quality, ray tracing and the camera.	화질, 레이 트레이싱, 카메라
+Anti-aliasing, upscaling, HUD and menus.	안티앨리어싱, 업스케일링, HUD와 메뉴
 Blur, glow and other effects.	블러, 빛 번짐 등의 효과
-Volume, speakers and audio device.	음량, 스피커와 오디오 장치
 Mouse, button prompts, keys and buttons.	마우스, 버튼 안내, 키와 버튼
-Language, menu size and intro logos.	언어, 메뉴 크기와 시작 로고
+Sound, language and more.	사운드, 언어 등
+Save folder, backups and PS4 saves.	저장 폴더, 백업, PS4 저장 데이터
 Where saves are kept.	저장 데이터가 있는 곳
 Cut content still in the game's files.	게임 파일에 남아 있는 삭제된 콘텐츠
-A key or mouse button for every control.	모든 조작에 키나 마우스 버튼을 지정합니다
-Controller Buttons	컨트롤러 버튼
-A controller button for every control.	모든 조작에 컨트롤러 버튼을 지정합니다
-The trophies you have and those still to come.	획득한 트로피와 남은 트로피
 # Settings and what they are for
 Frame Rate Limit	프레임 제한
-The most frames per second. The game keeps its speed.	초당 최대 프레임 수. 게임 속도는 그대로입니다
+The most frames per second.	초당 최대 프레임 수.
 Enter a number from {} to {}.	{}에서 {} 사이의 수를 입력하십시오
-Stops tearing. Fast has less delay. Off has the least.	화면 찢김을 막습니다. 빠르게는 지연이 적고 OFF는 가장 적습니다
+Stops tearing. Off has the least delay.	화면 찢김을 막습니다. OFF는 지연이 가장 적습니다
 Low Latency	저지연
 Starts each frame as late as possible for faster response.	각 프레임을 가능한 한 늦게 시작해 반응을 빠르게 합니다
 Frames In Between	중간 프레임
@@ -56,33 +57,33 @@ How bright white is in HDR.	HDR에서 흰색의 밝기
 Graphics Card	그래픽 카드
 The card that draws the game.	게임을 그리는 카드
 Quality Preset	품질 프리셋
-Sets filtering, shadows and lighting together.	필터링, 그림자, 조명을 함께 설정합니다
+Sets filtering, shadows and detail together.	필터링, 그림자, 세부 묘사를 함께 설정합니다
 Anti-Aliasing	안티앨리어싱
-Smooths edges. DLSS, FSR and XeSS can also upscale.	가장자리를 매끄럽게 합니다. DLSS, FSR, XeSS는 업스케일링도 합니다
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	가장자리를 매끄럽게 합니다. DLSS, FSR, XeSS는 낮은 렌더 배율에서 업스케일링도 합니다
 Download DLSS	DLSS 다운로드
 Render Scale	렌더 배율
 Lower is faster. Higher is smoother.	낮으면 빠르고 높으면 매끄럽습니다
 Sharpening	선명도
 Makes the picture crisper.	화면을 더 또렷하게 합니다
 Shadow Quality	그림자 품질
-How sharp shadows are. High needs more video memory.	그림자의 선명도. 높음은 비디오 메모리를 더 씁니다
+How sharp shadows are.	그림자의 선명도
 Texture Filtering	텍스처 필터링
 Keeps textures sharp at an angle.	비스듬한 텍스처도 선명하게 유지
 Ambient Occlusion	앰비언트 오클루전
 Soft shading in corners.	구석의 부드러운 음영
 Ray-Traced AO	레이 트레이싱 AO
-Truer shading in corners. Half Resolution is faster.	구석의 음영이 더 사실적입니다. 절반 해상도가 더 빠릅니다
+Truer shading in corners.	구석의 음영이 더 사실적입니다
 Ray-Traced Shadows	레이 트레이싱 그림자
 Truer shadows of the sun.	해의 그림자가 더 사실적입니다
 This graphics card has no ray tracing.	이 그래픽 카드는 레이 트레이싱을 지원하지 않습니다
 Field of View	시야각
 How much you see at once.	한 번에 보이는 범위
 Camera Distance	카메라 거리
-How far the camera stays behind the boy.	카메라가 소년 뒤에 떨어지는 거리
+How far the camera stays behind you.	카메라가 뒤로 떨어지는 거리
 Detail Distance	디테일 거리
 How far away models keep their detail.	모델이 디테일을 유지하는 거리
 Motion Blur	모션 블러
-Blurs the picture when the camera turns quickly.	카메라가 빨리 돌 때 화면을 흐리게 합니다
+Blurs fast movement.	빠른 움직임을 흐리게 합니다
 Depth of Field	피사계 심도
 Blurs what is out of focus.	초점 밖을 흐리게 합니다
 Bloom	블룸
@@ -98,7 +99,7 @@ Fog that light shines through.	빛이 비쳐 드는 안개
 Light Shafts	빛줄기
 Rays of light through mist and gaps.	안개와 틈 사이의 빛줄기
 Volume	음량
-How loud the whole game is.	게임 전체의 음량
+How loud the game is.	게임의 음량
 Speaker Setup	스피커 구성
 Headphones needs Windows Sonic or Dolby Atmos.	헤드폰에는 Windows Sonic이나 Dolby Atmos가 필요합니다
 Audio Device	오디오 장치
@@ -117,10 +118,6 @@ Invert Mouse X	마우스 좌우 반전
 Moving the mouse right looks left.	마우스를 오른쪽으로 움직이면 왼쪽을 봅니다
 Invert Mouse Y	마우스 상하 반전
 Moving the mouse forward looks down.	마우스를 앞으로 움직이면 아래를 봅니다
-Mouse in Menus	메뉴에서 마우스 사용
-Left selects, right goes back, the wheel moves.	왼쪽은 선택, 오른쪽은 뒤로, 휠은 이동입니다
-Mouse Pointer	마우스 포인터
-Point and click in the menus.	메뉴에서 가리키고 클릭합니다
 Button Prompts	버튼 안내
 Controller Layout	컨트롤러 배치
 What the controller's buttons do.	컨트롤러 버튼의 기능
@@ -129,11 +126,11 @@ The buttons the game shows. Automatic follows the last device used.	게임에 �
 Vibration	진동
 How strongly the controller vibrates.	컨트롤러 진동의 세기
 Language	언어
-The language of menus, subtitles and voices.	메뉴, 자막, 음성의 언어
+The language of voices and texts.	음성과 텍스트의 언어
 Menu Size	메뉴 크기
-The size of menus and subtitles.	메뉴와 자막의 크기입니다.
+The size of the menus.	메뉴의 크기
 HUD Size	HUD 크기
-The size of the hints in play.	플레이 중 힌트의 크기입니다.
+The size of the HUD.	HUD의 크기
 HUD Width	HUD 너비
 Where the HUD sits on wide screens.	넓은 화면에서의 HUD 위치
 HUD Edge Distance	HUD 가장자리 간격
@@ -144,7 +141,7 @@ Performance Overlay	성능 표시
 Shows the frame rate and more in the corner.	구석에 프레임 등을 표시합니다
 Save Folder	저장 폴더
 Save Backups	저장 데이터 백업
-How many backups to keep of each save.	저장마다 보관할 백업 수
+How many backups to keep.	보관할 백업의 수
 Trico's Drool	트리코의 침
 Trico drools over the smell pots. Cut before release.	트리코가 향기 단지에 침을 흘립니다. 출시 전에 삭제되었습니다
 Cut Narration	삭제된 내레이션
@@ -178,6 +175,7 @@ Custom	사용자 지정
 Custom...	직접 지정...
 {} (Custom)	{} (사용자 지정)
 Automatic	자동
+Automatic ({})	자동({})
 Default	기본
 Documents	문서
 Unlimited	무제한
@@ -270,9 +268,10 @@ Back	뒤로
 Yes	예
 No	아니요
 Trophies	트로피
+{} of {} trophies earned.	트로피 {} / {} 획득
 Quit Game	게임 종료
 Quit the game?	게임을 종료할까요?
-Progress is kept up to the last checkpoint.	마지막 체크포인트까지 저장됩니다
+Ends the game. The last moments may not be saved.	게임을 종료합니다. 마지막 순간은 저장되지 않을 수 있습니다
 Put this page back to default?	이 페이지를 초기화할까요?
 Counts from the next start.	다음 시작부터 적용됩니다
 That can't be changed right now.	지금은 바꿀 수 없습니다
@@ -301,6 +300,13 @@ Play	플레이
 Reset Settings	설정 초기화
 Open Logs	로그 열기
 Join the Discord	Discord 참가
+Choosing settings for this PC...	이 PC에 맞는 설정을 고르는 중...
+Settings are chosen for {}.	{}에 맞춘 설정입니다
+Preparing for your graphics card, {} %	그래픽 카드에 맞게 준비 중, {} %
+Play now? The game may stutter until your graphics card is prepared.	지금 플레이하시겠습니까? 준비가 끝날 때까지 끊길 수 있습니다
+Play Now	지금 플레이
+Wait	대기
+The game starts when your graphics card is prepared, {} %	그래픽 카드 준비가 끝나면 시작합니다, {} %
 Uninstall	제거
 Update	업데이트
 Undo Update	업데이트 취소

@@ -3,31 +3,32 @@
 Game	Игра
 Display	Экран
 Graphics	Графика
+Image	Картинка
 Effects	Эффекты
-Sound	Звук
 Controls	Управление
+General	Общие
 Keys and Buttons	Клавиши и кнопки
-Interface	Интерфейс
+Rebind Keys	Назначение клавиш
+Choose an action, then press its new key or mouse button.	Выберите действие и нажмите новую клавишу или кнопку мыши.
+Rebind Controller	Кнопки контроллера
+Choose an action, then press its new controller button.	Выберите действие и нажмите новую кнопку контроллера.
 Saves	Сохранения
 Extras	Дополнительно
 PC Settings	Настройки ПК
 Frame rate, resolution, screen and window.	Частота кадров, разрешение, экран и окно.
-Anti-aliasing, upscaling, shadows and lighting.	Сглаживание, масштабирование, тени и свет.
+Quality, ray tracing and the camera.	Качество, трассировка лучей и камера.
+Anti-aliasing, upscaling, HUD and menus.	Сглаживание, масштабирование, HUD и меню.
 Blur, glow and other effects.	Размытие, свечение и эффекты.
-Volume, speakers and audio device.	Громкость, колонки и аудиоустройство.
 Mouse, button prompts, keys and buttons.	Мышь, подсказки кнопок, клавиши и кнопки.
-Language, menu size and intro logos.	Язык, размер меню и логотипы при запуске.
+Sound, language and more.	Звук, язык и другое.
+Save folder, backups and PS4 saves.	Папка сохранений, копии и сохранения PS4.
 Where saves are kept.	Где лежат сохранения.
 Cut content still in the game's files.	Вырезанное, что ещё есть в файлах игры.
-A key or mouse button for every control.	Клавиша или кнопка мыши для каждого действия.
-Controller Buttons	Кнопки контроллера
-A controller button for every control.	Кнопка контроллера для каждого действия.
-The trophies you have and those still to come.	Полученные трофеи и те, что ещё впереди.
 # Settings and what they are for
 Frame Rate Limit	Предел частоты кадров
-The most frames per second. The game keeps its speed.	Предел кадров в секунду. Скорость игры не меняется.
+The most frames per second.	Максимальное число кадров в секунду.
 Enter a number from {} to {}.	Введите число от {} до {}.
-Stops tearing. Fast has less delay. Off has the least.	Убирает разрывы кадра. Быстро снижает задержку. Выкл. даёт наименьшую.
+Stops tearing. Off has the least delay.	Убирает разрывы кадра. В положении Выкл. задержка наименьшая.
 Low Latency	Низкая задержка
 Starts each frame as late as possible for faster response.	Каждый кадр начинается как можно позже ради быстрого отклика.
 Frames In Between	Промежуточные кадры
@@ -56,33 +57,33 @@ How bright white is in HDR.	Насколько ярок белый цвет в H
 Graphics Card	Видеокарта
 The card that draws the game.	Карта, которая рисует игру.
 Quality Preset	Общее качество
-Sets filtering, shadows and lighting together.	Задаёт сразу фильтрацию, тени и свет.
+Sets filtering, shadows and detail together.	Задаёт сразу фильтрацию, тени и детализацию.
 Anti-Aliasing	Сглаживание
-Smooths edges. DLSS, FSR and XeSS can also upscale.	Сглаживает края. DLSS, FSR и XeSS умеют и масштабировать.
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	Сглаживает края. DLSS, FSR и XeSS ещё и масштабируют при сниженном масштабе рендеринга.
 Download DLSS	Скачать DLSS
 Render Scale	Масштаб рендеринга
 Lower is faster. Higher is smoother.	Ниже значение, выше скорость. Выше значение, глаже картинка.
 Sharpening	Резкость
 Makes the picture crisper.	Делает картинку чётче.
 Shadow Quality	Качество теней
-How sharp shadows are. High needs more video memory.	Насколько тени чёткие. Высокому качеству нужно больше видеопамяти.
+How sharp shadows are.	Насколько тени чёткие.
 Texture Filtering	Фильтрация текстур
 Keeps textures sharp at an angle.	Чёткие текстуры под углом.
 Ambient Occlusion	Затенение в углах
 Soft shading in corners.	Мягкие тени в углах.
 Ray-Traced AO	AO с трассировкой лучей
-Truer shading in corners. Half Resolution is faster.	Точнее тени в углах. Половинное разрешение быстрее.
+Truer shading in corners.	Точнее тени в углах.
 Ray-Traced Shadows	Трассируемые тени
 Truer shadows of the sun.	Точные тени от солнца.
 This graphics card has no ray tracing.	Эта видеокарта не поддерживает трассировку лучей.
 Field of View	Поле зрения
 How much you see at once.	Сколько видно за раз.
 Camera Distance	Дальность камеры
-How far the camera stays behind the boy.	Насколько далеко камера держится позади мальчика.
+How far the camera stays behind you.	Как далеко за вами держится камера.
 Detail Distance	Дальность детализации
 How far away models keep their detail.	На каком расстоянии модели сохраняют детали.
 Motion Blur	Размытие в движении
-Blurs the picture when the camera turns quickly.	Размывает картинку при быстром повороте камеры.
+Blurs fast movement.	Размывает быстрое движение.
 Depth of Field	Глубина резкости
 Blurs what is out of focus.	Размывает всё не в фокусе.
 Bloom	Свечение
@@ -98,7 +99,7 @@ Fog that light shines through.	Туман, сквозь который свет�
 Light Shafts	Лучи света
 Rays of light through mist and gaps.	Лучи света сквозь туман и щели.
 Volume	Громкость
-How loud the whole game is.	Громкость всей игры.
+How loud the game is.	Громкость игры.
 Speaker Setup	Конфигурация динамиков
 Headphones needs Windows Sonic or Dolby Atmos.	Наушникам нужен Windows Sonic или Dolby Atmos.
 Audio Device	Аудиоустройство
@@ -117,10 +118,6 @@ Invert Mouse X	Инверсия мыши по X
 Moving the mouse right looks left.	Движение мыши вправо поворачивает взгляд влево.
 Invert Mouse Y	Инверсия мыши по Y
 Moving the mouse forward looks down.	Движение мыши вперёд опускает взгляд вниз.
-Mouse in Menus	Мышь в меню
-Left selects, right goes back, the wheel moves.	Левая выбирает, правая возвращает, колесо двигает.
-Mouse Pointer	Указатель мыши
-Point and click in the menus.	Наводите и щёлкайте в меню.
 Button Prompts	Подсказки кнопок
 Controller Layout	Схема контроллера
 What the controller's buttons do.	Действия кнопок контроллера.
@@ -129,11 +126,11 @@ The buttons the game shows. Automatic follows the last device used.	Кнопки
 Vibration	Вибрация
 How strongly the controller vibrates.	Сила вибрации геймпада.
 Language	Язык
-The language of menus, subtitles and voices.	Язык меню, субтитров и озвучки.
+The language of voices and texts.	Язык голосов и текстов.
 Menu Size	Размер меню
-The size of menus and subtitles.	Размер меню и субтитров.
+The size of the menus.	Размер всех меню.
 HUD Size	Размер HUD
-The size of the hints in play.	Размер подсказок в игре.
+The size of the HUD.	Размер интерфейса HUD.
 HUD Width	Ширина интерфейса
 Where the HUD sits on wide screens.	Где располагается HUD на широких экранах.
 HUD Edge Distance	Отступ интерфейса
@@ -144,7 +141,7 @@ Performance Overlay	Оверлей статистики
 Shows the frame rate and more in the corner.	Показывает в углу частоту кадров и другое.
 Save Folder	Папка сохранений
 Save Backups	Копии сохранений
-How many backups to keep of each save.	Сколько копий каждого сохранения хранить.
+How many backups to keep.	Сколько копий хранить.
 Trico's Drool	Слюни Трико
 Trico drools over the smell pots. Cut before release.	Трико пускает слюни над пахучими горшками. Вырезано до выхода игры.
 Cut Narration	Вырезанный рассказ
@@ -178,6 +175,7 @@ Custom	Своё
 Custom...	Своё...
 {} (Custom)	{} (своё)
 Automatic	Авто
+Automatic ({})	Автоматически ({})
 Default	По умолчанию
 Documents	Документы
 Unlimited	Без ограничения
@@ -270,9 +268,10 @@ Back	Назад
 Yes	Да
 No	Нет
 Trophies	Трофеи
+{} of {} trophies earned.	Получено трофеев {} из {}.
 Quit Game	Выйти из игры
 Quit the game?	Выйти из игры?
-Progress is kept up to the last checkpoint.	Прогресс сохранён до последней контрольной точки.
+Ends the game. The last moments may not be saved.	Завершает игру. Последние мгновения могут не сохраниться.
 Put this page back to default?	Сбросить эту страницу?
 Counts from the next start.	Действует со следующего запуска.
 That can't be changed right now.	Сейчас это нельзя изменить.
@@ -301,6 +300,13 @@ Play	Играть
 Reset Settings	Сброс настроек
 Open Logs	Открыть логи
 Join the Discord	Наш Discord
+Choosing settings for this PC...	Подбор настроек для этого ПК...
+Settings are chosen for {}.	Настройки подобраны для {}.
+Preparing for your graphics card, {} %	Подготовка для вашей видеокарты, {} %
+Play now? The game may stutter until your graphics card is prepared.	Играть сейчас? Игра может подтормаживать, пока видеокарта не подготовлена.
+Play Now	Играть сейчас
+Wait	Ждать
+The game starts when your graphics card is prepared, {} %	Игра начнётся, когда видеокарта будет подготовлена, {} %
 Uninstall	Удалить
 Update	Обновить
 Undo Update	Откатить обновление

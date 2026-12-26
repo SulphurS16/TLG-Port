@@ -34,7 +34,7 @@ fn choose_addr(st: &MemState, hint: u64, size: u64, align: u64, flags: i32) -> R
             let mut a = hint;
             while a < hint + size {
                 if let Some(v) = st.find(a) {
-                    if v.kind != VmaKind::Reserved {
+                    if !v.kind.empty() {
                         return Err(ENOMEM);
                     }
                     a = v.end();
@@ -252,7 +252,7 @@ sysv! {
     fn sceKernelQueryMemoryProtection(addr: u64, start: *mut u64, end: *mut u64, prot: *mut u32) -> i32 {
         let st = mem::map_read();
         match st.find(addr) {
-            Some(v) if v.kind != VmaKind::Reserved => {
+            Some(v) if !v.kind.empty() => {
                 if !start.is_null() { *start = v.start; }
                 if !end.is_null() { *end = v.end() - 1; }
                 if !prot.is_null() { *prot = v.prot; }
@@ -274,7 +274,7 @@ sysv! {
         q.bits = match v.kind {
             VmaKind::Flexible => 1 | 0x10,
             VmaKind::Direct => 2 | 0x10,
-            VmaKind::Reserved => 0,
+            VmaKind::Reserved | VmaKind::Other => 0,
             _ => 0x10,
         };
         let n = v.name.len().min(31);

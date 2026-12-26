@@ -165,7 +165,8 @@ impl Swapchain {
                 Present::Immediate => vk::PresentModeKHR::IMMEDIATE,
             };
             let pm = if modes.contains(&want) { want } else { vk::PresentModeKHR::FIFO };
-            let n = ((caps.min_image_count + 1).max(3) + self.more).min(if caps.max_image_count == 0 { u32::MAX } else { caps.max_image_count });
+            // (One on the screen, one that waits for it, one the card draws into and one to begin with: with three, whoever hands pictures over waited for the screen in the middle of its work.)
+            let n = ((caps.min_image_count + 2).max(4) + self.more).min(if caps.max_image_count == 0 { u32::MAX } else { caps.max_image_count });
             let readable = self.read && caps.supported_usage_flags.contains(vk::ImageUsageFlags::TRANSFER_SRC);
             self.readable = readable;
             let info = vk::SwapchainCreateInfoKHR::default()

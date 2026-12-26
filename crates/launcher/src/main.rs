@@ -3,6 +3,7 @@
 //!
 //!   tlg-launcher                  the window
 //!   tlg-launcher --updated        the same, after an update (the launcher before waits for its window)
+//!   tlg-launcher --play           the same, and the game starts once it is prepared (it was started past the launcher)
 //!   tlg-launcher --script FILE    for tests, without a window: see `script`
 //!
 //! For tests besides: `TLG_LAUNCHER_ROOT=<folder>` (the package's folder, instead of the program's own), `TLG_LAUNCHER_QUIET=1` (the window is made and never shown, nobody's controllers are read),
@@ -56,7 +57,7 @@ fn main() {
     if let ["--script", file] = args[..] {
         return script(own, Path::new(file));
     }
-    if let Err(e) = window(&own, args == ["--updated"]) {
+    if let Err(e) = window(&own, args == ["--updated"], args == ["--play"]) {
         tell(&own, &format!("The launcher can't open its window. {e}"));
         std::process::exit(1);
     }
@@ -170,7 +171,7 @@ impl Catch {
     }
 }
 
-fn window(own: &Path, updated: bool) -> Result<(), String> {
+fn window(own: &Path, updated: bool, plays: bool) -> Result<(), String> {
     let paths = Paths::for_exe(own);
     let quiet = std::env::var_os("TLG_LAUNCHER_QUIET").is_some();
     // (Beside the program, as in a download; in a build where `tools/sdl/build.sh` puts it.)
@@ -203,11 +204,16 @@ fn window(own: &Path, updated: bool) -> Result<(), String> {
     if recovered {
         app.recovered();
     }
+    if plays {
+        app.wait_for_it();
+    }
     let mut pads = if quiet { None } else { Pads::start(s, true, None).ok() };
     let fonts = words::best(language);
     let mut paper = Paper::new(1, 1);
     let mut stay = Stay::default();
     let (mut pointer, mut held, mut shown, mut hidden, mut writing) = (None, false, false, false, false);
+    // Since when the window is to go: once the game's is in front. (Gone before that, another program's would be, and the game's comes up behind it, with a mouse nobody hears.)
+    let mut leaves = None::<Instant>;
     let (mut catch, mut shift, mut ctrl) = (None::<Catch>, false, false);
     let mut before = State::default();
     // When a direction held on a controller goes on.
@@ -288,7 +294,13 @@ fn window(own: &Path, updated: bool) -> Result<(), String> {
                     app.read_again();
                     light_frame(&w);
                 }
-                Event::Focus(false) => (shift, ctrl) = (false, false),
+                Event::Focus(false) => {
+                    (shift, ctrl) = (false, false);
+                    if leaves.take().is_some() {
+                        hidden = true;
+                        w.hide();
+                    }
+                }
                 _ => {}
             }
             inputs.push(i);
@@ -323,6 +335,11 @@ fn window(own: &Path, updated: bool) -> Result<(), String> {
         while let Some(t) = app.work.next() {
             app.told(t);
             dirty = true;
+        }
+        dirty |= app.busy();
+        if leaves.is_some_and(|l| l.elapsed() > Duration::from_secs(10)) {
+            (leaves, hidden) = (None, true);
+            w.hide();
         }
         if !dirty && !hidden {
             continue;
@@ -362,10 +379,13 @@ fn window(own: &Path, updated: bool) -> Result<(), String> {
         for a in std::mem::take(&mut app.acts) {
             match a {
                 Act::Close => return Ok(()),
-                Act::Hide => {
+                // (A test's window is never in front.)
+                Act::Hide if quiet => {
                     hidden = true;
                     w.hide();
                 }
+                Act::Hide => leaves = Some(Instant::now()),
+                Act::Show if leaves.take().is_some() && !hidden => {}
                 Act::Show if hidden => {
                     (hidden, dirty) = (false, true);
                     if !quiet {
@@ -467,13 +487,14 @@ fn script(own: PathBuf, file: &Path) {
                 let (w, p) = rest.split_once(' ').unwrap_or((rest, ""));
                 app.told(Told::Picked(match w { "saves" => work::For::Saves, "import" => work::For::Import, "update" => work::For::Update, _ => work::For::Game }, Some(p.into())));
             }
+            "preparing" => app.told(Told::Preparing(n.first().copied().unwrap_or(0.0))),
             "ended" => app.told(Told::Ended(rest.parse().or_else(|_| u32::from_str_radix(rest.trim_start_matches("0x"), 16)).unwrap_or(1))),
             "wait" => {
                 let (ms, names) = rest.split_once(' ').unwrap_or((rest, "-"));
                 let end = Instant::now() + Duration::from_millis(ms.parse().unwrap_or(1000));
                 while let Some(t) = app.work.wait(end.saturating_duration_since(Instant::now()).as_millis() as u64) {
                     let said = format!("{t:?}");
-                    if !matches!(t, Told::Far(_)) {
+                    if !matches!(t, Told::Far(_) | Told::Preparing(_)) {
                         out += &format!("told: {}\n", said.chars().take(160).collect::<String>());
                     }
                     app.told(t);

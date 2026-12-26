@@ -321,7 +321,7 @@ impl Device {
         match *w {
             Work::Dispatch(d) => {
                 let d = &t.dispatches[d as usize];
-                let Some(p) = self.compute(d.program) else { return };
+                let Some(p) = self.compute_now(d.program) else { return };
                 let s = d.program.shader();
                 if c.labels() {
                     c.label(&d.program.name);
@@ -347,7 +347,7 @@ impl Device {
             }
             Work::Many(k) => {
                 let m = &t.many[k as usize];
-                let Some(p) = self.compute(m.program) else { return };
+                let Some(p) = self.compute_now(m.program) else { return };
                 if c.labels() {
                     c.label(&format!("{}, many", m.program.name));
                 }

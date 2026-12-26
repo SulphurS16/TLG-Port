@@ -621,15 +621,23 @@ static TITLE: AtomicBool = AtomicBool::new(true);
 /// The title screen's marker was seen since boot (before it, loads do not
 /// end the title context: boot loads before the logos).
 static TITLE_SHOWN: AtomicBool = AtomicBool::new(false);
+/// When it was last seen (process ms).
+static TITLE_AT: AtomicU64 = AtomicU64::new(0);
 
 /// Notes the title screen's script markers in a print's text.
 fn note_script(text: &str) {
     if text.starts_with("Change Clut : titleScreen") {
         TITLE_SHOWN.store(true, Ordering::Relaxed);
+        TITLE_AT.store(crate::log::elapsed_ms() as u64, Ordering::Relaxed);
         if !TITLE.swap(true, Ordering::Relaxed) {
             crate::info!("input: the title screen shows");
         }
-    } else if text.starts_with("RestartStageFromMenu") || text.starts_with("LoadCheckPoint") || text.contains("=====RESTART=====") {
+    // (Back at the title from play, that is a stage begun anew like any other, whose own end mark comes a second or two after the title's: until 2026-12-26 it was taken for the beginning of play, and
+    // the title's menu had no pointer for good.)
+    } else if text.starts_with("RestartStageFromMenu")
+        || text.starts_with("LoadCheckPoint")
+        || text.contains("=====RESTART=====") && crate::log::elapsed_ms() as u64 > TITLE_AT.load(Ordering::Relaxed) + 10_000
+    {
         if TITLE.swap(false, Ordering::Relaxed) {
             crate::info!("input: a stage starts from the title menu");
         }
@@ -662,6 +670,15 @@ pub fn in_menu() -> Option<bool> {
         crate::info!("input: the title screen ended (a load)");
     }
     Some(TITLE.load(Ordering::Relaxed) || still_ms > 500.0)
+}
+
+/// The title screen or one of its menus shows.
+pub fn at_title() -> bool {
+    in_menu().is_some() && TITLE.load(Ordering::Relaxed)
+}
+/// When the game's camera last moved on by itself, as far as anybody looked (process ms).
+pub fn camera_moved() -> f64 {
+    CAM_SEEN.lock().1
 }
 
 /// The camera hook is installed (update 01.03, TLG_MOUSE_CAMERA not 0).

@@ -130,17 +130,18 @@ pub fn page_rows(id: &str) -> Vec<String> {
             // (Screens and sound devices may have come or gone.)
             crate::pc_here::look();
             let mut l: Vec<Row> = PAGES.iter().map(|p| to(&id_of(p.1), p.1, p.2)).collect();
-            l.insert(l.len() - 1, to("achievements", "Trophies", "The trophies you have and those still to come."));
+            let (earned, all) = crate::achievements::earned();
+            l.push(to("achievements", "Trophies", &format!("{earned} of {all} trophies earned.")));
             // (An action's options: the question asked first, Yes or No, if any.)
-            l.push(row("action", "quit_game", "Quit Game", String::new(), tr("Quit the game?"), "Progress is kept up to the last checkpoint.", ""));
+            l.push(row("action", "quit_game", "Quit Game", String::new(), tr("Quit the game?"), "Ends the game. The last moments may not be saved.", ""));
             ("PC Settings", l)
         }
-        ("keys", _) => ("Keys and Buttons", keys_rows()),
-        ("buttons", _) => ("Controller Buttons", buttons_rows()),
+        ("keys", _) => ("Rebind Keys", keys_rows()),
+        ("buttons", _) => ("Rebind Controller", buttons_rows()),
         (_, Some(p)) => {
             let mut l: Vec<Row> = settings_on(p).map(|d| setting(d, &v)).collect();
             match p {
-                Page::Controls => l.extend([to("keys", "Keys and Buttons", "A key or mouse button for every control."), to("buttons", "Controller Buttons", "A controller button for every control.")]),
+                Page::Controls => l.extend([to("keys", "Rebind Keys", "Choose an action, then press its new key or mouse button."), to("buttons", "Rebind Controller", "Choose an action, then press its new controller button.")]),
                 Page::Saves => l.splice(1..1, [row("action", "choose_folder", "Choose Folder", String::new(), String::new(), "Another folder for saves. An empty one gets a copy of them.", ""), row("action", "open_folder", "Open Folder", String::new(), String::new(), "Shows the save folder.", "")]).for_each(drop),
                 _ => {}
             }
@@ -365,7 +366,7 @@ fn apply(key: &str, value: &str) {
             let _ = crate::tune::set("frame_cap", n);
             crate::title_patches::set_frame_steps(value != "game");
         }
-        "frames_between" => drop(crate::native::between::switch(if value == "on" { "auto" } else { "off" })),
+        "frames_between" => drop(crate::native::between::switch(value)),
         "vsync" => crate::native::screen::set_vsync(value),
         "low_latency" => crate::native::latency::choose(value),
         "hdr" => crate::native::screen::set_hdr(value),

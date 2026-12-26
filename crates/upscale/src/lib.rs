@@ -125,10 +125,10 @@ impl gpu::Extras for Wishes {
     fn instance(&self, have: &[vk::ExtensionProperties]) -> Vec<CString> {
         // SAFETY: names as the system gave them.
         let there = |e: &CString| have.iter().any(|x| unsafe { std::ffi::CStr::from_ptr(x.extension_name.as_ptr()) } == e.as_c_str());
-        dlss::extensions().0.into_iter().chain(xess::instance_extensions()).filter(there).collect()
+        dlss_extensions().0.into_iter().chain(xess::instance_extensions()).filter(there).collect()
     }
     fn device(&self, i: &ash::Instance, p: vk::PhysicalDevice) -> Vec<CString> {
-        dlss::extensions().1.into_iter().chain(xess::device_extensions(i.handle(), p)).collect()
+        dlss_extensions().1.into_iter().chain(xess::device_extensions(i.handle(), p)).collect()
     }
     fn features(&self, i: &ash::Instance, p: vk::PhysicalDevice) -> Vec<(vk::StructureType, *const c_void)> {
         let mut l = xess::device_features(i.handle(), p);
@@ -140,6 +140,15 @@ impl gpu::Extras for Wishes {
     fn opened(&self, raw: &gpu::Raw, _family: u32) {
         let _ = DEVICE.set(Device { instance: raw.instance.clone(), pdev: raw.physical, device: raw.device.clone() });
     }
+}
+
+/// Something else in this process sits where NVIDIA's driver would put what DLSS runs on: the device is made without it, or the program would end inside the driver.
+pub fn leave_out_dlss() {
+    NO_ROOM.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+static NO_ROOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn dlss_extensions() -> (Vec<CString>, Vec<CString>) {
+    if NO_ROOM.load(std::sync::atomic::Ordering::Relaxed) { Default::default() } else { dlss::extensions() }
 }
 
 /// Where the libraries lie, and a folder NVIDIA's may keep files in.
@@ -191,6 +200,9 @@ pub fn available(m: Method) -> Result<(), String> {
             let Some(c) = DEVICE.get() else { return Err("the graphics device is not started yet".into()) };
             if unsafe { c.instance.get_physical_device_properties(c.pdev) }.vendor_id != 0x10DE {
                 return Err("NVIDIA DLSS needs an NVIDIA RTX graphics card".into());
+            }
+            if NO_ROOM.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("something else in this process holds the place in memory NVIDIA's driver needs for DLSS".into());
             }
             if !dlss::has_ngx() {
                 return Err("this NVIDIA driver has no NGX (DLSS needs an RTX card and a recent driver)".into());

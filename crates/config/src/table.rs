@@ -36,10 +36,10 @@ pub enum Page {
     Game,
     Display,
     Graphics,
+    Image,
     Effects,
-    Sound,
     Controls,
-    Interface,
+    General,
     Saves,
     Extras,
     /// No page: the port's own notes, and what has a place of its own.
@@ -89,13 +89,13 @@ impl Def {
 }
 
 use Kind::{Choice, Key, Number, Share, Size, Slider, Text, Toggle};
-use Page::{Controls, Display, Effects, Extras, Game, Graphics, Interface, None as Nowhere, Saves, Sound};
+use Page::{Controls, Display, Effects, Extras, Game, General, Graphics, Image, None as Nowhere, Saves};
 
 const LATENCY: Names = &[("off", "Off"), ("on", "On"), ("reflex", "NVIDIA Reflex"), ("boost", "Reflex + Boost"), ("antilag", "AMD Anti-Lag 2")];
 const SHAPES: Names = &[("auto", "Automatic"), ("16:9", "16 x 9"), ("16:10", "16 x 10"), ("21:9", "21 x 9 (Ultrawide)"), ("32:9", "32 x 9 (Super Ultrawide)")];
-const SIZES: &[&str] = &["1280x720", "1600x900", "1920x1080", "2560x1440", "3200x1800", "3840x2160"];
+pub const SIZES: &[&str] = &["1280x720", "1600x900", "1920x1080", "2560x1440", "3200x1800", "3840x2160"];
 const WHITES: Names = &[("0", "Same as Desktop"), ("150", "150"), ("200", "200"), ("250", "250"), ("300", "300 (PS4)"), ("400", "400"), ("500", "500")];
-const CAPS: Names = &[("game", "PS4 (30)"), ("60", "60"), ("90", "90"), ("120", "120"), ("144", "144"), ("165", "165"), ("240", "240"), ("display", "Display"), ("off", "Unlimited")];
+const CAPS: Names = &[("game", "30"), ("60", "60"), ("90", "90"), ("120", "120"), ("144", "144"), ("165", "165"), ("240", "240"), ("display", "Display"), ("off", "Unlimited")];
 const SCALES: Names = &[("200", "200 % (Supersampling)"), ("150", "150 %"), ("125", "125 %"), ("100", "100 % (Native)"), ("77", "77 % (Ultra Quality)"), ("67", "67 % (Quality)"), ("58", "58 % (Balanced)"), ("50", "50 % (Performance)"), ("33", "33 % (Ultra Performance)")];
 const DETAILS: Names = &[("50", "50 %"), ("75", "75 %"), ("100", "100 % (PS4)"), ("150", "150 %"), ("200", "200 %"), ("300", "300 %")];
 const PROMPTS: Names = &[("auto", "Automatic"), ("keyboard", "Keyboard & Mouse"), ("xbox", "Xbox"), ("playstation", "PlayStation"), ("off", "Off")];
@@ -103,72 +103,71 @@ const SPEAKERS: Names = &[("auto", "Automatic"), ("stereo", "Stereo"), ("5.1", "
 
 #[rustfmt::skip]
 pub const DEFS: &[Def] = &[
-    d(Display, "frame_cap", "Frame Rate Limit", "The most frames per second. The game keeps its speed.", Number(CAPS, OWN_RATES.0, OWN_RATES.1), "game"),
-    d(Display, "vsync", "V-Sync", "Stops tearing. Fast has less delay. Off has the least.", Choice(&[("on", "On"), ("fast", "Fast"), ("off", "Off")]), "on"),
+    // (Pages, order, names and helps are another port's wherever both have the same: the owner, 2026-12-26. What only this port has stands behind them.)
+    d(Display, "frame_cap", "Frame Rate Limit", "The most frames per second.", Number(CAPS, OWN_RATES.0, OWN_RATES.1), "game"),
+    d(Display, "vsync", "V-Sync", "Stops tearing. Off has the least delay.", Choice(&[("on", "On"), ("fast", "Fast"), ("off", "Off")]), "on"),
     d(Display, "low_latency", "Low Latency", "Starts each frame as late as possible for faster response.", Choice(LATENCY), "on"),
-    d(Display, "frames_between", "Frames In Between", "Draws more frames for smoother motion when the card has time.", Toggle, "on"),
-    d(Display, "render_resolution", "Resolution", "The size of the picture.", Size("display", "Display", SIZES), "display").start(),
+    d(Display, "frames_between", "Frames In Between", "Draws more frames for smoother motion when the card has time.", Choice(&[("off", "Off"), ("auto", "Automatic"), ("1", "1"), ("2", "2"), ("3", "3")]), "auto"),
+    d(Display, "render_resolution", "Resolution", "The size of the picture.", Size("display", "Automatic", SIZES), "display").start(),
     d(Display, "aspect_ratio", "Aspect Ratio", "A wider picture shows more to the sides.", Choice(SHAPES), "auto").start(),
     d(Display, "display_mode", "Window Mode", "Alt+Enter switches between a window and the whole screen.", Choice(&[("windowed", "Windowed"), ("borderless", "Borderless"), ("fullscreen", "Fullscreen")]), "windowed"),
     d(Display, "monitor", "Monitor", "The screen the game is on.", Text, "primary").start(),
-    d(Display, "resolution", "Fullscreen Resolution", "The screen's size in fullscreen.", Size("desktop", "Same as Desktop", &[]), "desktop").start(),
-    d(Display, "refresh_rate", "Refresh Rate", "The screen's rate in fullscreen.", Number(&[("desktop", "Same as Desktop")], 1, 1000), "desktop").start(),
+    d(Display, "refresh_rate", "Refresh Rate", "The screen's rate in fullscreen.", Number(&[("desktop", "Automatic")], 1, 1000), "desktop").start(),
+    d(Display, "resolution", "Fullscreen Resolution", "The screen's size in fullscreen.", Size("desktop", "Automatic", &[]), "desktop").start(),
     d(Display, "window_size", "Window Size", "The size of the window.", Size("auto", "Automatic", SIZES), "auto").start(),
     d(Display, "scaling", "Image Shape", "How the picture fits a window of another shape.", Choice(&[("fit", "Black Bars"), ("stretch", "Stretch")]), "fit").start(),
     d(Display, "filter", "Window Scaling", "How the picture is enlarged to the window.", Choice(&[("smooth", "Smooth"), ("sharp", "Sharp")]), "smooth"),
-    d(Display, "hdr", "HDR", "Needs HDR turned on in the system.", Choice(&[("auto", "Automatic"), ("off", "Off")]), "auto"),
-    d(Display, "hdr_white", "HDR Brightness", "How bright white is in HDR.", Number(WHITES, 80, 1000), "300"),
     d(Display, "gpu", "Graphics Card", "The card that draws the game.", Text, "auto").start(),
+    d(Display, "performance", "Performance Overlay", "Shows the frame rate and more in the corner.", Choice(&[("off", "Off"), ("small", "Small"), ("full", "Full")]), "off"),
 
-    d(Graphics, PRESET, "Quality Preset", "Sets filtering, shadows and lighting together.", Choice(&[("custom", "Custom"), ("low", "Low"), ("ps4", "PS4"), ("high", "High"), ("max", "Max")]), "ps4"),
-    d(Graphics, "upscaler", "Anti-Aliasing", "Smooths edges. DLSS, FSR and XeSS can also upscale.", Choice(&[("off", "Game's Filter"), ("dlss", "NVIDIA DLSS"), ("fsr", "AMD FSR"), ("xess", "Intel XeSS")]), "off"),
-    d(Graphics, "render_scale", "Render Scale", "Lower is faster. Higher is smoother.", Number(SCALES, 33, 200), "100").start(),
-    d(Graphics, "sharpening", "Sharpening", "Makes the picture crisper.", Slider(0, 200, 10, " %"), "100"),
-    d(Graphics, "shadows", "Shadow Quality", "How sharp shadows are. High needs more video memory.", Choice(&[("low", "Low"), ("ps4", "PS4"), ("high", "High")]), "ps4").start(),
+    d(Graphics, PRESET, "Quality Preset", "Sets filtering, shadows and detail together.", Choice(&[("custom", "Custom"), ("low", "Low"), ("ps4", "PS4"), ("high", "High"), ("max", "Max")]), "ps4"),
     d(Graphics, "texture_filtering", "Texture Filtering", "Keeps textures sharp at an angle.", Choice(&[("2x", "2x"), ("4x", "4x (PS4)"), ("8x", "8x"), ("16x", "16x")]), "4x"),
+    d(Graphics, "shadows", "Shadow Quality", "How sharp shadows are.", Choice(&[("low", "Low"), ("ps4", "PS4"), ("high", "High")]), "ps4").start(),
     d(Graphics, "detail_distance", "Detail Distance", "How far away models keep their detail.", Number(DETAILS, 50, 400), "100"),
     d(Graphics, "ambient_occlusion", "Ambient Occlusion", "Soft shading in corners.", Choice(&[("off", "Off"), ("half", "Half Resolution"), ("full", "Full Resolution")]), "half"),
-    d(Graphics, "ray_traced_ao", "Ray-Traced AO", "Truer shading in corners. Half Resolution is faster.", Choice(&[("off", "Off"), ("half", "Half Resolution"), ("on", "Full Resolution")]), "off"),
+    d(Graphics, "ray_traced_ao", "Ray-Traced AO", "Truer shading in corners.", Choice(&[("off", "Off"), ("half", "Half Resolution"), ("on", "Full Resolution")]), "off"),
     d(Graphics, "ray_traced_shadows", "Ray-Traced Shadows", "Truer shadows of the sun.", Toggle, "off"),
     d(Graphics, "field_of_view", "Field of View", "How much you see at once.", Number(&[("0", "Default")], -10, 40), "0"),
-    d(Graphics, "camera_distance", "Camera Distance", "How far the camera stays behind the boy.", Number(&[("100", "Default")], 60, 200), "100"),
+    d(Graphics, "camera_distance", "Camera Distance", "How far the camera stays behind you.", Number(&[("100", "Default")], 60, 200), "100"),
 
-    d(Effects, "motion_blur", "Motion Blur", "Blurs the picture when the camera turns quickly.", Toggle, "on"),
+    d(Image, "upscaler", "Anti-Aliasing", "Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.", Choice(&[("off", "Game's Filter"), ("dlss", "NVIDIA DLSS"), ("fsr", "AMD FSR"), ("xess", "Intel XeSS")]), "off"),
+    d(Image, "render_scale", "Render Scale", "Lower is faster. Higher is smoother.", Number(SCALES, 33, 200), "100").start(),
+    d(Image, "sharpening", "Sharpening", "Makes the picture crisper.", Slider(0, 200, 10, " %"), "100"),
+    d(Image, "hdr", "HDR", "Needs HDR turned on in the system.", Choice(&[("auto", "Automatic"), ("off", "Off")]), "auto"),
+    d(Image, "hdr_white", "HDR Brightness", "How bright white is in HDR.", Number(WHITES, 80, 1000), "300"),
+    d(Image, "hud_scale", "HUD Size", "The size of the HUD.", Slider(50, 150, 5, " %"), "100"),
+    d(Image, "hud_margin", "HUD Edge Distance", "How far the HUD stays from the screen's edges.", Slider(0, 10, 2, " %"), "0"),
+    d(Image, "hud_width", "HUD Width", "Where the HUD sits on wide screens.", Choice(&[("frame", "Centred"), ("full", "Full Width")]), "frame"),
+    d(Image, "menu_size", "Menu Size", "The size of the menus.", Slider(60, 110, 5, " %"), "100"),
+
+    d(Effects, "motion_blur", "Motion Blur", "Blurs fast movement.", Toggle, "on"),
     d(Effects, "depth_of_field", "Depth of Field", "Blurs what is out of focus.", Toggle, "on"),
     d(Effects, "bloom", "Bloom", "A glow around bright lights.", Toggle, "on"),
-    d(Effects, "chromatic_aberration", "Chromatic Aberration", "Colour fringes in light shafts.", Toggle, "on"),
     d(Effects, "vignette", "Vignette", "Darker corners of the picture.", Toggle, "on"),
+    d(Effects, "chromatic_aberration", "Chromatic Aberration", "Colour fringes in light shafts.", Toggle, "on"),
     d(Effects, "reflections", "Reflections", "Reflections on water and wet surfaces.", Toggle, "on"),
     d(Effects, "volumetric_fog", "Volumetric Fog", "Fog that light shines through.", Toggle, "on"),
     d(Effects, "light_shafts", "Light Shafts", "Rays of light through mist and gaps.", Toggle, "on"),
 
-    d(Sound, "volume", "Volume", "How loud the whole game is.", Slider(0, 100, 5, " %"), "100"),
-    d(Sound, "speakers", "Speaker Setup", "Headphones needs Windows Sonic or Dolby Atmos.", Choice(SPEAKERS), "auto"),
-    d(Sound, "audio_device", "Audio Device", "The device that plays the sound.", Text, "default"),
-    d(Sound, "mute_in_background", "Mute in Background", "Mutes the game while another window is in front.", Toggle, "on"),
-    d(Sound, "pause_in_background", "Pause in Background", "Pauses the game while another window is in front.", Toggle, "off"),
-
-    d(Controls, "mouse_look", "Mouse Look", "The mouse turns the camera.", Toggle, "on").input(),
     d(Controls, "mouse_sensitivity_x", "Mouse Sensitivity", "How fast the mouse turns the camera.", Share(10, 300, 10), "1").input(),
     d(Controls, "mouse_sensitivity_y", "Vertical Sensitivity", "How fast the mouse turns the camera up and down.", Share(10, 300, 10), "1").input(),
     d(Controls, "mouse_invert_x", "Invert Mouse X", "Moving the mouse right looks left.", Toggle, "off").input(),
     d(Controls, "mouse_invert_y", "Invert Mouse Y", "Moving the mouse forward looks down.", Toggle, "off").input(),
-    d(Controls, "menu_mouse", "Mouse in Menus", "Left selects, right goes back, the wheel moves.", Toggle, "on").input(),
-    d(Controls, "menu_pointer", "Mouse Pointer", "Point and click in the menus.", Toggle, "on"),
-    d(Controls, LAYOUT, "Controller Layout", "What the controller's buttons do.", Choice(&[("custom", "Custom"), ("modern", "Modern"), ("ps4", "PS4")]), "modern").input(),
     d(Controls, "button_prompts", "Button Prompts", "The buttons the game shows. Automatic follows the last device used.", Choice(PROMPTS), "auto"),
+    d(Controls, "mouse_look", "Mouse Look", "The mouse turns the camera.", Toggle, "on").input(),
+    d(Controls, LAYOUT, "Controller Layout", "What the controller's buttons do.", Choice(&[("custom", "Custom"), ("modern", "Modern"), ("ps4", "PS4")]), "modern").input(),
     d(Controls, "vibration", "Vibration", "How strongly the controller vibrates.", Slider(0, 100, 10, " %"), "100"),
 
-    d(Interface, "language", "Language", "The language of menus, subtitles and voices.", Text, "english").start(),
-    d(Interface, "menu_size", "Menu Size", "The size of menus and subtitles.", Slider(60, 110, 5, " %"), "100"),
-    d(Interface, "hud_scale", "HUD Size", "The size of the hints in play.", Slider(50, 150, 5, " %"), "100"),
-    d(Interface, "hud_width", "HUD Width", "Where the HUD sits on wide screens.", Choice(&[("frame", "Centred"), ("full", "Full Width")]), "frame"),
-    d(Interface, "hud_margin", "HUD Edge Distance", "How far the HUD stays from the screen's edges.", Slider(0, 10, 2, " %"), "0"),
-    d(Interface, "skip_intro", "Skip Intro Logos", "Starts at the title screen.", Toggle, "off").start(),
-    d(Interface, "performance", "Performance Overlay", "Shows the frame rate and more in the corner.", Choice(&[("off", "Off"), ("small", "Small"), ("full", "Full")]), "off"),
+    d(General, "speakers", "Speaker Setup", "Headphones needs Windows Sonic or Dolby Atmos.", Choice(SPEAKERS), "auto"),
+    d(General, "audio_device", "Audio Device", "The device that plays the sound.", Text, "default"),
+    d(General, "volume", "Volume", "How loud the game is.", Slider(0, 100, 5, " %"), "100"),
+    d(General, "mute_in_background", "Mute in Background", "Mutes the game while another window is in front.", Toggle, "on"),
+    d(General, "pause_in_background", "Pause in Background", "Pauses the game while another window is in front.", Toggle, "off"),
+    d(General, "skip_intro", "Skip Intro Logos", "Starts at the title screen.", Toggle, "off").start(),
+    d(General, "language", "Language", "The language of voices and texts.", Text, "english").start(),
 
     d(Saves, "save_folder", "Save Folder", "Where saves are kept.", Text, "default"),
-    d(Saves, "save_backups", "Save Backups", "How many backups to keep of each save.", Number(&[("0", "Off")], 1, 200), "20"),
+    d(Saves, "save_backups", "Save Backups", "How many backups to keep.", Number(&[("0", "Off")], 1, 200), "20"),
 
     d(Extras, "trico_drool", "Trico's Drool", "Trico drools over the smell pots. Cut before release.", Toggle, "off"),
     d(Extras, "cut_hints", "Cut Narration", "Hints cut before release. They don't count for the hints trophy.", Toggle, "off"),
@@ -188,8 +187,8 @@ pub const DEFS: &[Def] = &[
 pub const LATER: &[(&str, &str)] = &[];
 
 /// Settings of versions before that do nothing any more: their lines stay in the player's file as they are. (`upscaling`: `render_scale` says it now; `hud_size`: `menu_size` and `hud_scale`,
-/// `values`.)
-pub const GONE: &[&str] = &["new_shaders", "close_launcher", "upscaling", "hud_size"];
+/// `values`; `menu_mouse` and `menu_pointer`: menus have the system's own pointer.)
+pub const GONE: &[&str] = &["new_shaders", "close_launcher", "upscaling", "hud_size", "menu_mouse", "menu_pointer"];
 
 /// How versions before, or players by hand, wrote a value: key, that, what it is now.
 const OLD: &[(&str, &str, &str)] = &[
@@ -211,6 +210,8 @@ const OLD: &[(&str, &str, &str)] = &[
     ("frame_cap", "30", "game"),
     ("frame_cap", "uncapped", "off"),
     ("frame_cap", "0", "off"),
+    // (Until 0.8.3 and the first trials of 0.9.0: a switch.)
+    ("frames_between", "on", "auto"),
     ("gpu", "", "auto"),
     // (0.8.0's Ultra: its map didn't fit the game's graphics memory, GitHub #12.)
     ("shadows", "ultra", "high"),
@@ -229,12 +230,12 @@ pub fn def(key: &str) -> Option<&'static Def> {
 /// A page's name and what it is for, as the game's first page of settings lists them.
 pub const PAGES: &[(Page, &str, &str)] = &[
     (Display, "Display", "Frame rate, resolution, screen and window."),
-    (Graphics, "Graphics", "Anti-aliasing, upscaling, shadows and lighting."),
+    (Graphics, "Graphics", "Quality, ray tracing and the camera."),
+    (Image, "Image", "Anti-aliasing, upscaling, HUD and menus."),
     (Effects, "Effects", "Blur, glow and other effects."),
-    (Sound, "Sound", "Volume, speakers and audio device."),
     (Controls, "Controls", "Mouse, button prompts, keys and buttons."),
-    (Interface, "Interface", "Language, menu size and intro logos."),
-    (Saves, "Saves", "Where saves are kept."),
+    (General, "General", "Sound, language and more."),
+    (Saves, "Saves", "Save folder, backups and PS4 saves."),
     (Extras, "Extras", "Cut content still in the game's files."),
 ];
 
@@ -248,7 +249,7 @@ pub const KEPT: &[&str] = &["game_dir", "update_dir", "save_folder", "save_backu
 
 /// The settings of the picture, where another PC's trouble lies: what a safe start leaves out.
 pub fn picture_keys() -> impl Iterator<Item = &'static str> {
-    DEFS.iter().filter(|d| matches!(d.page, Display | Graphics | Effects) && d.key != PRESET).map(|d| d.key)
+    DEFS.iter().filter(|d| matches!(d.page, Display | Graphics | Image | Effects) && d.key != PRESET).map(|d| d.key)
 }
 
 // ---- The quality presets ---------------------------------------------------------------------------------------------------------------------------------
@@ -352,7 +353,7 @@ impl Here {
 
 /// The value that stands for a number of the player's own, and what it may be.
 pub const OWN: &str = "*";
-pub const OWN_RATES: (i32, i32) = (20, 999);
+pub const OWN_RATES: (i32, i32) = (20, 1000);
 
 /// `1920x1080` as numbers.
 pub fn size(v: &str) -> Option<(u32, u32)> {
@@ -410,7 +411,7 @@ pub fn values(key: &str, here: &Here, v: &Values) -> Vec<(String, String)> {
         "render_resolution" => {
             // (The sizes offered name a height: the width follows the shape of the picture.)
             let (shape, room) = (settings::shape_of(&v.get("aspect_ratio")), here.room(v));
-            let mut l = vec![("display".to_string(), room.map_or("Display".to_string(), |r| format!("Display ({})", named(settings::render_size_for(r.0, r.1, shape)))))];
+            let mut l = vec![("display".to_string(), room.map_or("Automatic".to_string(), |r| format!("Automatic ({})", named(settings::render_size_for(r.0, r.1, shape)))))];
             let own = size(&now).filter(|_| !SIZES.contains(&now.as_str())).map(|_| now.as_str());
             l.extend(SIZES.iter().copied().chain(own).filter_map(|n| Some((n, size(n)?))).map(|(n, z)| (n.to_string(), named(settings::render_size_fixed(z, shape, room.unwrap_or(z))))));
             l
@@ -425,14 +426,14 @@ pub fn values(key: &str, here: &Here, v: &Values) -> Vec<(String, String)> {
             l.extend(size(&now));
             let mut seen = std::collections::HashSet::new();
             l.retain(|z| seen.insert(*z));
-            std::iter::once(s("desktop", "Same as Desktop")).chain(l.into_iter().map(|z| (format!("{}x{}", z.0, z.1), named(z)))).collect()
+            std::iter::once(s("desktop", "Automatic")).chain(l.into_iter().map(|z| (format!("{}x{}", z.0, z.1), named(z)))).collect()
         }
         "refresh_rate" => {
             let mut l: Vec<u32> = here.screen(v).map(|m| { let z = size(&v.get("resolution")).unwrap_or(m.size); m.modes.iter().filter(|m| (m.0, m.1) == z).map(|m| m.2).collect() }).unwrap_or_default();
             l.extend(now.parse::<u32>().ok());
             l.sort_unstable_by(|a, b| b.cmp(a));
             l.dedup();
-            std::iter::once(s("desktop", "Same as Desktop")).chain(l.into_iter().map(|r| (r.to_string(), format!("{r} Hz")))).collect()
+            std::iter::once(s("desktop", "Automatic")).chain(l.into_iter().map(|r| (r.to_string(), format!("{r} Hz")))).collect()
         }
         "window_size" => {
             let work = here.screen(v).map(|m| m.work);
@@ -454,7 +455,7 @@ pub fn values(key: &str, here: &Here, v: &Values) -> Vec<(String, String)> {
         "detail_distance" => numbers(&[50, 75, 100, 150, 200, 300], " %", &[("100", "100 % (PS4)")]),
         "camera_distance" => numbers(&[70, 80, 90, 100, 110, 120, 130, 140, 150, 175, 200], " %", &[("100", "Default")]),
         "save_backups" => numbers(&[0, 1, 3, 5, 10, 20, 50], "", &[("0", "Off")]),
-        "sharpening" => numbers(&(0..=20).map(|k| k * 10).collect::<Vec<_>>(), " %", &[("100", "100 % (PS4)")]),
+        "sharpening" => numbers(&(0..=20).map(|k| k * 10).collect::<Vec<_>>(), " %", &[("0", "Off"), ("100", "100 % (PS4)")]),
         "upscaler" => {
             // (The makers' that this PC can run, and the one set if it can't.)
             let there = |k: &str| match k { "dlss" => here.dlss, "fsr" => here.fsr, "xess" => here.xess, _ => true };
@@ -695,11 +696,11 @@ pub mod tests {
         let mut v = Values::default();
         let name = |v: &Values, k: &str| values("render_resolution", &here, v).into_iter().find(|e| e.0 == k).unwrap().1;
         v.put("display_mode", "borderless").unwrap();
-        assert_eq!((name(&v, "display").as_str(), name(&v, "1920x1080").as_str()), ("Display (2560 x 1440)", "1920 x 1080"));
+        assert_eq!((name(&v, "display").as_str(), name(&v, "1920x1080").as_str()), ("Automatic (2560 x 1440)", "1920 x 1080"));
         v.put("monitor", r"\\.\DISPLAY2").unwrap();
-        assert_eq!((name(&v, "display").as_str(), name(&v, "1920x1080").as_str()), ("Display (3440 x 1440)", "2576 x 1080"));
+        assert_eq!((name(&v, "display").as_str(), name(&v, "1920x1080").as_str()), ("Automatic (3440 x 1440)", "2576 x 1080"));
         v.put("aspect_ratio", "16:9").unwrap();
-        assert_eq!((name(&v, "display").as_str(), name(&v, "1920x1080").as_str()), ("Display (2560 x 1440)", "1920 x 1080"));
+        assert_eq!((name(&v, "display").as_str(), name(&v, "1920x1080").as_str()), ("Automatic (2560 x 1440)", "1920 x 1080"));
         // The rates of the size chosen, on the screen chosen.
         let rates = |v: &Values| values("refresh_rate", &here, v).into_iter().map(|e| e.0).collect::<Vec<_>>();
         assert_eq!(rates(&v), ["desktop", "100", "60"]);

@@ -1,8 +1,7 @@
-//! A mouse pointer in the game's own menus (PC Settings `menu_pointer`).
+//! The mouse in the game's own menus.
 //!
-//! In menus the mouse's raw motion moves a pointer (1920x1080 units, one
-//! count one unit: the desktop's speed without acceleration) instead of the
-//! camera; the port's script draws it in the game's frame. Over the
+//! There the mouse is the system's own pointer (`window::Hand`): the window
+//! says where it is, in the menus' own units (1920x1080). Over the
 //! Options lists and their pages (the game's list helper: `menu_patches`
 //! records the active list and its cursor) the item under the pointer is
 //! selected, a left click confirms it (Cross) or, over a row's value,
@@ -21,14 +20,8 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-struct Pointer {
-    x: f32,
-    y: f32,
-    /// When it last moved (process ms).
-    moved: f64,
-}
-
-static POINTER: Mutex<Pointer> = Mutex::new(Pointer { x: 960.0, y: 540.0, moved: -1e9 });
+/// Where the pointer is, in the menus' units.
+static POINTER: Mutex<(f32, f32)> = Mutex::new((960.0, 540.0));
 
 /// Part key -> its layout file (from the game's part table).
 static LAYOUTS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
@@ -37,8 +30,15 @@ static PLACES: Mutex<Option<HashMap<u32, Option<(f32, f32)>>>> = Mutex::new(None
 /// The last item the pointer selected (the list helper's symbol).
 static HOVER: AtomicU64 = AtomicU64::new(0);
 
-pub fn enabled() -> bool {
-    crate::pc_settings::get("menu_pointer") != "off"
+/// A menu is there to be pointed at: a page of the port's, a list of the game's, or the title screen. (Loading screens and cutscenes take the mouse's buttons as a menu does, but have nothing to point at.)
+pub fn shows() -> bool {
+    if crate::pc_menu::is_open() || crate::title_patches::at_title() {
+        return true;
+    }
+    let at = |a: Option<u64>| a.unwrap_or(0);
+    let list = at(crate::menu_patches::ACTIVE_LIST.lock().as_ref().map(|a| a.at)).max(at(crate::menu_patches::MAIN_LIST.lock().as_ref().map(|a| a.at)));
+    // (Its update runs in every frame while it is there. Once the game's camera moves again play goes on, however short that is ago.)
+    list != 0 && (crate::log::elapsed_ms() as u64).saturating_sub(list) <= 250 && crate::title_patches::camera_moved() <= list as f64 + 60.0
 }
 
 /// The game's menu part table (gamemenusetting.lua's text, as loaded):
@@ -156,19 +156,30 @@ fn hit(items: &[(u32, Option<(f32, f32)>)], x: f32, y: f32) -> Option<(usize, i3
     Some((i, side))
 }
 
-/// Raw mouse motion while a menu shows: the pointer moves (true), unless it
-/// is off. Over an Options list, the item under it is selected.
+/// Where the pointer is.
+pub fn at() -> (f32, f32) {
+    *POINTER.lock()
+}
+/// It begins there, and hasn't been moved there by the player: nothing is selected by that.
+pub fn rests_at(at: (f32, f32)) {
+    *POINTER.lock() = at;
+}
+/// For tests: moved by so much, as a mouse would. (False: no menu is there.)
 pub fn moved(dx: i64, dy: i64) -> bool {
-    if !enabled() || crate::pc_menu::is_open() {
+    if !shows() {
         return false;
     }
-    let (x, y) = {
-        let mut p = POINTER.lock();
-        p.x = (p.x + dx as f32).clamp(0.0, 1919.0);
-        p.y = (p.y + dy as f32).clamp(0.0, 1079.0);
-        p.moved = crate::log::elapsed_ms();
-        (p.x, p.y)
-    };
+    let (x, y) = at();
+    point(((x + dx as f32).clamp(0.0, 1919.0), (y + dy as f32).clamp(0.0, 1079.0)));
+    true
+}
+/// The pointer is there now, in the menus' units. Over a list of the game's, the item under it is selected.
+pub fn point((x, y): (f32, f32)) {
+    *POINTER.lock() = (x, y);
+    if crate::pc_menu::is_open() {
+        crate::pc_menu::point(x, y);
+        return;
+    }
     if let Some((items, sel)) = active() {
         if let Some((i, _)) = hit(&items, x, y) {
             match sel {
@@ -190,7 +201,6 @@ pub fn moved(dx: i64, dy: i64) -> bool {
             }
         }
     }
-    true
 }
 
 /// A left click in a menu: the game's buttons for it. Over an Options list:
@@ -200,13 +210,7 @@ pub fn moved(dx: i64, dy: i64) -> bool {
 /// Cross (their selection).
 pub fn click() -> u32 {
     use crate::input::{BTN_CROSS, BTN_LEFT, BTN_RIGHT};
-    if !enabled() {
-        return BTN_CROSS;
-    }
-    let (x, y) = {
-        let p = POINTER.lock();
-        (p.x, p.y)
-    };
+    let (x, y) = at();
     match active() {
         Some((items, Sel::Main(_))) => match hit(&items, x, y) {
             Some((i, _)) => {
@@ -229,15 +233,6 @@ pub fn click() -> u32 {
         },
         None => BTN_CROSS,
     }
-}
-
-/// For the script: the pointer's place and whether to show it (moved in
-/// the last 3 s while a menu shows).
-pub fn script() -> Vec<String> {
-    let p = POINTER.lock();
-    let age = crate::log::elapsed_ms() - p.moved;
-    let shown = enabled() && age < 3000.0 && crate::title_patches::in_menu() == Some(true) && !crate::pc_menu::is_open();
-    vec![format!("{:.1}", p.x), format!("{:.1}", p.y), if shown { format!("{:.2}", (3000.0 - age) / 1000.0) } else { String::new() }, if active().is_some() { "list".into() } else { String::new() }]
 }
 
 #[cfg(test)]

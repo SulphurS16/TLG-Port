@@ -394,6 +394,18 @@ pub fn set_filter(v: &str) {
     FILTER.store(if v == "sharp" { 2 } else { 1 }, Relaxed);
 }
 
+/// A point of the window (in its own points, from its upper left corner) in the menus' units: through where the picture lies in the window, and where the menus lie in the picture.
+pub fn on_menus((x, y): (i32, i32)) -> (f32, f32) {
+    let ((dw, dh), r) = (size(), crate::sizes::RENDER_SIZE.load(Relaxed));
+    let (x0, y0, x1, y1) = dst_rect((r >> 32) as u32, r as u32, dw, dh);
+    crate::sizes::on_menus((x - x0) as f32 / (x1 - x0).max(1) as f32, (y - y0) as f32 / (y1 - y0).max(1) as f32)
+}
+
+/// Its programs for every kind of window there is: ordinary ones, and those for HDR (`prepare`).
+pub fn ready_programs() -> Result<(), String> {
+    screen::Screen::new(device().gpu)?.ready(&[gpu::Format::BGRA8, gpu::Format::RGBA8, gpu::Format(24), gpu::Format::RGBA16F])
+}
+
 /// Where a picture of `sw` x `sh` goes in a window of `dw` x `dh`: all of it (`scaling = stretch`), or the largest area of its shape in the
 /// middle, the rest black.
 fn dst_rect(sw: u32, sh: u32, dw: u32, dh: u32) -> (i32, i32, i32, i32) {

@@ -4,31 +4,32 @@
 Game
 Display
 Graphics
+Image
 Effects
-Sound
 Controls
+General
 Keys and Buttons
-Interface
+Rebind Keys
+Choose an action, then press its new key or mouse button.
+Rebind Controller
+Choose an action, then press its new controller button.
 Saves
 Extras
 PC Settings
 Frame rate, resolution, screen and window.
-Anti-aliasing, upscaling, shadows and lighting.
+Quality, ray tracing and the camera.
+Anti-aliasing, upscaling, HUD and menus.
 Blur, glow and other effects.
-Volume, speakers and audio device.
 Mouse, button prompts, keys and buttons.
-Language, menu size and intro logos.
+Sound, language and more.
+Save folder, backups and PS4 saves.
 Where saves are kept.
 Cut content still in the game's files.
-A key or mouse button for every control.
-Controller Buttons
-A controller button for every control.
-The trophies you have and those still to come.
 # Settings and what they are for
 Frame Rate Limit
-The most frames per second. The game keeps its speed.
+The most frames per second.
 Enter a number from {} to {}.
-Stops tearing. Fast has less delay. Off has the least.
+Stops tearing. Off has the least delay.
 Low Latency
 Starts each frame as late as possible for faster response.
 Frames In Between
@@ -57,33 +58,33 @@ How bright white is in HDR.
 Graphics Card
 The card that draws the game.
 Quality Preset
-Sets filtering, shadows and lighting together.
+Sets filtering, shadows and detail together.
 Anti-Aliasing
-Smooths edges. DLSS, FSR and XeSS can also upscale.
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.
 Download DLSS
 Render Scale
 Lower is faster. Higher is smoother.
 Sharpening
 Makes the picture crisper.
 Shadow Quality
-How sharp shadows are. High needs more video memory.
+How sharp shadows are.
 Texture Filtering
 Keeps textures sharp at an angle.
 Ambient Occlusion
 Soft shading in corners.
 Ray-Traced AO
-Truer shading in corners. Half Resolution is faster.
+Truer shading in corners.
 Ray-Traced Shadows
 Truer shadows of the sun.
 This graphics card has no ray tracing.
 Field of View
 How much you see at once.
 Camera Distance
-How far the camera stays behind the boy.
+How far the camera stays behind you.
 Detail Distance
 How far away models keep their detail.
 Motion Blur
-Blurs the picture when the camera turns quickly.
+Blurs fast movement.
 Depth of Field
 Blurs what is out of focus.
 Bloom
@@ -99,7 +100,7 @@ Fog that light shines through.
 Light Shafts
 Rays of light through mist and gaps.
 Volume
-How loud the whole game is.
+How loud the game is.
 Speaker Setup
 Headphones needs Windows Sonic or Dolby Atmos.
 Audio Device
@@ -118,10 +119,6 @@ Invert Mouse X
 Moving the mouse right looks left.
 Invert Mouse Y
 Moving the mouse forward looks down.
-Mouse in Menus
-Left selects, right goes back, the wheel moves.
-Mouse Pointer
-Point and click in the menus.
 Button Prompts
 Controller Layout
 What the controller's buttons do.
@@ -130,11 +127,11 @@ The buttons the game shows. Automatic follows the last device used.
 Vibration
 How strongly the controller vibrates.
 Language
-The language of menus, subtitles and voices.
+The language of voices and texts.
 Menu Size
-The size of menus and subtitles.
+The size of the menus.
 HUD Size
-The size of the hints in play.
+The size of the HUD.
 HUD Width
 Where the HUD sits on wide screens.
 HUD Edge Distance
@@ -145,7 +142,7 @@ Performance Overlay
 Shows the frame rate and more in the corner.
 Save Folder
 Save Backups
-How many backups to keep of each save.
+How many backups to keep.
 Trico's Drool
 Trico drools over the smell pots. Cut before release.
 Cut Narration
@@ -179,6 +176,7 @@ Custom
 Custom...
 {} (Custom)
 Automatic
+Automatic ({})
 Default
 Documents
 Unlimited
@@ -271,9 +269,10 @@ Back
 Yes
 No
 Trophies
+{} of {} trophies earned.
 Quit Game
 Quit the game?
-Progress is kept up to the last checkpoint.
+Ends the game. The last moments may not be saved.
 Put this page back to default?
 Counts from the next start.
 That can't be changed right now.
@@ -302,6 +301,13 @@ Play
 Reset Settings
 Open Logs
 Join the Discord
+Choosing settings for this PC...
+Settings are chosen for {}.
+Preparing for your graphics card, {} %
+Play now? The game may stutter until your graphics card is prepared.
+Play Now
+Wait
+The game starts when your graphics card is prepared, {} %
 Uninstall
 Update
 Undo Update

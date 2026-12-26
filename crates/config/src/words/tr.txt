@@ -3,31 +3,32 @@
 Game	Oyun
 Display	Ekran
 Graphics	Grafik
+Image	Görüntü
 Effects	Efektler
-Sound	Ses
 Controls	Kontroller
+General	Genel
 Keys and Buttons	Tuşlar ve Düğmeler
-Interface	Arayüz
+Rebind Keys	Tuşları Değiştir
+Choose an action, then press its new key or mouse button.	Bir eylem seç, sonra yeni tuşa veya fare düğmesine bas.
+Rebind Controller	Kumandayı Değiştir
+Choose an action, then press its new controller button.	Bir eylem seç, sonra kumandadaki yeni düğmeye bas.
 Saves	Kayıtlar
 Extras	Ekstralar
 PC Settings	PC Ayarları
 Frame rate, resolution, screen and window.	Kare hızı, çözünürlük, ekran ve pencere.
-Anti-aliasing, upscaling, shadows and lighting.	Kenar yumuşatma, yükseltme, gölgeler ve ışık.
+Quality, ray tracing and the camera.	Kalite, ışın izleme ve kamera.
+Anti-aliasing, upscaling, HUD and menus.	Kenar yumuşatma, ölçekleme, HUD ve menüler.
 Blur, glow and other effects.	Bulanıklık, parıltı ve diğer efektler.
-Volume, speakers and audio device.	Ses düzeyi, hoparlörler ve ses aygıtı.
 Mouse, button prompts, keys and buttons.	Fare, düğme ipuçları, tuşlar ve düğmeler.
-Language, menu size and intro logos.	Dil, menü boyutu ve giriş logoları.
+Sound, language and more.	Ses, dil ve daha fazlası.
+Save folder, backups and PS4 saves.	Kayıt klasörü, yedekler ve PS4 kayıtları.
 Where saves are kept.	Kayıtların nerede tutulduğu.
 Cut content still in the game's files.	Oyun dosyalarında duran kesilmiş içerik.
-A key or mouse button for every control.	Her eylem için bir tuş veya fare düğmesi.
-Controller Buttons	Kumanda Düğmeleri
-A controller button for every control.	Her eylem için bir kumanda düğmesi.
-The trophies you have and those still to come.	Kazandığın kupalar ve sırada olanlar.
 # Settings and what they are for
 Frame Rate Limit	Kare Hızı Sınırı
-The most frames per second. The game keeps its speed.	Saniyede en fazla kare. Oyunun hızı değişmez.
+The most frames per second.	Saniyedeki en yüksek kare sayısı.
 Enter a number from {} to {}.	{} ile {} arasında bir sayı gir.
-Stops tearing. Fast has less delay. Off has the least.	Yırtılmayı önler. Hızlı daha az geciktirir. Kapalı en az.
+Stops tearing. Off has the least delay.	Yırtılmayı önler. Kapalıyken gecikme en azdır.
 Low Latency	Düşük Gecikme
 Starts each frame as late as possible for faster response.	Daha hızlı tepki için her kareyi olabildiğince geç başlatır.
 Frames In Between	Ara Kareler
@@ -56,33 +57,33 @@ How bright white is in HDR.	HDR'de beyazın parlaklığı.
 Graphics Card	Ekran Kartı
 The card that draws the game.	Oyunu çizen kart.
 Quality Preset	Kalite Ön Ayarı
-Sets filtering, shadows and lighting together.	Filtreleme, gölge ve ışığı birlikte ayarlar.
+Sets filtering, shadows and detail together.	Filtreleme, gölge ve ayrıntıyı birlikte ayarlar.
 Anti-Aliasing	Kenar Yumuşatma
-Smooths edges. DLSS, FSR and XeSS can also upscale.	Kenarları yumuşatır. DLSS, FSR ve XeSS yükseltme de yapabilir.
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	Kenarları yumuşatır. DLSS, FSR ve XeSS düşük render ölçeğinde yükseltme de yapar.
 Download DLSS	DLSS'i indir
 Render Scale	Render Ölçeği
 Lower is faster. Higher is smoother.	Düşük daha hızlıdır. Yüksek daha pürüzsüzdür.
 Sharpening	Keskinleştirme
 Makes the picture crisper.	Görüntüyü keskinleştirir.
 Shadow Quality	Gölge Kalitesi
-How sharp shadows are. High needs more video memory.	Gölgelerin keskinliği. Yüksek daha çok ekran belleği ister.
+How sharp shadows are.	Gölgelerin keskinliği.
 Texture Filtering	Doku Filtreleme
 Keeps textures sharp at an angle.	Açılı görülen dokuları keskin tutar.
 Ambient Occlusion	Ortam Gölgelemesi
 Soft shading in corners.	Köşelerde yumuşak gölge.
 Ray-Traced AO	Işın İzlemeli AO
-Truer shading in corners. Half Resolution is faster.	Köşelerde daha gerçekçi gölge. Yarım çözünürlük daha hızlıdır.
+Truer shading in corners.	Köşelerde daha gerçekçi gölge.
 Ray-Traced Shadows	Işın İzlemeli Gölgeler
 Truer shadows of the sun.	Güneşin daha gerçekçi gölgeleri.
 This graphics card has no ray tracing.	Bu ekran kartında ışın izleme yok.
 Field of View	Görüş Alanı
 How much you see at once.	Bir bakışta ne kadar gördüğün.
 Camera Distance	Kamera Uzaklığı
-How far the camera stays behind the boy.	Kameranın çocuğun ne kadar gerisinde kaldığı.
+How far the camera stays behind you.	Kameranın ne kadar arkanda kaldığı.
 Detail Distance	Ayrıntı Uzaklığı
 How far away models keep their detail.	Modellerin ayrıntıyı koruduğu uzaklık.
 Motion Blur	Hareket Bulanıklığı
-Blurs the picture when the camera turns quickly.	Kamera hızlı dönünce görüntüyü bulanıklaştırır.
+Blurs fast movement.	Hızlı hareketi bulanıklaştırır.
 Depth of Field	Alan Derinliği
 Blurs what is out of focus.	Odak dışını bulanıklaştırır.
 Bloom	Işık Taşması
@@ -98,7 +99,7 @@ Fog that light shines through.	İçinden ışık geçen sis.
 Light Shafts	Işık Huzmeleri
 Rays of light through mist and gaps.	Sis ve aralıklardan süzülen ışık huzmeleri.
 Volume	Ses Düzeyi
-How loud the whole game is.	Tüm oyunun ses düzeyi.
+How loud the game is.	Oyunun ses düzeyi.
 Speaker Setup	Hoparlör Düzeni
 Headphones needs Windows Sonic or Dolby Atmos.	Kulaklık, Windows Sonic veya Dolby Atmos ister.
 Audio Device	Ses Aygıtı
@@ -117,10 +118,6 @@ Invert Mouse X	Fare X Ters
 Moving the mouse right looks left.	Fareyi sağa götürmek sola baktırır.
 Invert Mouse Y	Fare Y Ters
 Moving the mouse forward looks down.	Fareyi ileri götürmek aşağı baktırır.
-Mouse in Menus	Menülerde Fare
-Left selects, right goes back, the wheel moves.	Sol seçer, sağ geri döner, tekerlek ilerletir.
-Mouse Pointer	Fare İmleci
-Point and click in the menus.	Menülerde işaret et ve tıkla.
 Button Prompts	Düğme İpuçları
 Controller Layout	Kumanda Düzeni
 What the controller's buttons do.	Kumanda düğmelerinin ne yaptığı.
@@ -129,11 +126,11 @@ The buttons the game shows. Automatic follows the last device used.	Oyunun göst
 Vibration	Titreşim
 How strongly the controller vibrates.	Oyun kolunun titreşim gücü.
 Language	Dil
-The language of menus, subtitles and voices.	Menülerin, altyazıların ve seslerin dili.
+The language of voices and texts.	Seslerin ve yazıların dili.
 Menu Size	Menü Boyutu
-The size of menus and subtitles.	Menülerin ve altyazıların boyutu.
+The size of the menus.	Menülerin boyutu.
 HUD Size	HUD Boyutu
-The size of the hints in play.	Oyundaki ipuçlarının boyutu.
+The size of the HUD.	HUD'un boyutu.
 HUD Width	HUD Genişliği
 Where the HUD sits on wide screens.	Geniş ekranlarda HUD'un yeri.
 HUD Edge Distance	HUD Kenar Payı
@@ -144,7 +141,7 @@ Performance Overlay	Performans Göstergesi
 Shows the frame rate and more in the corner.	Kare hızını ve dahasını köşede gösterir.
 Save Folder	Kayıt Klasörü
 Save Backups	Kayıt Yedekleri
-How many backups to keep of each save.	Her kaydın kaç yedeği saklansın.
+How many backups to keep.	Kaç yedek saklansın.
 Trico's Drool	Trico'nun Salyası
 Trico drools over the smell pots. Cut before release.	Trico kokulu çömleklere salya akıtır. Çıkıştan önce kesildi.
 Cut Narration	Kesilmiş Anlatım
@@ -178,6 +175,7 @@ Custom	Özel
 Custom...	Özel...
 {} (Custom)	{} (Özel)
 Automatic	Otomatik
+Automatic ({})	Otomatik ({})
 Default	Varsayılan
 Documents	Belgeler
 Unlimited	Sınırsız
@@ -270,9 +268,10 @@ Back	Geri
 Yes	Evet
 No	Hayır
 Trophies	Kupalar
+{} of {} trophies earned.	{} / {} kupa kazanıldı.
 Quit Game	Oyundan Çık
 Quit the game?	Oyundan çıkılsın mı?
-Progress is kept up to the last checkpoint.	İlerleme son kontrol noktasına kadar saklanır.
+Ends the game. The last moments may not be saved.	Oyunu kapatır. Son anlar kaydedilmeyebilir.
 Put this page back to default?	Bu sayfa sıfırlansın mı?
 Counts from the next start.	Sonraki başlatmada geçerli olur.
 That can't be changed right now.	Bu şu anda değiştirilemez.
@@ -301,6 +300,13 @@ Play	Oyna
 Reset Settings	Ayarları Sıfırla
 Open Logs	Günlükleri Aç
 Join the Discord	Discord'a Katıl
+Choosing settings for this PC...	Bu bilgisayar için ayarlar seçiliyor...
+Settings are chosen for {}.	Ayarlar {} için seçildi.
+Preparing for your graphics card, {} %	Ekran kartın için hazırlanıyor, {} %
+Play now? The game may stutter until your graphics card is prepared.	Şimdi oynansın mı? Ekran kartın hazırlanana dek oyun takılabilir.
+Play Now	Şimdi oyna
+Wait	Bekle
+The game starts when your graphics card is prepared, {} %	Oyun, ekran kartın hazırlanınca başlar, {} %
 Uninstall	Kaldır
 Update	Güncelle
 Undo Update	Güncellemeyi Geri Al

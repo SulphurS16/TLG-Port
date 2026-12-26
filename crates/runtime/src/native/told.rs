@@ -7,7 +7,8 @@
 //!
 //! (How each of them works: `docs/native/ENGINE.md`, "By the frame".)
 
-use crate::shares::{Goes, force, length, of};
+use crate::shares::{Goes, force, gone, length, of};
+use parking_lot::Mutex;
 use shaders::{Number, Program};
 
 /// A block of constants whose numbers count by the frame.
@@ -30,6 +31,7 @@ const BLOCKS: &[Block] = &[
     Block { name: "CB_AnimCluster", with: ("cb_AnimParam", 0x10), tell: |b, k| pictures(&mut b[at(0x10)..], k) },
     Block { name: "SkinningConstants", with: ("WindParams", 0x30), tell: skins },
     Block { name: "WetConstants", with: ("ObjectWetParam", 0), tell: |b, k| one(b, 4, Goes::Takes, k) },
+    Block { name: "GlobalWetConstants", with: ("WetParam", 0), tell: dries },
     Block { name: "AmbientLightingConstants", with: ("ALParams", 0x140), tell: |b, k| one(b, 0x140, Goes::Takes, k) },
     Block { name: "ConstantBufferPostProcess", with: ("PP_BlurParams", 0x1c0), tell: picture },
 ];
@@ -97,6 +99,23 @@ fn skins(b: &mut [f32], k: f32) {
     pictures(&mut b[at(0x30)..], k);
 }
 
+/// What is wet dries (`cs_wetelapse`): each corner of a mesh loses so much of its wetness a frame. That is kept in half floats, whose steps are 1/2048 at "all wet": a thirtieth of a second's loss is about
+/// one of them, an eighth of it isn't half of one and nothing at all, and at more than some seventy frames a second what was wet stayed wet for good. So it dries as often as on the console, each time
+/// by as much, and not at all in the frames between.
+fn dries(b: &mut [f32], k: f32) {
+    static TURNS: Mutex<(u64, i32)> = Mutex::new((u64::MAX, 1));
+    let turns = {
+        // (All meshes of a frame alike, whatever the game's own thread is at by then.)
+        let mut t = TURNS.lock();
+        let frame = super::latency::recorded();
+        if t.0 != frame {
+            *t = (frame, gone());
+        }
+        t.1
+    };
+    b[0] *= turns as f32 / k;
+}
+
 /// The finished picture: how much of a frame's way the shutter is open, and how much of the last picture stays in the shafts of light.
 fn picture(b: &mut [f32], k: f32) {
     one(b, 0x1c0, Goes::Way, k);
@@ -120,7 +139,7 @@ impl Block {
     /// `size` bytes are at `from`.
     pub unsafe fn told(&self, from: *const u8, size: usize) -> Option<Vec<f32>> {
         let k = length();
-        if k == 1.0 || size < 0x20 {
+        if k == 1.0 || size < 0x10 {
             return None;
         }
         let mut b = vec![0f32; size.div_ceil(4)];

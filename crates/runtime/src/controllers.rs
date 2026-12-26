@@ -54,6 +54,20 @@ struct Seen {
     /// Those pressed in a menu and still held: they do what they do at first.
     fixed: u32,
     before: u32,
+    /// Those that were down as the game's window came back to the front: they were pressed for somebody else, and count once they were let go.
+    stale: u32,
+}
+impl Seen {
+    /// Its inputs that count for the game: down now, or pressed since it last looked.
+    fn counts(&mut self, away: bool) -> u32 {
+        let tapped = std::mem::take(&mut self.tapped);
+        if away {
+            self.stale = self.down;
+            return 0;
+        }
+        self.stale &= self.down;
+        (self.down | tapped) & !self.stale
+    }
 }
 /// Marks the numbers of controllers read by Windows' own way.
 const WINDOWS: u32 = 1 << 31;
@@ -173,6 +187,7 @@ fn see(now: &[(u32, Info, State)]) {
             tapped: 0,
             fixed: 0,
             before: 0,
+            stale: 0,
         });
         let down = inputs(state);
         s.tapped |= down & !s.down;
@@ -219,16 +234,19 @@ pub fn read_all() -> PadState {
     start();
     let now = crate::log::elapsed_ms();
     let menu = crate::title_patches::in_menu() == Some(true) || crate::pc_menu::is_open();
+    // (While another program's window is in front its controller is that one's: nothing of it reaches the game, not even afterwards.)
+    let away = crate::window::is_away();
     let bindings = crate::input::bindings();
     let mut states = [None; PADS];
     let mut kinds = [None; PADS];
     let mut said: Vec<(usize, String)> = Vec::new();
     for (i, s) in SEEN.lock().iter_mut().enumerate() {
         let Some(s) = s else { continue };
-        let down = s.down | std::mem::take(&mut s.tapped);
+        let down = s.counts(away);
         s.fixed = s.fixed & s.down | if menu { down & !s.before } else { 0 };
         s.before = s.down;
-        states[i] = Some((as_pad(&s.state, down, s.fixed, bindings), matches!(s.kind, Kind::Xbox | Kind::Other)));
+        let rest = State::default();
+        states[i] = Some((as_pad(if away { &rest } else { &s.state }, down, s.fixed, bindings), matches!(s.kind, Kind::Xbox | Kind::Other)));
         kinds[i] = Some((s.kind, s.id));
         said.push((i, s.name.clone()));
     }
@@ -426,6 +444,21 @@ mod tests {
         // A button for a trigger pulls it whole.
         b.set_pad("r2", Some(4));
         assert_eq!(as_pad(&s, all, 0, &b).r2, 255);
+    }
+
+    #[test]
+    fn what_is_pressed_for_another_window_never_counts() {
+        let mut s = Seen { id: 1, name: String::new(), kind: Kind::Xbox, state: State::default(), down: 1, tapped: 1, fixed: 0, before: 0, stale: 0 };
+        assert_eq!(s.counts(false), 1);
+        // Away: nothing, and what is still held on the way back waits until it was let go.
+        (s.down, s.tapped) = (3, 2);
+        assert_eq!((s.counts(true), s.counts(false)), (0, 0));
+        (s.down, s.tapped) = (1, 0);
+        assert_eq!(s.counts(false), 0);
+        s.down = 0;
+        assert_eq!(s.counts(false), 0);
+        (s.down, s.tapped) = (1, 1);
+        assert_eq!(s.counts(false), 1);
     }
 
     #[test]

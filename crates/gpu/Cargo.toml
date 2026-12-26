@@ -9,3 +9,6 @@ rust-version.workspace = true
 [dependencies]
 ash = { version = "0.38", default-features = false, features = ["std", "loaded", "debug"] }
 parking_lot = "0.12"
+# What NVIDIA's driver packs its programs with is unpacked (zstd) and packed anew (deflate): `pieces`.
+ruzstd = { version = "0.8", default-features = false, features = ["std"] }
+miniz_oxide = "0.8"

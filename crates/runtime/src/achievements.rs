@@ -250,6 +250,11 @@ fn xml_text(body: &str, tag: &str) -> Option<String> {
     Some(t.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// How many are earned, and how many there are.
+pub fn earned() -> (usize, u32) {
+    let got = unlocked();
+    (set().map_or(0, |s| s.trophies.read().iter().filter(|t| got.iter().any(|&(i, _)| i == t.id)).count()), count())
+}
 pub fn count() -> u32 {
     set().map_or(0, |s| s.trophies.read().len() as u32)
 }

@@ -554,6 +554,9 @@ impl Device {
                 None => self.gpu.forget(gpu::Query::Time, a),
             }
         }
+        if let Some(f) = t.last.take() {
+            f();
+        }
         let t1 = std::time::Instant::now();
         let n = self.gpu.submit(subs, &[], None)?;
         if let Some((a, b)) = asked {

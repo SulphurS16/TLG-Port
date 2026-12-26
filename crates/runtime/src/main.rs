@@ -36,6 +36,7 @@ mod pc_files;
 mod pc_here;
 mod achievements;
 mod pc_auto;
+mod card_speed;
 mod pc_menu;
 mod pc_prompts;
 mod pc_settings;
@@ -82,6 +83,8 @@ pub struct Config {
     pub dialogs: bool,
     /// `--this-pc`: writes down what this PC offers for the settings, then ends (`pc_here`).
     pub this_pc: bool,
+    /// `--prepare`: has the graphics driver make all of the game's programs, then ends (`native::prepare`).
+    pub prepare: bool,
     /// `--reboot`: the title's own restart (`restart_game`): the title gets
     /// "-reboot" as its argument, as from a PS4's LoadExec.
     pub reboot: bool,
@@ -143,6 +146,7 @@ fn parse_args() -> Config {
     let mut launcher = false;
     let mut no_dialogs = false;
     let mut this_pc = false;
+    let mut prepare = false;
     let mut reboot = false;
     let mut wait_for = None;
     let mut args = std::env::args().skip(1);
@@ -163,6 +167,7 @@ fn parse_args() -> Config {
                 std::process::exit(if wrong.is_empty() { exit::FINE } else { exit::FILES } as i32);
             }
             "--this-pc" => this_pc = true,
+            "--prepare" => prepare = true,
             "--probe-media" => {
                 hle::libs::avplayer::probe(Path::new(&args.next().expect("--probe-media needs a file")));
                 std::process::exit(0);
@@ -209,7 +214,7 @@ fn parse_args() -> Config {
     }
     let dialogs = !launcher && !no_dialogs && !headless && control.is_none() && seconds.is_none() && paths.layout != config::Layout::Dev;
     REBOOT.store(reboot, std::sync::atomic::Ordering::Relaxed);
-    Config { paths, game, update, no_update, seconds, trace, lenient, debug, headless, control, safe_mode, launcher, dialogs, this_pc, reboot, wait_for }
+    Config { paths, game, update, no_update, seconds, trace, lenient, debug, headless, control, safe_mode, launcher, dialogs, this_pc, prepare, reboot, wait_for }
 }
 
 /// Waits (at most 30 s) for the process that started this one for the
@@ -550,7 +555,14 @@ pub fn run_line(line: &str) {
                 }
             }
             "mouse" => {
-                // mouse <dx> <dy> [ms]: raw counts as if the captured mouse moved. mouse wave <counts> <period ms> <ms>: to and fro.
+                // mouse <dx> <dy> [ms]: as if the mouse moved so many counts. mouse wave <counts> <period ms> <ms>: to and fro. mouse hand <ms> [<how strongly>] [<which>], mouse spin <counts a second> <ms>.
+                let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+                let n = |i: usize, no: f64| words.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(no);
+                match words.first() {
+                    Some(&"hand") => return window::inject_hand(n(1, 5000.0) as u64, n(2, 1.0), n(3, 1.0) as u64),
+                    Some(&"spin") => return window::inject_spin(n(1, 3000.0), n(2, 5000.0) as u64),
+                    _ => {}
+                }
                 if line.split_whitespace().nth(1) == Some("wave") {
                     let n: Vec<f64> = line.split_whitespace().skip(2).filter_map(|v| v.parse().ok()).collect();
                     if let [counts, period, ms] = n[..] {
@@ -649,6 +661,19 @@ pub fn run_line(line: &str) {
                 window::inject_mouse_buttons(mask, wheel);
                 Ok(())
             }
+            // point <x> <y>: the system's pointer over a window that lies behind others is there now, in the window's points; press <button>, let <button>: 0 left, 1 right; turn <notches>.
+            "point" => {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP};
+                let (a, b) = (parts.next().unwrap_or(""), parts.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(0));
+                match a {
+                    "press" => window::test_message([WM_LBUTTONDOWN, WM_RBUTTONDOWN][b as usize & 1], 0, 0),
+                    "let" => window::test_message([WM_LBUTTONUP, WM_RBUTTONUP][b as usize & 1], 0, 0),
+                    "turn" => window::test_message(WM_MOUSEWHEEL, ((b * 120) as u16 as usize) << 16, 0),
+                    x => x.parse::<i32>().map_err(|_| "point <x> <y> | press <button> | let <button> | turn <notches>".to_string()).and_then(|x| window::test_message(WM_MOUSEMOVE, 0, (x as u16 as isize) | (b as u16 as isize) << 16)),
+                }
+            }
+            // front on|off: as if the window had come to the front, or another had.
+            "front" => window::test_front(parts.next() == Some("on")),
             // click <mask> <ms>: one click as a hand makes it.
             "click" => {
                 let mut n = || parts.next().and_then(|v| v.parse::<u64>().ok());
@@ -798,6 +823,13 @@ fn thread_summary() -> String {
     s
 }
 
+/// Ends the program here and now, without waiting for any thread of its own or of a driver's.
+pub fn end_now(code: u32) -> ! {
+    // SAFETY: this process.
+    unsafe { windows_sys::Win32::System::Threading::TerminateProcess(windows_sys::Win32::System::Threading::GetCurrentProcess(), code) };
+    std::process::abort()
+}
+
 pub fn fatal_exit(code: u32, reason: &str) -> ! {
     let code = cause(code);
     crate::log::write(crate::log::Level::Error, format_args!("terminating: {reason}\n{}", thread_summary()));
@@ -935,6 +967,11 @@ fn main() {
     if cfg.this_pc {
         return pc_here::this_pc(&cfg.paths);
     }
+    if cfg.prepare {
+        let _ = config::init(cfg.paths.clone(), false, false, true);
+        let r = tlg_config::Values::read(&cfg.paths).map_or(exit::START, |(v, _)| native::prepare::run(&cfg.paths, &v));
+        end_now(r);
+    }
     // (First start: settings that suit this PC, before they are read.)
     let first_start = pc_auto::first_start(&cfg.paths, cfg.safe_mode);
     let setting_errors = config::init(cfg.paths.clone(), cfg.safe_mode, cfg.dialogs, cfg.launcher);
@@ -1026,6 +1063,9 @@ fn main() {
         use tune::{HRT_SPIN, MUTEX_SPINS, get};
         info!("CPU budget: {n} logical processors: guest mutexes spin {} pauses, timer spin {}", get(MUTEX_SPINS), get(HRT_SPIN));
     }
+    for (a, n) in mem::around() {
+        warn!("memory: {a:#x}+{n:#x} is held by something else in this process since the start; the game goes around it");
+    }
     // The game files first: nothing else is worth starting without them.
     info!("game folders (highest priority first): {:?}", app_dirs);
     let Some(eboot_path) = app_dirs.iter().map(|d| d.join("eboot.bin")).find(|p| p.exists()) else {
@@ -1048,6 +1088,13 @@ fn main() {
     if let Err(e) = native::start() {
         config::user_error(&format!("the graphics can't start: {e}"), "No graphics card here can draw the game. A current driver may help.");
         fatal_exit(exit::START, "no graphics");
+    }
+    // (Started past the launcher, and not made ready for this card yet: the launcher does that first and then starts it. Where it can't be opened the game goes on as it is.)
+    if config::dialogs() && !native::prepare::is_prepared() {
+        let launcher = tlg_config::paths::program(&config::paths().exe_dir, tlg_config::paths::LAUNCHER);
+        if std::process::Command::new(&launcher).arg("--play").spawn().is_ok() {
+            fatal_exit(exit::FINE, "the launcher prepares the game first");
+        }
     }
     if !cfg.headless {
         if let Err(e) = native::screen::open(&title) {

@@ -463,16 +463,40 @@ pub fn handed(id: u64, at: Instant) {
                     continue;
                 }
                 let now = Instant::now();
+                super::eyes::seen(id, now);
                 let took = now.saturating_duration_since(at).as_secs_f64() * 1e3;
+                EDGE.store(now.saturating_duration_since(crate::log::start_instant()).as_micros() as u64, Relaxed);
                 // (By as much for a picture, however many of the display's steps it is there for.)
                 TRIM.store((s.shown(took, 1e3 / crate::window::rate(), now) / pacing::turns().unwrap_or(1) as i32) as u32, Relaxed);
                 SEEN.store((s.takes as f32).to_bits(), Relaxed);
+                LEAST.store((s.least * 1e3) as u32, Relaxed);
                 measured(|m| m.seen(took));
             }
         });
         to
     });
     let _ = to.send((id, at));
+}
+/// When a picture was last seen to come on the screen, in microseconds of the process, and how long one takes to there at the least (us).
+static EDGE: AtomicU64 = AtomicU64::new(0);
+static LEAST: AtomicU32 = AtomicU32::new(0);
+/// When a picture that is handed to the window at `at` is really shown, less what that takes at the least: with V-Sync the display takes one only at its own steps, so one of a frame that takes one and a
+/// half of them is there for one or two. What moves in it is to be where it is by then.
+pub fn on_screen(at: Instant) -> Instant {
+    let edge = EDGE.load(Relaxed);
+    if edge == 0 || crate::native::screen::vsync() != crate::config::VSync::On {
+        return at;
+    }
+    let start = crate::log::start_instant();
+    let us = |t: Instant| t.saturating_duration_since(start).as_micros() as f64;
+    let (edge, step, at_us) = (edge as f64 - LEAST.load(Relaxed) as f64, 1e6 / crate::window::rate(), us(at));
+    // (Too long ago to tell where the display's steps are.)
+    if step < 1000.0 || at_us - edge > 500e3 {
+        return at;
+    }
+    let wait = (edge - at_us).rem_euclid(step);
+    // (Right behind an edge: that was meant.)
+    if wait > step * 0.92 { at } else { at + Duration::from_micros(wait as u64) }
 }
 /// Milliseconds from handed over to on the screen, smoothed.
 static SEEN: AtomicU32 = AtomicU32::new(0);

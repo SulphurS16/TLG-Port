@@ -190,8 +190,8 @@ mod tests {
                 if from.matches("{}").count() != to.matches("{}").count() { bad.push(format!("{language}: other {{}}: {to}")); }
                 // (Letters of Chinese, Japanese and Korean are as wide as two.)
                 let wide = |s: &str| s.chars().map(|c| if c as u32 >= 0x1100 && !(0x2010..0x2060).contains(&(c as u32)) { 2 } else { 1 }).sum::<usize>();
-                // (Sentences have the help line's room, names their column's.)
-                let most = if from.chars().count() > 45 || from.ends_with(['.', '?']) || from.contains(". ") { 126 } else { 34 };
+                // (Sentences, and how far something is, have the help line's room, names their column's.)
+                let most = if from.chars().count() > 45 || from.ends_with(['.', '?']) || from.contains(". ") || from.ends_with(", {} %") { 126 } else { 34 };
                 if to.trim().is_empty() || to.trim() != to { bad.push(format!("{language}: blanks: '{to}'")); }
                 if wide(to) > most { bad.push(format!("{language}: {} wide, {most} fit: {to}", wide(to))); }
             }
@@ -207,7 +207,7 @@ mod tests {
         let known = known();
         // (Numbers, names of makers and of buttons read alike in every language.)
         let same = |t: &str| !t.chars().any(|c| c.is_alphabetic() && c != 'x') || known.contains(t) || known.iter().any(|k| k.contains("{}") && fill(&k.split("{}").collect::<Vec<_>>(), "", t, "").is_some());
-        let plain = ["V-Sync", "HDR", "Xbox", "PlayStation", "PS4", "PS4 (30)", "NVIDIA DLSS", "AMD FSR", "Intel XeSS", "NVIDIA Reflex", "Reflex + Boost", "AMD Anti-Lag 2", "5.1 Surround", "7.1 Surround", "R1", "R2", "R3", "L1", "L2", "L3", "100 % (PS4)", "4x (PS4)", "2x", "8x", "16x"];
+        let plain = ["V-Sync", "HDR", "Xbox", "PlayStation", "PS4", "NVIDIA DLSS", "AMD FSR", "Intel XeSS", "NVIDIA Reflex", "Reflex + Boost", "AMD Anti-Lag 2", "5.1 Surround", "7.1 Surround", "R1", "R2", "R3", "L1", "L2", "L3", "100 % (PS4)", "4x (PS4)", "2x", "8x", "16x"];
         let mut texts: Vec<String> = PAGES.iter().flat_map(|p| [p.1.to_string(), p.2.to_string()]).collect();
         let v = crate::Values::default();
         for d in DEFS.iter().filter(|d| d.page != table::Page::None) {

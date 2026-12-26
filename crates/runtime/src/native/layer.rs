@@ -391,7 +391,7 @@ impl Layer {
         let b = &mut self.blocks[i];
         let size = b.size;
         let copy = b.number != self.number || b.version != version;
-        let knows = knows.filter(|_| self.between.on());
+        let knows = knows.filter(|_| self.between.notes());
         if copy || knows.is_some() && b.noted == 0 {
             // (Where the engine was told to write them, or its own memory.)
             let mapped = self.mapped.get(&o.0).filter(|m| m.1 == version && m.2 == o.serial()).map_or(0, |m| m.0);

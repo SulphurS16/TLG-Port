@@ -42,6 +42,9 @@ pub use listing::listing;
 pub use program::{Program, ResourceKind, Stage};
 pub use slots::{Constants, Entry, EntryKind, FIXED_SAMPLERS};
 
+/// What this translator is called by what it is made of: the same as long as nothing of it changes (`build.rs`).
+pub const TRANSLATOR: &str = env!("TRANSLATOR");
+
 /// Descriptor table bindings (set 0).
 pub const IMAGES: u32 = 0;
 pub const SAMPLERS: u32 = 1;

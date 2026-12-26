@@ -508,7 +508,6 @@ local function page_input(dt)
   mp, wheel = tonumber(mp) or 0, tonumber(wheel) or 0
   moved = moved == "1"
   P.mx, P.my = mx, my
-  if moved then P.pointer_t = 3 end
   local dirs = directions(pressed, held, sx, sy, dt)
   if P.confirm then confirm_input(dirs, pressed, mx, my, mp, moved); return end
   local rows = P.page.rows
@@ -677,31 +676,6 @@ local function draw_page()
     if P.sel == n + 1 then draw_cursor(L.cur_x, L.bottom_y, a) end
     if P.sel == n + 2 then draw_cursor(reset_x() - 24, L.bottom_y, a) end
   end
-end
-
-local function pointer_at(x, y, a)
-  if not P.tex.atlas then return end
-  GUI_SetTexture(P.tex.atlas:GetName())
-  for _, part in ipairs({ { "\1pointer_rim", 0, 0.8 }, { "\1pointer", 255, 1 } }) do
-    local c = text(part[1], 30, 400)
-    if c then
-      GUI_DrawSubTextureEx(x - 1, y - 1, c.w, c.h, c.x / P.aw, c.y / P.ah, (c.x + c.w) / P.aw, (c.y + c.h) / P.ah, floor(a * part[3]), part[2], part[2], part[2])
-    end
-  end
-end
-
-local function draw_pointer()
-  if not P.pointer_t or P.pointer_t <= 0 or not P.mx then return end
-  pointer_at(P.mx, P.my, floor(255 * math.min(1, P.pointer_t)))
-end
-
--- The pointer in the game's own menus (menu_pointer.rs moves it and
--- selects what it points at).
-local function draw_menu_pointer()
-  local x, y, shown = call("menu_ptr")
-  local s = tonumber(shown)
-  if not s then return end
-  pointer_at(tonumber(x) or 960, tonumber(y) or 540, floor(255 * math.min(1, s)))
 end
 
 -- ---------------------------------------------------------------- engine settings
@@ -947,7 +921,6 @@ P.Tick = function()
     if P.item_a > 0 and P.item_x and P.tex.atlas then
       draw_text(P.item_label, P.item_x, P.item_y, L.row_px, floor(255 * P.item_a))
     end
-    draw_menu_pointer()
     local req = call("poll")
     if req == "open" then
       if call("origin") == "options" or P.pause() then P.open_pages() else call("refused") end
@@ -956,11 +929,9 @@ P.Tick = function()
   end
   for k, name in pairs(TEX) do load_tex(k, name) end
   P.fade = math.min(1, (P.fade or 0) + dt * 6)
-  if P.pointer_t then P.pointer_t = P.pointer_t - dt end
   page_input(dt)
   if not P.open or not P.page then return end
   draw_page()
-  draw_pointer()
 end
 
 -- (Once: a reloaded script - development - only replaces P.Tick.)

@@ -150,7 +150,7 @@ fn everything_a_player_could_set_counts() {
     let of = |name: &str| b.inputs(CONTROLS.iter().find(|c| c.name == name).unwrap().control).to_vec();
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!((of("circle"), of("l3")), (vec![Input::Key(b'Q'), Input::Key(0x7C), Input::WheelUp], vec![]));
-    assert_eq!((b.sensitivity_x, b.sensitivity_y, b.release_key, b.menu_mouse), (2.5, 2.5, 0xC0, false));
+    assert_eq!((b.sensitivity_x, b.sensitivity_y, b.release_key), (2.5, 2.5, 0xC0));
 }
 
 /// A change in the launcher or in the game changes that line and no other; what wasn't in the file yet comes after it.

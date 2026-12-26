@@ -56,11 +56,19 @@ pub const PROT_GPU_WRITE: u32 = 0x20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VmaKind {
+    /// Held by something else in this process since the start: never the game's (`reserve_guest_range`).
+    Other,
     Reserved,
     Direct,
     Flexible,
     Module,
     Internal,
+}
+impl VmaKind {
+    /// Nothing of the game's lies there: set aside only, or held by something else.
+    pub fn empty(self) -> bool {
+        matches!(self, VmaKind::Reserved | VmaKind::Other)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -123,7 +131,7 @@ pub fn copy_from_guest(dst: &mut [u8], addr: u64) {
     while a < addr + n {
         let i = (a - addr) as usize;
         match st.find(a) {
-            Some(v) if v.kind != VmaKind::Reserved => {
+            Some(v) if !v.kind.empty() => {
                 let end = v.end().min(addr + n);
                 // SAFETY: mapped as long as the hold lasts; as many bytes as `dst` has left there.
                 unsafe { std::ptr::copy_nonoverlapping(a as *const u8, dst[i..].as_mut_ptr(), (end - a) as usize) };
@@ -172,35 +180,115 @@ fn last_error() -> u32 {
     unsafe { windows_sys::Win32::Foundation::GetLastError() }
 }
 
-/// Reserves the whole guest range. Must run before anything else allocates widely.
-pub fn reserve_guest_range() -> Result<(), String> {
-    let take = |from: u64, to: u64, what: &str| {
-        // SAFETY: only addresses are taken, no memory.
-        let p = unsafe { VirtualAlloc(from as _, (to - from) as usize, MEM_RESERVE, PAGE_NOACCESS) };
-        if p.is_null() { Err(format!("reserving {what} {from:#x}-{to:#x} failed (error {}): {}", last_error(), occupied(from, to))) } else { Ok(()) }
-    };
-    take(GUEST_BASE, GUEST_END, "the guest range")?;
-    take(LOW_BASE, LOW_END, "the module window")
+/// What is held in a part of this process's memory: where, how much.
+fn held(from: u64, to: u64) -> Vec<(u64, u64)> {
+    let mut l: Vec<(u64, u64)> = Vec::new();
+    let mut at = from;
+    while at < to {
+        // SAFETY: plain numbers for the system to fill.
+        let mut i: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a question about an address of this process.
+        if unsafe { VirtualQuery(at as _, &mut i, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 {
+            break;
+        }
+        let end = (i.BaseAddress as u64 + i.RegionSize as u64).min(to);
+        if i.State != MEM_FREE {
+            match l.last_mut() {
+                Some(b) if b.0 + b.1 == at => b.1 = end - b.0,
+                _ => l.push((at, end - at)),
+            }
+        }
+        at = end;
+    }
+    l
+}
+fn reserve(from: u64, to: u64) -> bool {
+    // SAFETY: only addresses are taken, of a place that is free, or the system says no.
+    from < to && !unsafe { VirtualAlloc(from as _, (to - from) as usize, MEM_RESERVE, PAGE_NOACCESS) }.is_null()
 }
 
-/// What occupies [lo, hi) (diagnostics for a failed reservation).
-fn occupied(lo: u64, hi: u64) -> String {
-    {
-        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-        let mut addr = lo;
-        let mut busy = Vec::new();
-        while addr < hi {
-            let n = unsafe { VirtualQuery(addr as _, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) };
-            if n == 0 {
-                break;
+/// Where NVIDIA's driver puts what DLSS runs on as the device is made: a block of four gigabytes, at a place divisible by that. Below the game's range that is here or nowhere, and without one the program
+/// ends inside the driver without a word. What else this program asks for fills the places below from the bottom up, and a layer of an overlay's took these on a player's PC (the owner's Shadow of the
+/// Colossus port, from which all of this is). So what of them is free is kept from the start until then, with some room below for what the driver takes before that.
+const DLSS: (u64, u64) = (0x2_0000_0000, GUEST_BASE);
+const DLSS_BLOCK: u64 = 4 << 30;
+const DLSS_BESIDE: (u64, u64) = (0x1_8000_0000, 0x2_0000_0000);
+static KEPT_FREE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+fn keep_for_dlss() {
+    let mut l = KEPT_FREE.lock();
+    for (from, to) in [DLSS, DLSS_BESIDE] {
+        let mut at = from;
+        for (a, n) in held(from, to).into_iter().chain([(to, 0)]) {
+            let end = align_down(a, 0x1_0000);
+            if at < end && reserve(at, end) {
+                l.push(at);
             }
-            if info.State != MEM_FREE {
-                busy.push(format!("{:#x}+{:#x}", info.BaseAddress as u64, info.RegionSize));
-            }
-            addr = info.BaseAddress as u64 + info.RegionSize as u64;
+            at = at.max(align_up(a + n, 0x1_0000));
         }
-        format!("{busy:?}")
     }
+}
+/// The device is about to be made. Whether there is room for DLSS.
+pub fn let_dlss_in() -> bool {
+    for a in std::mem::take(&mut *KEPT_FREE.lock()) {
+        // SAFETY: a place `keep_for_dlss` has taken, with nothing in it.
+        unsafe { VirtualFree(a as _, 0, MEM_RELEASE) };
+    }
+    let l = held(DLSS.0, DLSS.1);
+    (DLSS.0..DLSS.1).step_by(DLSS_BLOCK as usize).any(|b| l.iter().all(|&(a, n)| a >= b + DLSS_BLOCK || a + n <= b))
+}
+
+/// Parts of the game's ranges that something else in this process held as it started; the game goes around them.
+static AROUND: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+pub fn around() -> Vec<(u64, u64)> {
+    AROUND.lock().clone()
+}
+fn listed(l: &[(u64, u64)]) -> String {
+    l.iter().take(16).map(|(a, n)| format!("{a:#x}+{n:#x}")).collect::<Vec<_>>().join(", ")
+}
+
+/// Reserves the ranges the game's memory lies in. Must run before anything else allocates widely. What another program's module holds there (overlays, recorders and guards are put into every program as it
+/// starts) may be let go of within a moment; if it isn't, the game goes around it. Only where the game's own program has to lie nothing may be.
+pub fn reserve_guest_range() -> Result<(), String> {
+    /// So much from `MODULE_BASE` on is the game's program.
+    const MODULE_ROOM: u64 = 192 << 20;
+    // To try it out: `TLG_HELD=<place>+<size>,...` (hexadecimal) takes these first.
+    if let Ok(l) = std::env::var("TLG_HELD") {
+        let n = |s: &str| u64::from_str_radix(s.trim().trim_start_matches("0x"), 16).unwrap_or(0);
+        l.split(',').filter_map(|p| p.split_once('+')).for_each(|(a, b)| drop(reserve(n(a), n(a) + n(b))));
+    }
+    let look = || [held(LOW_BASE, LOW_END), held(GUEST_BASE, GUEST_END)].concat();
+    let mut l = look();
+    for _ in 0..10 {
+        if l.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        l = look();
+    }
+    if l.len() > 256 || l.iter().any(|&(a, n)| a < MODULE_BASE + MODULE_ROOM && a + n > MODULE_BASE) {
+        return Err(format!("something else holds places the game can't do without: {}", listed(&l)));
+    }
+    for (from, to) in [(GUEST_BASE, GUEST_END), (LOW_BASE, LOW_END)] {
+        let mut at = from;
+        // (The system gives out places by 64 KiB.)
+        for &(a, n) in l.iter().filter(|x| x.0 < to && x.0 + x.1 > from).chain([&(to, 0)]) {
+            let end = align_down(a, 0x1_0000).max(from);
+            if at < end && !reserve(at, end) {
+                return Err(format!("reserving {at:#x}-{end:#x} failed (error {}); held: {}", last_error(), listed(&l)));
+            }
+            at = at.max(align_up(a + n, 0x1_0000)).min(to);
+        }
+    }
+    let mut st = MEM.write();
+    for (a, n) in &mut l {
+        let (from, to) = (align_down(*a, 0x1_0000), align_up(*a + *n, 0x1_0000));
+        (*a, *n) = (from, to - from);
+        st.vmas.insert(from, Vma { start: from, size: to - from, kind: VmaKind::Other, prot: 0, phys: 0, mtype: 0, name: "another program's".into() });
+    }
+    drop(st);
+    *AROUND.lock() = l;
+    keep_for_dlss();
+    Ok(())
 }
 
 /// Bytes of the last commit Windows refused for lack of memory (its commit
@@ -335,6 +423,9 @@ impl MemState {
         self.split_at(end);
         let keys: Vec<u64> = self.vmas.range(start..end).map(|(k, _)| *k).collect();
         for k in keys {
+            if self.vmas[&k].kind == VmaKind::Other {
+                continue;
+            }
             let v = self.vmas.remove(&k).unwrap();
             if v.kind != VmaKind::Reserved {
                 host_decommit(v.start, v.size);
@@ -361,6 +452,9 @@ impl MemState {
             return Err(MemError::Invalid);
         }
         let existing = self.overlapping(addr, addr + size);
+        if existing.iter().any(|v| v.kind == VmaKind::Other) {
+            return Err(MemError::NoSpace);
+        }
         if !existing.is_empty() {
             self.unmap_range(addr, addr + size);
         }
@@ -410,7 +504,7 @@ impl MemState {
         let keys: Vec<u64> = self.vmas.range(start..end).map(|(k, _)| *k).collect();
         for k in keys {
             let v = self.vmas.get_mut(&k).unwrap();
-            if v.kind == VmaKind::Reserved {
+            if v.kind.empty() {
                 continue;
             }
             v.prot = prot;
@@ -541,4 +635,23 @@ pub fn arena_cstr(s: &str) -> u64 {
         *((p + s.len() as u64) as *mut u8) = 0;
     }
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_game_goes_around_what_others_hold() {
+        let mut m = MemState { vmas: BTreeMap::new(), dmem: BTreeMap::new(), flexible_used: 0, internal_cursor: INTERNAL_BASE };
+        let base = 0x90_0000_0000u64;
+        m.vmas.insert(base + 0x10_0000, Vma { start: base + 0x10_0000, size: 0x20_0000, kind: VmaKind::Other, prot: 0, phys: 0, mtype: 0, name: String::new() });
+        assert_eq!(m.find_free(base, 0x8_0000, 0, GUEST_END), Some(base));
+        assert_eq!(m.find_free(base, 0x18_0000, 0, GUEST_END), Some(base + 0x30_0000));
+        // Neither mapped over nor taken away.
+        assert!(matches!(m.map(base + 0x20_0000, PAGE, VmaKind::Reserved, 0, 0, 0, ""), Err(MemError::NoSpace)));
+        assert!(m.map(base, PAGE, VmaKind::Reserved, 0, 0, 0, "").is_ok());
+        m.unmap_range(base, base + 0x100_0000);
+        assert!(m.find(base + 0x20_0000).is_some_and(|v| v.kind == VmaKind::Other) && m.find(base).is_none());
+    }
 }

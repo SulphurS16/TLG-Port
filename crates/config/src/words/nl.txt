@@ -3,31 +3,32 @@
 Game	Game
 Display	Scherm
 Graphics	Grafisch
+Image	Beeld
 Effects	Effecten
-Sound	Geluid
 Controls	Besturing
+General	Algemeen
 Keys and Buttons	Toetsen en knoppen
-Interface	Interface
+Rebind Keys	Toetsen instellen
+Choose an action, then press its new key or mouse button.	Kies een actie en druk op de nieuwe toets of muisknop.
+Rebind Controller	Controller instellen
+Choose an action, then press its new controller button.	Kies een actie en druk op de nieuwe controllerknop.
 Saves	Opslag
 Extras	Extra's
 PC Settings	Pc-instellingen
 Frame rate, resolution, screen and window.	Beeldsnelheid, resolutie, scherm en venster.
-Anti-aliasing, upscaling, shadows and lighting.	Anti-aliasing, opschaling, schaduwen en licht.
+Quality, ray tracing and the camera.	Kwaliteit, raytracing en camera.
+Anti-aliasing, upscaling, HUD and menus.	Anti-aliasing, upscaling, HUD en menu's.
 Blur, glow and other effects.	Onscherpte, gloed en andere effecten.
-Volume, speakers and audio device.	Volume, luidsprekers en audioapparaat.
 Mouse, button prompts, keys and buttons.	Muis, knoppenpictogrammen, toetsen en knoppen.
-Language, menu size and intro logos.	Taal, menugrootte en intrologo's.
+Sound, language and more.	Geluid, taal en meer.
+Save folder, backups and PS4 saves.	Opslagmap, back-ups en PS4-saves.
 Where saves are kept.	Waar de opslag staat.
 Cut content still in the game's files.	Geschrapte inhoud die nog in de gamebestanden zit.
-A key or mouse button for every control.	Een toets of muisknop voor elke actie.
-Controller Buttons	Controllerknoppen
-A controller button for every control.	Een controllerknop voor elke actie.
-The trophies you have and those still to come.	Je trofeeën en die nog komen.
 # Settings and what they are for
 Frame Rate Limit	Beeldsnelheidslimiet
-The most frames per second. The game keeps its speed.	Maximaal aantal beelden per seconde. De snelheid van de game blijft gelijk.
+The most frames per second.	Maximaal aantal beelden per seconde.
 Enter a number from {} to {}.	Voer een getal van {} tot {} in.
-Stops tearing. Fast has less delay. Off has the least.	Stopt tearing. Snel heeft minder vertraging. Uit heeft de minste.
+Stops tearing. Off has the least delay.	Stopt tearing. Uit heeft de minste vertraging.
 Low Latency	Lage latentie
 Starts each frame as late as possible for faster response.	Begint elk beeld zo laat mogelijk voor snellere reactie.
 Frames In Between	Tussenbeelden
@@ -56,33 +57,33 @@ How bright white is in HDR.	Hoe helder wit is in HDR.
 Graphics Card	Videokaart
 The card that draws the game.	De kaart die de game tekent.
 Quality Preset	Kwaliteitsvoorinstelling
-Sets filtering, shadows and lighting together.	Stelt filtering, schaduwen en licht samen in.
+Sets filtering, shadows and detail together.	Stelt filtering, schaduwen en detail samen in.
 Anti-Aliasing	Anti-aliasing
-Smooths edges. DLSS, FSR and XeSS can also upscale.	Maakt randen glad. DLSS, FSR en XeSS kunnen ook opschalen.
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	Maakt randen glad. DLSS, FSR en XeSS schalen ook op bij een lagere renderschaal.
 Download DLSS	DLSS downloaden
 Render Scale	Renderschaal
 Lower is faster. Higher is smoother.	Lager is sneller. Hoger is gladder.
 Sharpening	Verscherping
 Makes the picture crisper.	Maakt het beeld scherper.
 Shadow Quality	Schaduwkwaliteit
-How sharp shadows are. High needs more video memory.	Hoe scherp schaduwen zijn. Hoog vraagt meer videogeheugen.
+How sharp shadows are.	Hoe scherp schaduwen zijn.
 Texture Filtering	Textuurfiltering
 Keeps textures sharp at an angle.	Houdt schuin geziene texturen scherp.
 Ambient Occlusion	Omgevingsschaduw
 Soft shading in corners.	Zachte schaduw in hoeken.
 Ray-Traced AO	Raytraced AO
-Truer shading in corners. Half Resolution is faster.	Echtere schaduw in hoeken. Halve resolutie is sneller.
+Truer shading in corners.	Echtere schaduw in hoeken.
 Ray-Traced Shadows	Raytraced schaduwen
 Truer shadows of the sun.	Echtere schaduwen van de zon.
 This graphics card has no ray tracing.	Deze videokaart heeft geen raytracing.
 Field of View	Gezichtsveld
 How much you see at once.	Hoeveel je tegelijk ziet.
 Camera Distance	Camera-afstand
-How far the camera stays behind the boy.	Hoe ver de camera achter de jongen blijft.
+How far the camera stays behind you.	Hoe ver de camera achter je blijft.
 Detail Distance	Detailafstand
 How far away models keep their detail.	Hoe ver modellen hun detail houden.
 Motion Blur	Bewegingsonscherpte
-Blurs the picture when the camera turns quickly.	Vervaagt het beeld als de camera snel draait.
+Blurs fast movement.	Vervaagt snelle bewegingen.
 Depth of Field	Scherptediepte
 Blurs what is out of focus.	Vervaagt wat buiten de focus ligt.
 Bloom	Bloom
@@ -98,7 +99,7 @@ Fog that light shines through.	Mist waar licht doorheen schijnt.
 Light Shafts	Lichtstralen
 Rays of light through mist and gaps.	Lichtstralen door mist en kieren.
 Volume	Volume
-How loud the whole game is.	Hoe hard de hele game klinkt.
+How loud the game is.	Hoe hard het spel klinkt.
 Speaker Setup	Luidsprekers
 Headphones needs Windows Sonic or Dolby Atmos.	Hoofdtelefoon heeft Windows Sonic of Dolby Atmos nodig.
 Audio Device	Audioapparaat
@@ -117,10 +118,6 @@ Invert Mouse X	Muis X omkeren
 Moving the mouse right looks left.	Muis naar rechts kijkt naar links.
 Invert Mouse Y	Muis Y omkeren
 Moving the mouse forward looks down.	Muis naar voren kijkt omlaag.
-Mouse in Menus	Muis in menu's
-Left selects, right goes back, the wheel moves.	Links kiest, rechts gaat terug, het wiel beweegt.
-Mouse Pointer	Muisaanwijzer
-Point and click in the menus.	Aanwijzen en klikken in de menu's.
 Button Prompts	Knoppenpictogrammen
 Controller Layout	Controllerindeling
 What the controller's buttons do.	Wat de knoppen van de controller doen.
@@ -129,11 +126,11 @@ The buttons the game shows. Automatic follows the last device used.	De knoppen d
 Vibration	Trillen
 How strongly the controller vibrates.	Hoe sterk de controller trilt.
 Language	Taal
-The language of menus, subtitles and voices.	De taal van menu's, ondertitels en stemmen.
+The language of voices and texts.	De taal van stemmen en teksten.
 Menu Size	Menugrootte
-The size of menus and subtitles.	De grootte van menu's en ondertitels.
+The size of the menus.	De grootte van de menu's.
 HUD Size	HUD-grootte
-The size of the hints in play.	De grootte van de hints in het spel.
+The size of the HUD.	De grootte van de HUD.
 HUD Width	HUD-breedte
 Where the HUD sits on wide screens.	Waar de HUD staat op brede schermen.
 HUD Edge Distance	HUD-randafstand
@@ -144,7 +141,7 @@ Performance Overlay	Prestatie-overlay
 Shows the frame rate and more in the corner.	Toont beeldsnelheid en meer in de hoek.
 Save Folder	Opslagmap
 Save Backups	Back-ups van opslag
-How many backups to keep of each save.	Hoeveel back-ups er per opslag bewaard worden.
+How many backups to keep.	Hoeveel back-ups er bewaard worden.
 Trico's Drool	Trico's kwijl
 Trico drools over the smell pots. Cut before release.	Trico kwijlt boven de geurpotten. Geschrapt voor de release.
 Cut Narration	Geschrapte vertelling
@@ -178,6 +175,7 @@ Custom	Aangepast
 Custom...	Aangepast ...
 {} (Custom)	{} (aangepast)
 Automatic	Automatisch
+Automatic ({})	Automatisch ({})
 Default	Standaard
 Documents	Documenten
 Unlimited	Onbeperkt
@@ -270,9 +268,10 @@ Back	Terug
 Yes	Ja
 No	Nee
 Trophies	Trofeeën
+{} of {} trophies earned.	{} van {} trofeeën verdiend.
 Quit Game	Game afsluiten
 Quit the game?	De game afsluiten?
-Progress is kept up to the last checkpoint.	De voortgang blijft tot het laatste checkpoint bewaard.
+Ends the game. The last moments may not be saved.	Sluit de game. De laatste momenten worden misschien niet opgeslagen.
 Put this page back to default?	Deze pagina herstellen?
 Counts from the next start.	Telt vanaf de volgende start.
 That can't be changed right now.	Dat kan nu niet worden gewijzigd.
@@ -301,6 +300,13 @@ Play	Spelen
 Reset Settings	Instellingen herstellen
 Open Logs	Logboeken openen
 Join the Discord	Naar de Discord
+Choosing settings for this PC...	Instellingen voor deze pc worden gekozen...
+Settings are chosen for {}.	De instellingen zijn gekozen voor {}.
+Preparing for your graphics card, {} %	Je videokaart wordt voorbereid, {} %
+Play now? The game may stutter until your graphics card is prepared.	Nu spelen? Het spel kan haperen tot je videokaart is voorbereid.
+Play Now	Nu spelen
+Wait	Wachten
+The game starts when your graphics card is prepared, {} %	Het spel start zodra je videokaart is voorbereid, {} %
 Uninstall	Verwijderen
 Update	Bijwerken
 Undo Update	Update terugdraaien

@@ -100,12 +100,15 @@ pub fn render_scale() -> f32 {
 }
 
 /// Where the makers' libraries lie: `upscalers` beside the program, or beside it. (`TLG_UPSCALERS=<folder>` for tests.)
-pub fn find_libraries() {
+pub fn library_folders() -> Vec<std::path::PathBuf> {
     let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).unwrap_or_default();
-    let folders = match std::env::var_os("TLG_UPSCALERS") {
+    match std::env::var_os("TLG_UPSCALERS") {
         Some(d) => vec![d.into()],
         None => vec![beside.join("upscalers"), beside],
-    };
+    }
+}
+pub fn find_libraries() {
+    let folders = library_folders();
     let files = crate::config::try_paths().map_or_else(std::env::temp_dir, |p| p.pipeline_cache().with_file_name("ngx"));
     upscale::set_folders(folders, files);
 }
@@ -568,6 +571,10 @@ struct Inputs {
     place: u32,
     /// How many were said, and when.
     said: Mutex<(u32, Option<Instant>)>,
+}
+/// The port's own programs for upscalers, made ahead (`prepare`).
+pub fn ready_programs() -> Result<(), String> {
+    inputs().map(drop)
 }
 fn inputs() -> Result<&'static Inputs, String> {
     static I: OnceLock<Result<Inputs, String>> = OnceLock::new();

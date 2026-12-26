@@ -3,31 +3,32 @@
 Game	Spel
 Display	Visning
 Graphics	Grafik
+Image	Bild
 Effects	Effekter
-Sound	Ljud
 Controls	Kontroller
+General	Allmänt
 Keys and Buttons	Tangenter och knappar
-Interface	Gränssnitt
+Rebind Keys	Byt tangenter
+Choose an action, then press its new key or mouse button.	Välj en handling och tryck på ny tangent eller musknapp.
+Rebind Controller	Byt knappar på kontrollen
+Choose an action, then press its new controller button.	Välj en handling och tryck på ny knapp på kontrollen.
 Saves	Sparfiler
 Extras	Extra
 PC Settings	PC-inställningar
 Frame rate, resolution, screen and window.	Bildfrekvens, upplösning, skärm och fönster.
-Anti-aliasing, upscaling, shadows and lighting.	Kantutjämning, uppskalning, skuggor och ljus.
+Quality, ray tracing and the camera.	Kvalitet, strålspårning och kamera.
+Anti-aliasing, upscaling, HUD and menus.	Kantutjämning, uppskalning, HUD och menyer.
 Blur, glow and other effects.	Oskärpa, sken och andra effekter.
-Volume, speakers and audio device.	Volym, högtalare och ljudenhet.
 Mouse, button prompts, keys and buttons.	Mus, knappsymboler, tangenter och knappar.
-Language, menu size and intro logos.	Språk, menystorlek och intrologotyper.
+Sound, language and more.	Ljud, språk och mer.
+Save folder, backups and PS4 saves.	Sparmapp, säkerhetskopior och PS4-sparningar.
 Where saves are kept.	Var sparfilerna ligger.
 Cut content still in the game's files.	Struket innehåll som finns kvar i spelets filer.
-A key or mouse button for every control.	En tangent eller musknapp för varje handling.
-Controller Buttons	Handkontrollens knappar
-A controller button for every control.	En knapp på handkontrollen för varje handling.
-The trophies you have and those still to come.	Troféerna du har och de som återstår.
 # Settings and what they are for
 Frame Rate Limit	Gräns för bildfrekvens
-The most frames per second. The game keeps its speed.	Högsta antal bilder per sekund. Spelets fart är densamma.
+The most frames per second.	Högsta antal bilder per sekund.
 Enter a number from {} to {}.	Ange ett tal från {} till {}.
-Stops tearing. Fast has less delay. Off has the least.	Stoppar bildrivning. Snabb ger mindre fördröjning. Av ger minst.
+Stops tearing. Off has the least delay.	Stoppar bildrivning. Av ger minst fördröjning.
 Low Latency	Låg latens
 Starts each frame as late as possible for faster response.	Börjar varje bild så sent som möjligt för snabbare respons.
 Frames In Between	Mellanbilder
@@ -56,33 +57,33 @@ How bright white is in HDR.	Hur ljust vitt är i HDR.
 Graphics Card	Grafikkort
 The card that draws the game.	Kortet som ritar spelet.
 Quality Preset	Kvalitetsförval
-Sets filtering, shadows and lighting together.	Ställer in filtrering, skuggor och ljus ihop.
+Sets filtering, shadows and detail together.	Ställer in filtrering, skuggor och detaljer ihop.
 Anti-Aliasing	Kantutjämning
-Smooths edges. DLSS, FSR and XeSS can also upscale.	Jämnar kanter. DLSS, FSR och XeSS kan även skala upp.
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	Jämnar kanter. DLSS, FSR och XeSS skalar även upp vid lägre renderingsskala.
 Download DLSS	Ladda ner DLSS
 Render Scale	Renderingsskala
 Lower is faster. Higher is smoother.	Lägre är snabbare. Högre är mjukare.
 Sharpening	Skärpning
 Makes the picture crisper.	Gör bilden skarpare.
 Shadow Quality	Skuggkvalitet
-How sharp shadows are. High needs more video memory.	Hur skarpa skuggorna är. Hög kräver mer grafikminne.
+How sharp shadows are.	Hur skarpa skuggorna är.
 Texture Filtering	Texturfiltrering
 Keeps textures sharp at an angle.	Håller texturer skarpa i vinkel.
 Ambient Occlusion	Omgivningsskugga
 Soft shading in corners.	Mjuk skuggning i hörn.
 Ray-Traced AO	Strålspårad AO
-Truer shading in corners. Half Resolution is faster.	Verkligare skuggning i hörn. Halv upplösning är snabbare.
+Truer shading in corners.	Verkligare skuggning i hörn.
 Ray-Traced Shadows	Strålspårade skuggor
 Truer shadows of the sun.	Verkligare skuggor från solen.
 This graphics card has no ray tracing.	Det här grafikkortet saknar strålspårning.
 Field of View	Synfält
 How much you see at once.	Hur mycket du ser på en gång.
 Camera Distance	Kameraavstånd
-How far the camera stays behind the boy.	Hur långt kameran håller sig bakom pojken.
+How far the camera stays behind you.	Hur långt bakom dig kameran håller sig.
 Detail Distance	Detaljavstånd
 How far away models keep their detail.	Hur långt bort modeller behåller detaljer.
 Motion Blur	Rörelseoskärpa
-Blurs the picture when the camera turns quickly.	Gör bilden suddig när kameran vrids snabbt.
+Blurs fast movement.	Gör snabba rörelser oskarpa.
 Depth of Field	Skärpedjup
 Blurs what is out of focus.	Gör det som är ur fokus oskarpt.
 Bloom	Bloom
@@ -98,7 +99,7 @@ Fog that light shines through.	Dimma som ljuset skiner igenom.
 Light Shafts	Ljusstrålar
 Rays of light through mist and gaps.	Ljusstrålar genom dimma och öppningar.
 Volume	Volym
-How loud the whole game is.	Hur högt hela spelet låter.
+How loud the game is.	Hur högt spelet låter.
 Speaker Setup	Högtalaruppsättning
 Headphones needs Windows Sonic or Dolby Atmos.	Hörlurar kräver Windows Sonic eller Dolby Atmos.
 Audio Device	Ljudenhet
@@ -117,10 +118,6 @@ Invert Mouse X	Invertera mus X
 Moving the mouse right looks left.	Musen åt höger tittar åt vänster.
 Invert Mouse Y	Invertera mus Y
 Moving the mouse forward looks down.	Musen framåt tittar neråt.
-Mouse in Menus	Mus i menyer
-Left selects, right goes back, the wheel moves.	Vänster väljer, höger går tillbaka, hjulet flyttar.
-Mouse Pointer	Muspekare
-Point and click in the menus.	Peka och klicka i menyerna.
 Button Prompts	Knappsymboler
 Controller Layout	Handkontrollens layout
 What the controller's buttons do.	Vad handkontrollens knappar gör.
@@ -129,11 +126,11 @@ The buttons the game shows. Automatic follows the last device used.	Knapparna so
 Vibration	Vibration
 How strongly the controller vibrates.	Hur starkt handkontrollen vibrerar.
 Language	Språk
-The language of menus, subtitles and voices.	Språket i menyer, undertexter och röster.
+The language of voices and texts.	Språket för röster och texter.
 Menu Size	Menystorlek
-The size of menus and subtitles.	Storleken på menyer och undertexter.
+The size of the menus.	Menyernas storlek.
 HUD Size	HUD-storlek
-The size of the hints in play.	Storleken på tips i spelet.
+The size of the HUD.	Storleken på HUD.
 HUD Width	HUD-bredd
 Where the HUD sits on wide screens.	Var HUD ligger på breda skärmar.
 HUD Edge Distance	HUD-kantavstånd
@@ -144,7 +141,7 @@ Performance Overlay	Prestandaöverlägg
 Shows the frame rate and more in the corner.	Visar bildfrekvens med mera i hörnet.
 Save Folder	Sparmapp
 Save Backups	Säkerhetskopior av sparfiler
-How many backups to keep of each save.	Hur många säkerhetskopior av varje sparfil som behålls.
+How many backups to keep.	Hur många säkerhetskopior som behålls.
 Trico's Drool	Tricos dregel
 Trico drools over the smell pots. Cut before release.	Trico dreglar över doftkrukorna. Struket före utgivningen.
 Cut Narration	Struken berättelse
@@ -178,6 +175,7 @@ Custom	Anpassad
 Custom...	Anpassad ...
 {} (Custom)	{} (anpassad)
 Automatic	Automatiskt
+Automatic ({})	Automatiskt ({})
 Default	Standard
 Documents	Dokument
 Unlimited	Obegränsad
@@ -270,9 +268,10 @@ Back	Tillbaka
 Yes	Ja
 No	Nej
 Trophies	Troféer
+{} of {} trophies earned.	{} av {} troféer vunna.
 Quit Game	Avsluta spelet
 Quit the game?	Avsluta spelet?
-Progress is kept up to the last checkpoint.	Framstegen sparas till den senaste kontrollpunkten.
+Ends the game. The last moments may not be saved.	Avslutar spelet. De sista ögonblicken sparas kanske inte.
 Put this page back to default?	Återställa den här sidan?
 Counts from the next start.	Gäller från nästa start.
 That can't be changed right now.	Det går inte att ändra just nu.
@@ -301,6 +300,13 @@ Play	Spela
 Reset Settings	Återställ inställningar
 Open Logs	Öppna loggar
 Join the Discord	Gå med i Discord
+Choosing settings for this PC...	Väljer inställningar för den här datorn...
+Settings are chosen for {}.	Inställningarna är valda för {}.
+Preparing for your graphics card, {} %	Förbereder ditt grafikkort, {} %
+Play now? The game may stutter until your graphics card is prepared.	Spela nu? Spelet kan hacka tills grafikkortet är förberett.
+Play Now	Spela nu
+Wait	Vänta
+The game starts when your graphics card is prepared, {} %	Spelet startar när grafikkortet är förberett, {} %
 Uninstall	Avinstallera
 Update	Uppdatera
 Undo Update	Ångra uppdatering

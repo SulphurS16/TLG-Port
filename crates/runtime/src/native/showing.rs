@@ -3,7 +3,8 @@
 //! Pictures between two frames (`between`) all come at once, when the engine is done with the frame, and have moments an even step apart. The first one's is as far behind the engine
 //! as the slowest of them needs to be done (`lead`), measured here.
 
-use super::{device, latency, screen};
+use super::view::View;
+use super::{device, eyes, latency, screen};
 use crate::pacing::{self, FRAMES};
 use parking_lot::{Condvar, Mutex};
 use std::collections::VecDeque;
@@ -21,6 +22,10 @@ pub struct Coming {
     /// The engine's frame it is of (`latency`), and whether it is that one's own, not one between it and the one before.
     pub frame: u64,
     pub last: bool,
+    /// How far on from the frame before it is, of how many pictures, and its camera (for tests).
+    pub part: (f32, u32),
+    pub view: Option<View>,
+    pub had: Option<(Instant, [f64; 2])>,
     /// When the engine was done with its frame, and when it was handed over.
     pub recorded: Instant,
     pub handed: Instant,
@@ -101,6 +106,7 @@ fn show(c: Coming) {
         seen
     };
     if seen {
+        eyes::shows(id, c.at.map(|a| a.0), c.part.0, c.part.1, c.view.as_ref(), c.had);
         latency::handed(id, t);
     }
     let n = FRAMES.fetch_add(1, AcqRel) + 1;

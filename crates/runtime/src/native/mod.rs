@@ -13,6 +13,7 @@ pub mod between;
 mod bones;
 mod cloths;
 pub mod detail;
+pub mod eyes;
 mod finishing;
 pub mod flow;
 pub mod frames;
@@ -30,6 +31,7 @@ mod makers;
 mod newborn;
 pub mod patch;
 pub mod pixels;
+pub mod prepare;
 pub mod rays;
 mod region;
 pub mod resting;
@@ -212,6 +214,7 @@ pub fn done(submission: u64) {
 /// Before the program ends: the card finishes what it is at and gets nothing more.
 pub fn last(most: std::time::Duration) {
     if let Some(d) = DEVICE.get() {
+        d.write_met();
         d.gpu.ended();
     }
     if ON.load(Acquire) && !device().gpu.last(most) {
@@ -219,23 +222,63 @@ pub fn last(most: std::time::Duration) {
     }
 }
 
-/// Opens the device, before the game's code runs.
-pub fn start() -> Result<(), String> {
+/// Where what the driver makes of programs is kept, for each card and driver by itself.
+pub fn store_folder() -> Option<std::path::PathBuf> {
+    cache_file().and_then(|f| Some(f.parent()?.join("programs")))
+}
+
+/// Opens the device. `prepares`: only to have the driver make programs (`prepare`), by more helpers, and behind everything else on this PC.
+pub fn open_device(prepares: bool) -> Result<(), String> {
     gpu::set_log(log);
-    let cache = kept_cache();
     let validate = std::env::var("TLG_NATIVE_VALIDATE").is_ok_and(|v| v == "1");
     crate::layers::prepare(crate::config::settings().overlays);
     upscaling::find_libraries();
     let card = std::env::var("TLG_GPU").unwrap_or_else(|_| crate::config::settings().gpu.clone());
     let card = if card.trim().eq_ignore_ascii_case("auto") { "" } else { card.trim() };
-    let g = gpu::Gpu::new(&cache, validate, card, Some(&upscale::Wishes))?;
+    if !crate::mem::let_dlss_in() && upscale::has_dlss() {
+        log(1, "DLSS is left out this time: something else in this process (an overlay, a recorder) holds the place in memory NVIDIA's driver needs for it");
+        upscale::leave_out_dlss();
+    }
+    // (The driver's own cache is only for devices that give out nothing to keep: it has room for some sixty megabytes with NVIDIA's, and all programs take more.)
+    let g = gpu::Gpu::new(&[], validate, card, Some(&upscale::Wishes))?;
     if let Some(d) = cache_file().as_deref().and_then(|f| f.parent()) {
         let _ = std::fs::create_dir_all(d);
         g.guard_in(d);
     }
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let d = frame::Device::new(g, frame::Helpers { count: (cores / 2).clamp(1, 12), begin: helper_begins, save: keep_cache }, (cores / 4).clamp(1, 6))?;
+    let (helpers, begin): (usize, fn(usize)) = if prepares { ((cores * 2 / 3).clamp(1, 12), preparer_begins) } else { ((cores / 2).clamp(1, 12), helper_begins) };
+    let d = frame::Device::new(g, frame::Helpers { count: helpers, begin, save: keep_cache }, (cores / 4).clamp(1, 6))?;
     DEVICE.set(d).map_err(|_| "started twice")?;
+    if store_folder().is_some_and(|f| d.keep_in(&f)) {
+        // (What versions before kept is in its place.)
+        if let Some(f) = cache_file() {
+            let _ = std::fs::remove_file(f);
+        }
+    } else {
+        g.know(&kept_cache());
+    }
+    Ok(())
+}
+/// The programs of the port's own that pictures need, made where nobody waits for them.
+fn own_programs() {
+    for (what, r) in [("the screen", screen::ready_programs()), ("pictures between", between::ready_programs()), ("upscalers", upscaling::ready_programs()), ("rays", rays::ready_programs())] {
+        if let Err(e) = r {
+            log(1, &format!("programs of the port's own, {what}: {e}"));
+        }
+    }
+}
+fn preparer_begins(i: usize) {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+    crate::log::set_thread_name(&format!("prepares {i}"));
+    // SAFETY: this thread.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+}
+
+/// Opens the device, before the game's code runs.
+pub fn start() -> Result<(), String> {
+    open_device(false)?;
+    prepare::note_met();
+    let (d, g) = (device(), device().gpu);
     upscale::attach(g);
     layer::begin(0, frame::Recorder::new(d, false));
     layer::begin(1, frame::Recorder::new(d, true));
@@ -253,7 +296,15 @@ pub fn start() -> Result<(), String> {
     });
     watch_the_driver()?;
     ON.store(true, Release);
-    log(0, &format!("open: {} ({}), pipeline cache {} KiB{}", g.caps.name, g.caps.driver, cache.len() >> 10, if g.validating() { ", with the validation layer" } else { "" }));
+    log(0, &format!("open: {} ({}){}", g.caps.name, g.caps.driver, if g.validating() { ", with the validation layer" } else { "" }));
+    log(0, if prepare::is_prepared() { "all of the game's programs are ready for this card" } else { "the game's programs aren't all ready for this card" });
+    if !prepare::is_prepared() {
+        // (Played before all is ready: at least nothing waits for those of the port's own.)
+        let _ = std::thread::Builder::new().name("own programs".into()).spawn(|| {
+            helper_begins(99);
+            own_programs();
+        });
+    }
     Ok(())
 }
 
@@ -326,7 +377,15 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["join", v @ ("on" | "off")] => device().joins.store(*v == "on", Relaxed),
         ["gpu", n] => device().profile(n.parse().map_err(|_| "how many runs")?, false),
         ["gpu", n, "fine"] => device().profile(n.parse().map_err(|_| "how many runs")?, true),
+        ["known", name] => {
+            // (What play uses of the game's programs so far, for `known.txt`: `tools/native/known.py`.)
+            let p = crate::run_dir().ok_or("no folder")?.join(format!("known-{name}.txt"));
+            std::fs::write(&p, device().known()).map_err(|e| e.to_string())?;
+            log(0, &format!("the programs known so far are in {}", p.display()));
+        }
         ["turn", v] => turn::command(v)?,
+        ["eyes", v] => eyes::command(v, None)?,
+        ["eyes", v, name] => eyes::command(v, Some(name))?,
         ["check", "views", v] => things::CHECK.store(*v == "on", Relaxed),
         ["blind", v] => layer::BLIND.store(*v == "on", Relaxed),
         ["watch", "rest", v] => watching::REST.store(*v == "on", Relaxed),

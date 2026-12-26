@@ -3,31 +3,32 @@
 Game	Peli
 Display	Näyttö
 Graphics	Grafiikka
+Image	Kuva
 Effects	Tehosteet
-Sound	Ääni
 Controls	Ohjaus
+General	Yleiset
 Keys and Buttons	Näppäimet ja painikkeet
-Interface	Käyttöliittymä
+Rebind Keys	Vaihda näppäimet
+Choose an action, then press its new key or mouse button.	Valitse toiminto ja paina sen uutta näppäintä tai hiiren painiketta.
+Rebind Controller	Vaihda ohjaimen painikkeet
+Choose an action, then press its new controller button.	Valitse toiminto ja paina ohjaimen uutta painiketta.
 Saves	Tallennukset
 Extras	Lisät
 PC Settings	PC-asetukset
 Frame rate, resolution, screen and window.	Kuvataajuus, resoluutio, näyttö ja ikkuna.
-Anti-aliasing, upscaling, shadows and lighting.	Reunanpehmennys, skaalaus, varjot ja valaistus.
+Quality, ray tracing and the camera.	Laatu, säteenseuranta ja kamera.
+Anti-aliasing, upscaling, HUD and menus.	Reunanpehmennys, skaalaus, HUD ja valikot.
 Blur, glow and other effects.	Sumennus, hehku ja muut tehosteet.
-Volume, speakers and audio device.	Äänenvoimakkuus, kaiuttimet ja äänilaite.
 Mouse, button prompts, keys and buttons.	Hiiri, painikemerkit, näppäimet ja painikkeet.
-Language, menu size and intro logos.	Kieli, valikoiden koko ja alkulogot.
+Sound, language and more.	Ääni, kieli ja muuta.
+Save folder, backups and PS4 saves.	Tallennuskansio, varmuuskopiot ja PS4-tallennukset.
 Where saves are kept.	Missä tallennukset ovat.
 Cut content still in the game's files.	Pelin tiedostoissa yhä olevaa poistettua sisältöä.
-A key or mouse button for every control.	Näppäin tai hiiren painike jokaiselle toiminnolle.
-Controller Buttons	Ohjaimen painikkeet
-A controller button for every control.	Ohjaimen painike jokaiselle toiminnolle.
-The trophies you have and those still to come.	Saamasi pokaalit ja ne, jotka puuttuvat.
 # Settings and what they are for
 Frame Rate Limit	Kuvataajuuden rajoitus
-The most frames per second. The game keeps its speed.	Kuvia sekunnissa enintään. Pelin nopeus pysyy samana.
+The most frames per second.	Kuvia sekunnissa enintään.
 Enter a number from {} to {}.	Anna luku väliltä {} - {}.
-Stops tearing. Fast has less delay. Off has the least.	Estää repeilyn. Nopea vähentää viivettä. Pois antaa pienimmän.
+Stops tearing. Off has the least delay.	Estää repeilyn. Pois antaa pienimmän viiveen.
 Low Latency	Pieni viive
 Starts each frame as late as possible for faster response.	Aloittaa kuvat mahdollisimman myöhään, jotta vaste on nopeampi.
 Frames In Between	Välikuvat
@@ -56,33 +57,33 @@ How bright white is in HDR.	Kuinka kirkas valkoinen on HDR-tilassa.
 Graphics Card	Näytönohjain
 The card that draws the game.	Kortti, joka piirtää pelin.
 Quality Preset	Laatuasetus
-Sets filtering, shadows and lighting together.	Asettaa suodatuksen, varjot ja valaistuksen kerralla.
+Sets filtering, shadows and detail together.	Asettaa suodatuksen, varjot ja yksityiskohdat kerralla.
 Anti-Aliasing	Reunanpehmennys
-Smooths edges. DLSS, FSR and XeSS can also upscale.	Pehmentää reunat. DLSS, FSR ja XeSS voivat myös skaalata.
+Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	Pehmentää reunat. DLSS, FSR ja XeSS myös skaalaavat pienemmällä renderöintiskaalalla.
 Download DLSS	Lataa DLSS
 Render Scale	Renderöintiskaala
 Lower is faster. Higher is smoother.	Pienempi on nopeampi. Suurempi on tasaisempi.
 Sharpening	Terävöinti
 Makes the picture crisper.	Terävöittää kuvaa.
 Shadow Quality	Varjojen laatu
-How sharp shadows are. High needs more video memory.	Kuinka teräviä varjot ovat. Korkea vaatii enemmän näyttömuistia.
+How sharp shadows are.	Kuinka teräviä varjot ovat.
 Texture Filtering	Tekstuurisuodatus
 Keeps textures sharp at an angle.	Pitää tekstuurit terävinä viistosti katsottuina.
 Ambient Occlusion	Ympäristön varjostus
 Soft shading in corners.	Pehmeä varjostus kulmissa.
 Ray-Traced AO	Säteenseurattu AO
-Truer shading in corners. Half Resolution is faster.	Aidompi varjostus kulmissa. Puolikas resoluutio on nopeampi.
+Truer shading in corners.	Aidompi varjostus kulmissa.
 Ray-Traced Shadows	Säteenseuratut varjot
 Truer shadows of the sun.	Aidommat auringon varjot.
 This graphics card has no ray tracing.	Tämä näytönohjain ei tue säteenseurantaa.
 Field of View	Näkökenttä
 How much you see at once.	Kuinka paljon näet kerralla.
 Camera Distance	Kameran etäisyys
-How far the camera stays behind the boy.	Kuinka kaukana kamera pysyy pojan takana.
+How far the camera stays behind you.	Kuinka kaukana takanasi kamera pysyy.
 Detail Distance	Yksityiskohtien etäisyys
 How far away models keep their detail.	Kuinka kaukana mallit pysyvät tarkkoina.
 Motion Blur	Liike-epäterävyys
-Blurs the picture when the camera turns quickly.	Sumentaa kuvan, kun kamera kääntyy nopeasti.
+Blurs fast movement.	Sumentaa nopean liikkeen.
 Depth of Field	Syväterävyys
 Blurs what is out of focus.	Sumentaa sen, mikä ei ole tarkennettuna.
 Bloom	Bloom
@@ -98,7 +99,7 @@ Fog that light shines through.	Sumua, jonka läpi valo paistaa.
 Light Shafts	Valonsäteet
 Rays of light through mist and gaps.	Valonsäteitä usvan ja rakojen läpi.
 Volume	Äänenvoimakkuus
-How loud the whole game is.	Kuinka kovaa koko peli kuuluu.
+How loud the game is.	Pelin äänenvoimakkuus.
 Speaker Setup	Kaiuttimien asettelu
 Headphones needs Windows Sonic or Dolby Atmos.	Kuulokkeet vaatii Windows Sonicin tai Dolby Atmosin.
 Audio Device	Äänilaite
@@ -117,10 +118,6 @@ Invert Mouse X	Käänteinen hiiri X
 Moving the mouse right looks left.	Hiiri oikealle katsoo vasemmalle.
 Invert Mouse Y	Käänteinen hiiri Y
 Moving the mouse forward looks down.	Hiiri eteenpäin katsoo alas.
-Mouse in Menus	Hiiri valikoissa
-Left selects, right goes back, the wheel moves.	Vasen valitsee, oikea palaa, rulla liikuttaa.
-Mouse Pointer	Hiiren osoitin
-Point and click in the menus.	Osoita ja napsauta valikoissa.
 Button Prompts	Painikkeiden merkit
 Controller Layout	Ohjaimen näppäinasettelu
 What the controller's buttons do.	Mitä ohjaimen painikkeet tekevät.
@@ -129,11 +126,11 @@ The buttons the game shows. Automatic follows the last device used.	Pelin näytt
 Vibration	Värinä
 How strongly the controller vibrates.	Kuinka voimakkaasti ohjain värisee.
 Language	Kieli
-The language of menus, subtitles and voices.	Valikoiden, tekstitysten ja puheen kieli.
+The language of voices and texts.	Äänien ja tekstien kieli.
 Menu Size	Valikoiden koko
-The size of menus and subtitles.	Valikoiden ja tekstitysten koko.
+The size of the menus.	Valikoiden koko.
 HUD Size	HUDin koko
-The size of the hints in play.	Pelin aikana näkyvien vihjeiden koko.
+The size of the HUD.	HUD-näytön koko.
 HUD Width	HUD-leveys
 Where the HUD sits on wide screens.	Missä HUD on leveillä näytöillä.
 HUD Edge Distance	HUD-reunaväli
@@ -144,7 +141,7 @@ Performance Overlay	Suorituskykynäyttö
 Shows the frame rate and more in the corner.	Näyttää kuvataajuuden ja muuta kulmassa.
 Save Folder	Tallennuskansio
 Save Backups	Varmuuskopiot
-How many backups to keep of each save.	Montako varmuuskopiota kustakin tallennuksesta säilytetään.
+How many backups to keep.	Montako varmuuskopiota säilytetään.
 Trico's Drool	Tricon kuola
 Trico drools over the smell pots. Cut before release.	Trico kuolaa tuoksuruukkujen päälle. Poistettu ennen julkaisua.
 Cut Narration	Poistettu kerronta
@@ -178,6 +175,7 @@ Custom	Mukautettu
 Custom...	Mukautettu...
 {} (Custom)	{} (mukautettu)
 Automatic	Automaattinen
+Automatic ({})	Automaattinen ({})
 Default	Oletus
 Documents	Tiedostot
 Unlimited	Rajoittamaton
@@ -270,9 +268,10 @@ Back	Takaisin
 Yes	Kyllä
 No	Ei
 Trophies	Pokaalit
+{} of {} trophies earned.	{}/{} pokaalia ansaittu.
 Quit Game	Lopeta peli
 Quit the game?	Lopetetaanko peli?
-Progress is kept up to the last checkpoint.	Edistyminen säilyy viimeiseen tarkistuspisteeseen asti.
+Ends the game. The last moments may not be saved.	Lopettaa pelin. Viime hetket eivät ehkä tallennu.
 Put this page back to default?	Palautetaanko tämä sivu?
 Counts from the next start.	Pätee seuraavasta käynnistyksestä.
 That can't be changed right now.	Sitä ei voi muuttaa juuri nyt.
@@ -301,6 +300,13 @@ Play	Pelaa
 Reset Settings	Palauta asetukset
 Open Logs	Avaa lokit
 Join the Discord	Liity Discordiin
+Choosing settings for this PC...	Valitaan asetuksia tälle tietokoneelle...
+Settings are chosen for {}.	Asetukset on valittu laitteelle {}.
+Preparing for your graphics card, {} %	Valmistellaan näytönohjaintasi, {} %
+Play now? The game may stutter until your graphics card is prepared.	Pelataanko nyt? Peli voi nykiä, kunnes näytönohjain on valmisteltu.
+Play Now	Pelaa nyt
+Wait	Odota
+The game starts when your graphics card is prepared, {} %	Peli käynnistyy, kun näytönohjain on valmisteltu, {} %
 Uninstall	Poista asennus
 Update	Päivitä
 Undo Update	Kumoa päivitys

@@ -5,6 +5,7 @@ mod commands;
 mod fault;
 mod latency;
 mod memory;
+mod pieces;
 mod pipeline;
 mod query;
 mod rays;
@@ -16,7 +17,8 @@ pub use anti_lag::Step as LagStep;
 pub use latency::{Latency, Mark, Sleep, Timing};
 pub use commands::{Barriers, Commands, Pass, Submission};
 pub use memory::{Census, MappedRange, Memory};
-pub use pipeline::{Module, Part, Pipeline, VERTEX_CONSTANTS, VERTEX_WORDS};
+pub use pieces::Keeper;
+pub use pipeline::{MADE_BY, Module, Part, Pipeline, VERTEX_CONSTANTS, VERTEX_WORDS};
 pub use query::Query;
 pub use rays::{Build, Tree, TreeBuild, TreeSize, Triangles};
 /// What one piece of work on the device signals and another waits for.
@@ -93,6 +95,10 @@ pub struct Gpu {
     pub(crate) fault: fault::Fault,
     /// Pipelines being compiled now, and what the driver crashed on (`guard_in`).
     pub(crate) guard: std::sync::OnceLock<crate::guard::Guard>,
+    /// Pipelines in pieces that can be kept, and who keeps them.
+    pub(crate) pieces: Option<pieces::Pieces>,
+    pub(crate) keeper: std::sync::OnceLock<Box<dyn Keeper>>,
+    pub(crate) compiling: pieces::Compiling,
 }
 
 // SAFETY: Vulkan's objects may be used from any thread; those that need one user at a time are behind locks.
@@ -138,6 +144,17 @@ struct Switch {
     ty: i32,
     next: *mut std::ffi::c_void,
     on: u32,
+}
+/// `VkPhysicalDevicePipelineBinaryPropertiesKHR`.
+#[repr(C)]
+struct PieceFacts {
+    ty: i32,
+    next: *mut std::ffi::c_void,
+    own_cache: u32,
+    controlled: u32,
+    better: u32,
+    ready_made: u32,
+    packed: u32,
 }
 impl Switch {
     fn new(ty: i32) -> Switch {
@@ -222,6 +239,19 @@ unsafe fn lacks(instance: &ash::Instance, p: vk::PhysicalDevice, version: u32) -
 }
 
 impl Gpu {
+    /// What the driver's own cache held at the end of an earlier run, where nothing is kept in pieces (`keep_with`).
+    pub fn know(&self, cache: &[u8]) {
+        if cache.is_empty() {
+            return;
+        }
+        // SAFETY: plain object creation; the driver looks at what it is given itself.
+        unsafe {
+            if let Ok(c) = self.dev.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(cache), None) {
+                let _ = self.dev.merge_pipeline_caches(self.cache, &[c]);
+                self.dev.destroy_pipeline_cache(c, None);
+            }
+        }
+    }
     /// Opens a device: the one that is `wanted` (a part of its name or its number, empty for none), or else the best one. `cache`: the
     /// pipeline cache kept from earlier runs.
     pub fn new(cache: &[u8], validate: bool, wanted: &str, extras: Option<&dyn Extras>) -> Result<&'static Gpu, String> {
@@ -370,6 +400,17 @@ impl Gpu {
             if lag {
                 f2 = f2.push_next(&mut f_lag);
             }
+            // (What the driver made of programs, in pieces that can be kept: `pieces`. Structures these bindings don't know, too.)
+            const PIECES: &CStr = c"VK_KHR_pipeline_binary";
+            const FIFTH: &CStr = c"VK_KHR_maintenance5";
+            let mut f_pieces = Switch::new(1000483000); // VkPhysicalDevicePipelineBinaryFeaturesKHR
+            let mut f_fifth = Switch::new(1000470000); // VkPhysicalDeviceMaintenance5Features
+            let pieces = dhas(PIECES) && dhas(FIFTH) && !without("pieces");
+            if pieces {
+                f_pieces.next = f2.p_next;
+                f_fifth.next = &raw mut f_pieces as *mut _;
+                f2.p_next = &raw mut f_fifth as *mut _;
+            }
             instance.get_physical_device_features2(pdev, &mut f2);
             let f = f2.features;
             let ids = ids && f_ids.present_id != 0;
@@ -400,7 +441,17 @@ impl Gpu {
             if parts {
                 p2 = p2.push_next(&mut p_parts);
             }
+            let mut p_pieces = PieceFacts { ty: 1000483004, next: p2.p_next, own_cache: 0, controlled: 0, better: 0, ready_made: 0, packed: 0 };
+            if pieces {
+                p2.p_next = &raw mut p_pieces as *mut _;
+            }
             instance.get_physical_device_properties2(pdev, &mut p2);
+            // (Which card and driver kept pieces hold for.)
+            let p = &p2.properties;
+            let holds_for = [&p.vendor_id.to_le_bytes()[..], &p.device_id.to_le_bytes(), &p.driver_version.to_le_bytes(), &p.pipeline_cache_uuid].concat();
+            let holds_for = format!("{:016x}", holds_for.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3)));
+            // (A driver that would rather keep them itself does.)
+            let pieces = pieces && f_pieces.on != 0 && f_fifth.on != 0 && p_pieces.better == 0;
             let limits = p2.properties.limits;
             {
                 // (Not in one chain with the structures it has taken up.)
@@ -567,6 +618,16 @@ impl Gpu {
                 w_meet.next = info.p_next as *mut _;
                 info.p_next = &raw const w_meet as *const _;
             }
+            // (What the port keeps itself the driver needn't keep a second time, on the disk and in memory.)
+            let (mut w_pieces, mut w_fifth, mut w_once) = (Switch::new(1000483000), Switch::new(1000470000), Switch::new(1000483008));
+            if pieces {
+                names.extend([PIECES.as_ptr(), FIFTH.as_ptr()]);
+                for w in [Some(&mut w_pieces), Some(&mut w_fifth), (p_pieces.controlled != 0).then_some(&mut w_once)].into_iter().flatten() {
+                    w.on = 1;
+                    w.next = info.p_next as *mut _;
+                    info.p_next = w as *const Switch as *const _;
+                }
+            }
             let mut w_trees = vk::PhysicalDeviceAccelerationStructureFeaturesKHR::default().acceleration_structure(true);
             let mut w_rays = vk::PhysicalDeviceRayQueryFeaturesKHR::default().ray_query(true);
             if caps.rays {
@@ -637,6 +698,7 @@ impl Gpu {
             gpu_log!(0, "numbered presents {}, waiting until shown {}, Reflex {}, Anti-Lag 2 {}, the device's clock {}", yes(caps.ids), yes(caps.present_wait), yes(caps.reflex), yes(caps.anti_lag), yes(caps.clocks));
             let update = if with("anti_lag") { Some(anti_lag::stand_in as anti_lag::Update) } else { instance.get_device_proc_addr(dev.handle(), c"vkAntiLagUpdateAMD".as_ptr()).map(|f| std::mem::transmute::<unsafe extern "system" fn(), anti_lag::Update>(f)) };
             let clocks = clock_name.map(|n| if n == khr::calibrated_timestamps::NAME { latency::Clocks::Khr(khr::calibrated_timestamps::Device::new(&instance, &dev)) } else { latency::Clocks::Ext(ash::ext::calibrated_timestamps::Device::new(&instance, &dev)) });
+            let pieces = if pieces { pieces::Pieces::new(&instance, dev.handle(), holds_for) } else { None };
             let g: &'static Gpu = Box::leak(Box::new(Gpu {
                 waits: caps.present_wait.then(|| khr::present_wait::Device::new(&instance, &dev)),
                 latency: caps.reflex.then(|| ash::nv::low_latency2::Device::new(&instance, &dev)),
@@ -681,6 +743,9 @@ impl Gpu {
                 clean: (Mutex::new(false), Condvar::new()),
                 fault,
                 guard: Default::default(),
+                pieces,
+                keeper: Default::default(),
+                compiling: Default::default(),
             }));
             g.fill_nulls()?;
             if let Some(e) = extras {

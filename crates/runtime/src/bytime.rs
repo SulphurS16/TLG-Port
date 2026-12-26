@@ -88,6 +88,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["ticks", how] => crate::steps::command(how)?,
         ["ticks", a, b] => crate::steps::command(&format!("{a} {b}"))?,
         ["shares", how] => crate::shares::command(how)?,
+        ["swings", seconds, name] => crate::shares::note_swings(n(seconds)?, name),
         ["rests", how @ ..] => crate::native::resting::command(how)?,
         ["steps", low, high] => search(n(low)? as u32, n(high)? as u32),
         ["jitter", l @ ..] if !l.is_empty() => pretend(&l.iter().map(|s| n(s)).collect::<Result<Vec<_>, _>>()?),

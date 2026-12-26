@@ -59,8 +59,11 @@ pub fn wanted() -> u32 {
     let n = match std::env::var("TLG_BETWEEN") {
         Ok(v) if v == "auto" => AUTO,
         Ok(v) => v.parse::<u32>().unwrap_or(0).min(MOST),
-        Err(_) if crate::pc_settings::get("frames_between") == "on" => AUTO,
-        Err(_) => 0,
+        Err(_) => match crate::pc_settings::get("frames_between").as_str() {
+            "off" => 0,
+            // (So many always, where the card can do them or not: the player's word.)
+            n => n.parse::<u32>().map_or(AUTO, |n| n.min(MOST)),
+        },
     };
     WANTED.store(n, Relaxed);
     n
@@ -384,6 +387,8 @@ pub struct State {
     n: u32,
     /// Its scene is written down.
     writing: bool,
+    /// It is one picture, and what its programs are told of the camera is noted: that is turned to where the mouse is right before it goes to the card (`Late`).
+    turning: bool,
     /// The draw at hand goes into a shadow map: it is written down too.
     aside: bool,
     shade: Shade,
@@ -428,6 +433,7 @@ pub fn frame_begins(l: &mut Layer) {
     let hold = if n > 0 { Some(l.rec.hold()) } else { None };
     let b = &mut l.between;
     b.n = n;
+    b.turning = n == 0 && turn::turning();
     b.hold = hold;
     b.writing = false;
     b.aside = false;
@@ -436,7 +442,7 @@ pub fn frame_begins(l: &mut Layer) {
     b.shade.maps.clear();
     b.feathers.clear();
     b.blocks.clear();
-    if b.numbers.capacity() == 0 && n > 0 {
+    if b.numbers.capacity() == 0 && (n > 0 || b.turning) {
         b.numbers = SPARE.lock().pop().unwrap_or_default();
     }
     b.numbers.clear();
@@ -458,6 +464,10 @@ impl State {
     /// Pictures between are to be made of the frame under way.
     pub fn on(&self) -> bool {
         self.n > 0
+    }
+    /// What the frame's programs are told of the camera is noted.
+    pub fn notes(&self) -> bool {
+        self.n > 0 || self.turning
     }
     pub fn writing(&self) -> bool {
         self.writing
@@ -779,25 +789,31 @@ fn shadows_stand(l: &mut Layer) {
     l.between.shade = shade;
 }
 
+/// The program for that, by the images' format.
+fn depth_program(format: Format) -> Result<&'static Pipeline, String> {
+    static P: Mutex<Vec<(Format, &'static Pipeline)>> = Mutex::new(Vec::new());
+    let g = device().gpu;
+    let mut l = P.lock();
+    if let Some(p) = l.iter().find(|p| p.0 == format) {
+        return Ok(p.1);
+    }
+    let module = |b: &[u8]| g.module(&b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<u32>>());
+    let (vertex, pixel) = (module(between::WHOLE)?, module(between::DEPTH)?);
+    let p: &'static Pipeline = Box::leak(Box::new(g.graphics(&PipelineDesc { vertex: Some(&vertex), pixel: Some(&pixel), depth: format, samples: 1, ..Default::default() })?));
+    l.push((format, p));
+    Ok(p)
+}
+/// Everything of the port's own that pictures between need, made ahead (`prepare`).
+pub fn ready_programs() -> Result<(), String> {
+    programs()?;
+    depth_program(Format::D32F).map(drop)
+}
 /// The depth of one image into another of the same size and kind, whole. (A copy takes the card four times as long, and drawing on top of it takes longer too.)
 fn put_depth(l: &mut Layer, to: &'static Resource, from: &'static Resource) -> Result<(), String> {
-    static P: Mutex<Vec<(Format, &'static Pipeline)>> = Mutex::new(Vec::new());
     let d = to.texture.ok_or("a shadow map that is a buffer")?;
     let g = device().gpu;
     let format = d.format.depth();
-    let p = {
-        let mut l = P.lock();
-        match l.iter().find(|p| p.0 == format) {
-            Some(p) => p.1,
-            None => {
-                let module = |b: &[u8]| g.module(&b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<u32>>());
-                let (vertex, pixel) = (module(between::WHOLE)?, module(between::DEPTH)?);
-                let p: &'static Pipeline = Box::leak(Box::new(g.graphics(&PipelineDesc { vertex: Some(&vertex), pixel: Some(&pixel), depth: format, samples: 1, ..Default::default() })?));
-                l.push((format, p));
-                p
-            }
-        }
-    };
+    let p = depth_program(format)?;
     let [width, height, _] = d.size(0);
     let mut layers: Vec<(&'static gpu::View, u32)> = Vec::new();
     for layer in 0..d.layers as u16 {
@@ -881,17 +897,18 @@ own! {
 /// The engine picks what a view sees: `kind` 0 a camera, others light. The scene's view is the first of the frame (`task` holds them one after another); its six planes, that face
 /// outward, lie at +0xd0, near, far, left, right, above, below, from the world to its screen at +0x10.
 extern "sysv64" fn see(task: u64, view: u64, kind: i32, a: u64, b: u32) {
-    if kind == 0 && view == task + 800 && NOW.load(Relaxed) > 0 {
+    let between = NOW.load(Relaxed) > 0;
+    if kind == 0 && view == task + 800 && (between || turn::turning()) {
         // SAFETY: the engine's view, which this thread is about to use.
-        unsafe { wr(view + 0xd0, open(rd(view + 0xd0), &wide(&rd(view + 0x10)))) };
+        unsafe { wr(view + 0xd0, open(rd(view + 0xd0), &wide(&rd(view + 0x10)), between)) };
     }
     own::see()(task, view, kind, a, b)
 }
 
 type Planes = [[f32; 4]; 6];
 
-/// Planes that hold what is seen now and what was seen by the camera of the frame before: of each two the wider one, set back so that both cameras stand within.
-fn open(planes: Planes, whole: &M4) -> Planes {
+/// Planes that hold what is seen now and (`both`, for pictures between) what was seen by the camera of the frame before: of each two the wider one, set back so that both cameras stand within.
+fn open(planes: Planes, whole: &M4, both: bool) -> Planes {
     /// The planes of the last frame, where its camera stood, where it looked.
     static LAST: Mutex<Option<(Planes, [f64; 3], [f64; 3])>> = Mutex::new(None);
     let Some(back) = inverse(whole) else { return planes };
@@ -902,12 +919,16 @@ fn open(planes: Planes, whole: &M4) -> Planes {
     let Some((old, stood, looked)) = LAST.lock().replace((planes, at, ahead)) else { return planes };
     let way = (0..3).map(|i| (at[i] - stood[i]).powi(2)).sum::<f64>().sqrt();
     // (Another camera, or none.)
-    if !(way < 2.0) || !(dot(&ahead, &looked) > 0.8) {
+    if turn::goes_on(&stood, &at) != Some(true) && (!(way < 2.0) || !(dot(&ahead, &looked) > 0.8)) {
         return planes;
     }
     // (Pictures are turned to where the mouse is by then: left, right, up, down.)
     let wider = turn::margins(&at);
-    let aside = if wider == [0.0; 4] { 0.05 } else { 0.05 + turn::ASIDE };
+    if !both && wider == [0.0; 4] {
+        return planes;
+    }
+    let (old, stood, way) = if both { (old, stood, way) } else { (planes, at, 0.0) };
+    let aside = if wider == [0.0; 4] { 0.05 } else { 0.05 + turn::aside(&at) };
     std::array::from_fn(|i| {
         let normal = |p: &[f32; 4]| -> [f64; 3] { std::array::from_fn(|c| p[c] as f64) };
         let (n, o) = (normal(&planes[i]), normal(&old[i]));
@@ -1365,11 +1386,12 @@ pub fn frame_ends(l: &mut Layer) -> Option<Pictures> {
         shadows_now(l);
         return None;
     }
+    b.turning = false;
     let (far, n) = (far(b.each), b.n + 1);
     l.rec.keep(None);
     let spare = std::mem::take(&mut l.between.spare);
     let log = l.rec.take_log(spare);
-    let two = upscaling::views(l).filter(|_| l.finishing.at_once).filter(|(now, before)| !now.cut(before, 0.0)).map(|(now, before)| (camera(&before), camera(&now)));
+    let two = upscaling::views(l).filter(|_| l.finishing.at_once).filter(|(now, before)| goes_on(before, now)).map(|(now, before)| (camera(&before), camera(&now)));
     let mut wrong = None;
     if let Some((before, now)) = two {
         let frame = l.frame;
@@ -1405,6 +1427,92 @@ pub fn frame_ends(l: &mut Layer) -> Option<Pictures> {
     copies(l, None);
     put_back(l, log);
     None
+}
+
+/// A frame of one picture: what its programs are told of the camera is told anew where it lies, right before the frame goes to the card, for a camera that looks where the mouse has it by then.
+pub struct Late {
+    before: Camera,
+    now: Camera,
+    turns: (turn::Update, turn::Update),
+    /// What each block knows, its numbers, and where they lie for the card.
+    blocks: Vec<(Knows, usize, usize, *mut f32)>,
+    numbers: Vec<f32>,
+}
+// SAFETY: the memory is the recording's, which is run by whoever has this.
+unsafe impl Send for Late {}
+
+/// The engine is done with a frame of one picture. None: nothing of it is to be turned late.
+pub fn late(l: &mut Layer) -> Option<Late> {
+    if !std::mem::take(&mut l.between.turning) {
+        return None;
+    }
+    let views = upscaling::views(l).filter(|_| l.finishing.at_once).filter(|(now, before)| goes_on(before, now));
+    let turns = views.and_then(|(now, before)| before_and_now(&before.at.map(f64::from), &now.at.map(f64::from)));
+    if turns.is_none() {
+        turn::COUNTS[2].fetch_add(1, Relaxed);
+    }
+    let ((now, before), turns) = (views?, turns?);
+    let b = &mut l.between;
+    let blocks = b.blocks.iter().filter_map(|k| Some((k.knows, k.from, k.size, k.at.ptr()? as *mut f32))).collect();
+    Some(Late { before: camera(&before), now: camera(&now), turns, blocks, numbers: std::mem::take(&mut b.numbers) })
+}
+/// The same camera, a frame later. (A quick hand turns the game's own by more than thirty degrees in a frame, and takes it two metres round: until 2026-12-26 that counted as a cut, and such a frame was
+/// shown as it was, between others that were turned to where the mouse is.)
+fn goes_on(before: &View, now: &View) -> bool {
+    turn::goes_on(&before.at.map(f64::from), &now.at.map(f64::from)).unwrap_or_else(|| !now.cut(before, 0.0))
+}
+/// The game's camera at two frames' places.
+fn before_and_now(before: &[f64; 3], now: &[f64; 3]) -> Option<(turn::Update, turn::Update)> {
+    turn::at(before).zip(turn::at(now))
+}
+
+impl Late {
+    /// It goes to the card now and is to be shown at `at`; `step`: how long the frame before it is there, as the blur of what moves has it.
+    pub fn tell(self, at: Instant, step: Duration) {
+        let (a, b) = &self.turns;
+        let [left, up] = turn::late(a, b, 1.0, at, 0, Duration::ZERO);
+        let is = self.now.turned(b.about, left, up, turn::aside(&b.eye)).unwrap_or(self.now);
+        if turn::LOG.load(Relaxed) {
+            crate::info!("turn: a frame's one picture is turned by {:.3} {:.3}, frames have {} and {}, the mouse at {}, {} blocks", left.to_degrees(), up.to_degrees(), a.say(), b.say(), turn::asked_so_far(), self.blocks.len());
+        }
+        let (was, since) = {
+            let mut shown = SHOWN.lock();
+            let last = shown.replace((is, self.now, at));
+            match last {
+                Some((is, plain, then)) if plain.to_view == self.before.to_view => (is, at.saturating_duration_since(then)),
+                _ => (self.before, Duration::ZERO),
+            }
+        };
+        if is.to_view == self.now.to_view && was.to_view == self.before.to_view {
+            return;
+        }
+        let Some(mut m) = Moment::new(&self.before, &self.now, 1, 1, Some((is, was)), (0.0, 0.0)) else { return };
+        // (As in `Many::tell`: what blurs with the camera goes by how fast that turns, not by how far it went.)
+        if since > Duration::ZERO && step > Duration::ZERO {
+            m.pictures = (step.as_secs_f32() / since.as_secs_f32().max(1e-4)).clamp(0.2, 2.0) * turn::blur(was.angle(&is), since, step);
+        }
+        let mut b = [0f32; 1104];
+        for &(knows, from, size, to) in &self.blocks {
+            let n = size.min(b.len());
+            b[..n].copy_from_slice(&self.numbers[from..from + n]);
+            if retell(knows, &mut b[..n], &m, &m.was) {
+                // SAFETY: the block's place in the frame's memory, as many bytes as were copied there; the card hasn't begun with the frame.
+                unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), to, n) };
+            }
+        }
+    }
+    /// The camera the picture has.
+    pub fn view() -> Option<View> {
+        SHOWN.lock().as_ref().and_then(|s| seen(&s.0))
+    }
+}
+impl Drop for Late {
+    fn drop(&mut self) {
+        let mut g = SPARE.lock();
+        if g.len() < 4 {
+            g.push(std::mem::take(&mut self.numbers));
+        }
+    }
 }
 
 /// A frame that was written down is recorded as one picture after all: its draws shift for an upscaler as they would have.
@@ -1578,7 +1686,7 @@ impl Pictures {
     }
 
     fn turns(&self) -> Option<(turn::Update, turn::Update)> {
-        let l = self.before.at().and_then(|a| turn::at(&a)).zip(self.now.at().and_then(|a| turn::at(&a)));
+        let l = self.before.at().zip(self.now.at()).and_then(|(a, b)| before_and_now(&a, &b));
         if l.is_none() {
             turn::COUNTS[2].fetch_add(self.n as u64, Relaxed);
         }
@@ -1644,12 +1752,13 @@ impl Many {
         let (w, h) = crate::sizes::scene_size();
         let shift = (2.0 * jitter.0 as f64 / w.max(1) as f64, -2.0 * jitter.1 as f64 / h.max(1) as f64);
         let before = SHOWN.lock().as_ref().map(|s| at.saturating_duration_since(s.2));
-        let eyes = self.eyes(i, at).ok_or("a camera nobody can look through")?;
+        let eyes = self.eyes(i, at, apart).ok_or("a camera nobody can look through")?;
         *upscaling::PICTURE.lock() = (!self.shifts.is_empty()).then(|| upscaling::Picture { jitter, view: seen(&eyes.0), at });
+        let angle = eyes.1.angle(&eyes.0);
         let mut m = Moment::new(&self.before, &self.now, i, self.n, Some(eyes), shift).ok_or("a camera nobody can look through")?;
         // (A camera that is turned to the moment has turned further in a picture that comes later. What blurs with that goes by how fast it is, not by how far it went.)
         if let (Some(t), true) = (before.filter(|_| self.turns.is_some()), apart > Duration::ZERO) {
-            m.pictures *= (apart.as_secs_f32() / t.as_secs_f32().max(1e-4)).clamp(0.2, 2.0);
+            m.pictures *= (apart.as_secs_f32() / t.as_secs_f32().max(1e-4)).clamp(0.2, 2.0) * turn::blur(angle, t, apart);
         }
         // (What goes on from the last frame's results goes on from its last picture. Where that wasn't turned the engine's own numbers for it stay.)
         let history = (*self.history.lock()).as_ref().and_then(Eye::of);
@@ -1689,13 +1798,13 @@ impl Many {
     }
 
     /// The cameras of picture `i`, which is shown at `at`, and of the one before it, turned to where the mouse is.
-    fn eyes(&self, i: u32, at: Instant) -> Option<(Camera, Camera)> {
+    fn eyes(&self, i: u32, at: Instant, apart: Duration) -> Option<(Camera, Camera)> {
         let (part, old) = Moment::parts(i, self.n);
         let plain = Camera::between(&self.before, &self.now, part)?;
         let turned = self.turns.as_ref().filter(|_| !ZERO.load(Relaxed)).and_then(|(a, b)| {
-            let [left, up] = turn::late(a, b, part, at);
+            let [left, up] = turn::late(a, b, part, at, self.n - i, apart);
             let about = std::array::from_fn(|c| a.about[c] + (b.about[c] - a.about[c]) * part);
-            plain.turned(about, left, up, turn::ASIDE)
+            plain.turned(about, left, up, turn::aside(&b.eye))
         });
         let is = turned.unwrap_or(plain);
         let mut shown = SHOWN.lock();
@@ -1881,6 +1990,9 @@ static RECORDING: AtomicU64 = AtomicU64::new(0);
 pub fn status() -> Option<String> {
     let c = COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
     let each = |x: u64| x as f64 / c[0].max(1) as f64;
+    if c[0] + c[1] == 0 && turn::turned() {
+        return Some(turn::status());
+    }
     (c[0] + c[1] > 0).then(|| format!("{} frames with pictures between, {} without, {} pictures, {:.2} ms to record a frame's, {:.0} places in it ({:.0} by other cameras), {} things moved untold, {:.0} pieces moved by the card with {:.0} thousand corners, {:.0} rows and {:.0} particles; {}", c[0], c[1], c[2], each(c[3]) / 1e6, each(c[4]), each(c[5]), c[6], each(c[7]), each(c[8]) / 1e3, each(c[9]) / 1e3, each(c[10]) / 1e3, turn::status()))
 }
 
@@ -1923,8 +2035,8 @@ mod tests {
     #[test]
     fn what_either_camera_sees_is_picked() {
         let (a, b) = (camera(0.0, [10.0, 2.0, -3.0]), camera(7.0, [10.3, 2.0, -3.1]));
-        open(a.1, &a.0);
-        let p = open(b.1, &b.0);
+        open(a.1, &a.0, true);
+        let p = open(b.1, &b.0, true);
         let seen = |m: &M4, x: [f64; 3]| {
             let v: [f64; 4] = std::array::from_fn(|c| (0..3).map(|r| x[r] * m[r][c]).sum::<f64>() + m[3][c]);
             v[3] > 0.2 && v[0].abs() < v[3] && v[1].abs() < v[3] && v[2] > 0.0 && v[2] < v[3]
