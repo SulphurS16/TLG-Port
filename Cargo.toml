@@ -4,7 +4,7 @@ members = ["crates/*"]
 default-members = ["crates/config", "crates/prep", "crates/runtime", "crates/gcn", "crates/sce-elf", "crates/tlgdis", "crates/tlgdbg"]
 
 [workspace.package]
-version = "0.8.3"
+version = "0.9.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.88"
