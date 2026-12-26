@@ -157,6 +157,50 @@ pub fn gone(e: &str) -> ! {
     crate::fatal_exit(exit::CARD, "the graphics device failed");
 }
 
+/// For a test (`fault driver`): as if the driver never came back from a call again.
+pub static DEAF: AtomicBool = AtomicBool::new(false);
+fn deaf() {
+    while DEAF.load(Relaxed) {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+/// A graphics driver that never comes back from a call left the game standing for good, without a word: a picture handed over once hung inside Windows and with it every other call of the driver's (the owner's
+/// another port, its commit bf1a8f1, with NVIDIA's 621.40). So where nothing was handed over for a while the driver is asked something small, by a thread of its own, and without an answer for half a
+/// minute the game says so and ends. (Looks are counted, not time: a PC that slept is no silent driver.)
+fn watch_the_driver() -> Result<(), String> {
+    const SILENT: u32 = 30;
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    let second = || std::thread::sleep(std::time::Duration::from_secs(1));
+    let ask = move || {
+        let mut seen = 0;
+        loop {
+            second();
+            let n = device().gpu.next_submission();
+            if n == seen {
+                ASKED.store(true, Release);
+                deaf();
+                device().gpu.finished();
+                ASKED.store(false, Release);
+            }
+            seen = n;
+        }
+    };
+    let look = move || {
+        let mut looked = 0;
+        loop {
+            second();
+            looked = if ASKED.load(Acquire) { looked + 1 } else { 0 };
+            if looked >= SILENT {
+                gone("the graphics driver doesn't answer any more");
+            }
+        }
+    };
+    std::thread::Builder::new().name("asks the card".into()).spawn(ask).map_err(|e| e.to_string())?;
+    std::thread::Builder::new().name("watches the card".into()).spawn(look).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Waits until the device has finished a submission. (One it never finishes: nothing that comes after may use what it was to write.)
 pub fn done(submission: u64) {
     if !device().gpu.wait(submission) {
@@ -206,6 +250,7 @@ pub fn start() -> Result<(), String> {
             }
         }
     });
+    watch_the_driver()?;
     ON.store(true, Release);
     log(0, &format!("open: {} ({}), pipeline cache {} KiB{}", g.caps.name, g.caps.driver, cache.len() >> 10, if g.validating() { ", with the validation layer" } else { "" }));
     Ok(())
@@ -275,6 +320,7 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["latency"] => log(0, &latency::status()),
         ["between", v] => between::switch(v)?,
         ["rays", rest @ ..] => rays::control(rest),
+        ["particles", n] => upscaling::PARTICLES.store(n.parse::<f32>().map_err(|_| "how much a change by particles counts")?.to_bits(), Relaxed),
         ["join", v @ ("on" | "off")] => device().joins.store(*v == "on", Relaxed),
         ["gpu", n] => device().profile(n.parse().map_err(|_| "how many runs")?, false),
         ["gpu", n, "fine"] => device().profile(n.parse().map_err(|_| "how many runs")?, true),

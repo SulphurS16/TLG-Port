@@ -32,6 +32,9 @@ pub mod xess;
 
 /// The program that makes an upscaler's inputs (`shaders/inputs.comp`).
 pub const INPUTS: &[u8] = include_bytes!("../shaders/inputs.comp.spv");
+/// What small flying things (dust, feathers, sparks, spray) change of the picture, and what an upscaler is told of that (`Frame::mask`).
+pub const SHARE: &[u8] = include_bytes!("../shaders/share.comp.spv");
+pub const MASK: &[u8] = include_bytes!("../shaders/mask.comp.spv");
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Method {

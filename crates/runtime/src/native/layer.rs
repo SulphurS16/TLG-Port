@@ -827,6 +827,9 @@ impl Layer {
             format!("draw {} {} {count}x{instances} from {first} base {base}{} to {} view {}x{} reads{}", vertex.name, pixel.map_or("-", |p| &p.name), if indirect.is_some() { " indirect" } else { "" }, t.join(" "), viewport.width, viewport.height, l.read)
         });
         self.counts.draws += 1;
+        if upscaling::active() && targets.depth.is_some() {
+            upscaling::draws(self, coded.part.particles(), &targets);
+        }
         if let Some(m) = map {
             between::shadow_begins(self, m);
         } else if self.between.on() && !self.between.writing() && self.between.shaded(&self.uses) {

@@ -7,6 +7,7 @@ use crate::Values;
 use crate::kv::{KvFile, split_line, strip_comment};
 use crate::table;
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub const BTN_L3: u32 = 0x2;
 pub const BTN_R3: u32 = 0x4;
@@ -202,7 +203,62 @@ pad_right = DpadRight
 
 /// The file as it is made at first: the keys, and the mouse's settings out of the table.
 pub fn first_file() -> String {
-    format!("{KEYS}\n{}", crate::values::commented(true))
+    format!("{}\n{}", keys(), crate::values::commented(true))
+}
+
+// (The player's own keyboard: from another port, its commit e9e94d3.)
+
+/// Which key the player's keyboard has where a US one has a letter (both by their codes, A is 0x41), and what stands on one of the keys that carry other signs on other keyboards. Set once, before anything
+/// asks for the keys at first (`know_keyboard`); unset it is a US keyboard.
+static PLACE: OnceLock<fn(u8) -> Option<u8>> = OnceLock::new();
+static SIGN: OnceLock<fn(u8) -> Option<char>> = OnceLock::new();
+
+/// The scan codes of a US keyboard's letters, A to Z.
+#[cfg(windows)]
+const LETTER_PLACES: [u8; 26] =
+    [0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C];
+
+/// The system is asked what the player's keyboard has. (Elsewhere than on Windows nobody is asked yet.)
+pub fn know_keyboard() {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MapVirtualKeyW(code: u32, how: u32) -> u32;
+        }
+        // (From a scan code to a key's code, from there to its sign.)
+        const TO_KEY: u32 = 3;
+        const TO_SIGN: u32 = 2;
+        fn there(letter: u8) -> Option<u8> {
+            let place = *LETTER_PLACES.get(letter.wrapping_sub(b'A') as usize)?;
+            // SAFETY: a plain question.
+            Some(unsafe { MapVirtualKeyW(place as u32, TO_KEY) } as u8).filter(|k| *k != 0)
+        }
+        fn sign(key: u8) -> Option<char> {
+            // SAFETY: a plain question. (The highest bit: it only puts an accent on the next letter.)
+            char::from_u32(unsafe { MapVirtualKeyW(key as u32, TO_SIGN) } & 0xFFFF).filter(|c| !c.is_control() && !c.is_whitespace())
+        }
+        let _ = (PLACE.set(there), SIGN.set(sign));
+    }
+}
+
+/// The keys at first on the player's own keyboard: they stay where they are, whatever is written on them. (W, A, S and D are Z, Q, S and D on a French one.)
+fn keys() -> &'static str {
+    static OURS: OnceLock<String> = OnceLock::new();
+    OURS.get_or_init(|| by_place(KEYS, |k| PLACE.get().and_then(|f| f(k))))
+}
+
+/// The keys with each letter replaced by what `there` has in its place.
+fn by_place(text: &str, there: impl Fn(u8) -> Option<u8>) -> String {
+    let letter = |t: &str| t.trim().bytes().next().filter(|c| t.trim().len() == 1 && c.is_ascii_uppercase());
+    let line = |l: &str| match l.split_once('=').filter(|(n, _)| CONTROLS.iter().any(|c| c.name == n.trim())) {
+        Some((n, v)) => {
+            let keys: Vec<String> = v.split(',').map(|t| letter(t).map_or(t.trim().to_string(), |k| key_name(there(k).unwrap_or(k)))).collect();
+            format!("{n}= {}", keys.join(", "))
+        }
+        None => l.to_string(),
+    };
+    text.lines().map(|l| line(l) + "\n").collect()
 }
 
 /// Named keys: (name, virtual-key code). The first name of a code is the
@@ -320,6 +376,13 @@ pub fn input_name(i: Input) -> String {
     }
 }
 
+/// What is written on a key that has other signs on other keyboards, on the player's own (or else a US one).
+pub fn key_sign(key: u8) -> Option<String> {
+    const US: [(u8, char); 12] = [(0xBD, '-'), (0xBB, '='), (0xDB, '['), (0xDD, ']'), (0xBA, ';'), (0xDE, '\''), (0xBC, ','), (0xBE, '.'), (0xBF, '/'), (0xDC, '\\'), (0xC0, '`'), (0xE2, '\\')];
+    let us = US.iter().find(|s| s.0 == key).map(|s| s.1).or(matches!(key, 0xDF).then_some('!'))?;
+    Some(SIGN.get().and_then(|f| f(key)).unwrap_or(us).to_uppercase().to_string())
+}
+
 /// How an input reads on the launcher's and the game's page. (`words` has these in every language.)
 pub fn input_label(i: Input) -> String {
     match i {
@@ -331,6 +394,9 @@ pub fn input_label(i: Input) -> String {
         Input::WheelDown => "Wheel Down".into(),
         Input::Key(k) => {
             let n = key_name(k);
+            if let Some(s) = key_sign(k) {
+                return s;
+            }
             let fixed = [
                 ("LShift", "Left Shift"),
                 ("RShift", "Right Shift"),
@@ -345,7 +411,6 @@ pub fn input_label(i: Input) -> String {
                 ("Down", "Down Arrow"),
                 ("Left", "Left Arrow"),
                 ("Right", "Right Arrow"),
-                ("Grave", "`"),
             ];
             fixed.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string()).unwrap_or(n)
         }
@@ -375,7 +440,7 @@ pub struct Bindings {
 impl Default for Bindings {
     fn default() -> Self {
         let mut b = Bindings { map: CONTROLS.iter().map(|c| (c.control, Vec::new())).collect(), pads: PADS.iter().map(|p| (p.0, pad_inputs(p.1).unwrap_or_default())).collect(), mouse_look: true, sensitivity_x: 1.0, sensitivity_y: 1.0, invert_x: false, invert_y: false, release_key: 0x70, menu_mouse: true };
-        b.lines(KEYS);
+        b.lines(keys());
         b.mouse(&Values::default());
         b
     }
@@ -567,6 +632,28 @@ mod tests {
         assert!(b.mouse_look && b.menu_mouse);
         assert_eq!(b.release_key, 0x70);
         assert!(b.conflicts().is_empty(), "{:?}", b.conflicts());
+    }
+
+    #[test]
+    fn the_first_keys_stay_in_their_places() {
+        let on = |pairs: &'static [(u8, u8)]| by_place(KEYS, move |k| pairs.iter().find(|p| p.0 == k).map(|p| p.1));
+        assert_eq!(on(&[]), KEYS);
+        let has = |t: &str, name: &str| t.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(" = ").map(str::to_string)).unwrap_or_default();
+        let clean = |t: &str| {
+            let (b, errs) = Bindings::parse(t);
+            assert!(errs.is_empty() && b.conflicts().is_empty(), "{errs:?} {:?}", b.conflicts());
+        };
+        // A French keyboard: A and Q, Z and W changed places. (A controller's buttons have letters, too.)
+        let french = on(&[(b'Q', b'A'), (b'W', b'Z'), (b'A', b'Q'), (b'Z', b'W')]);
+        clean(&french);
+        assert_eq!(["ls_up", "ls_left", "ls_down", "ls_right", "r1", "l2", "pad_cross"].map(|n| has(&french, n)), ["Z", "Q", "S", "D", "A, Mouse5", "W", "A"]);
+        let german = on(&[(b'Y', b'Z'), (b'Z', b'Y')]);
+        clean(&german);
+        assert_eq!((has(&german, "l2"), has(&german, "ls_up")), ("Y".into(), "W".into()));
+        // Dvorak: a comma where W is, an apostrophe where Q is.
+        let dvorak = on(&[(b'Q', 0xDE), (b'W', 0xBC), (b'E', 0xBE), (b'R', b'P'), (b'I', b'C'), (b'S', b'O'), (b'D', b'E'), (b'F', b'U'), (b'J', b'H'), (b'K', b'T'), (b'L', b'N'), (b'X', b'Q'), (b'C', b'J'), (b'V', b'K'), (b'B', b'X'), (b'T', b'Y'), (b'Z', 0xBA)]);
+        clean(&dvorak);
+        assert_eq!(["ls_up", "ls_left", "ls_down", "ls_right", "r1"].map(|n| has(&dvorak, n)), ["Comma", "A", "O", "E", "Quote, Mouse5"]);
     }
 
     #[test]

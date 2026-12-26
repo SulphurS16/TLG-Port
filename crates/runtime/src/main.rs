@@ -844,6 +844,13 @@ fn write_pgo_profile() {
 
 pub fn shutdown(code: i32) -> ! {
     controllers::quiet();
+    // (A graphics driver that never comes back from a call doesn't keep the program: `native::watch_the_driver`.)
+    let _ = std::thread::Builder::new().name("the end".into()).spawn(move || {
+        std::thread::sleep(Duration::from_secs(25));
+        warn!("the program ends without the graphics driver");
+        // SAFETY: this program.
+        unsafe { windows_sys::Win32::System::Threading::TerminateProcess(windows_sys::Win32::System::Threading::GetCurrentProcess(), code as u32) };
+    });
     // A save being written finishes first.
     hle::libs::savedata::wait_writes(Duration::from_secs(3));
     window::restore_display();
@@ -916,6 +923,7 @@ fn main() {
         unsafe { windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS) };
     }
     dpi_aware();
+    tlg_config::bindings::know_keyboard();
     let cfg = parse_args();
     if cfg.this_pc {
         return pc_here::this_pc(&cfg.paths);

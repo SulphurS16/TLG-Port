@@ -154,6 +154,8 @@ struct Made {
     last: Option<(u64, Instant, Option<View>)>,
     turned: f32,
     told: bool,
+    /// The last picture whose share of particles is there.
+    shared: Option<u64>,
 }
 
 /// Its makers' library frees at once what it has on the device, which may still be at work on the last picture: it goes when that is over.
@@ -174,7 +176,12 @@ pub struct State {
     made: Option<(Method, Key, Arc<Mutex<Made>>)>,
     making: Option<(Method, Key, Making)>,
     /// The upscaler's own images, by what they are for.
-    images: [Option<Arc<Resource>>; 4],
+    images: [Option<Arc<Resource>>; 8],
+    /// The lit picture so far, and that frame's number; the frame whose lit picture is kept as it was before its first particles (`KEPT`), and that picture.
+    lit: Option<(u64, &'static Resource)>,
+    kept: Option<(u64, &'static Resource)>,
+    /// It was said that an upscaler is told of them.
+    tells: bool,
     /// Pictures it has been given, or will have been when all that is recorded has run.
     count: u64,
 }
@@ -193,6 +200,12 @@ const COLOR: usize = 0;
 const MOTION: usize = 1;
 const DEPTH: usize = 2;
 const RESULT: usize = 3;
+/// How much particles changed the lit picture: of the picture at hand and of the one before, in turns; what the upscaler is told of that; the lit picture before them.
+const SHARES: usize = 4;
+const MASK: usize = 6;
+const KEPT: usize = 7;
+/// How much a change by them counts (`native particles <n>`; 0: an upscaler isn't told of them, 1000: as if everything had changed, for tests).
+pub static PARTICLES: AtomicU32 = AtomicU32::new(4.0f32.to_bits());
 
 /// The scene's size and that of an upscaler's result: the picture's, or the scene's own where that is larger (which the game's last draw then brings down).
 fn sizes() -> ((u32, u32), (u32, u32)) {
@@ -254,7 +267,7 @@ fn ready(s: &mut State, m: Method, k: Key) -> bool {
         match rx.try_recv() {
             Ok(Ok(backend)) => {
                 s.making = None;
-                let new = Arc::new(Mutex::new(Made { method: mm, key: kk, backend: Some(backend), last: None, turned: 0.0, told: false }));
+                let new = Arc::new(Mutex::new(Made { method: mm, key: kk, backend: Some(backend), last: None, turned: 0.0, told: false, shared: None }));
                 // (Given back once the device is through with what it has recorded.)
                 let old = s.made.replace((mm, kk, new));
                 device().bury(old);
@@ -340,6 +353,31 @@ pub fn surfaces(l: &mut Layer, motion: &'static Resource, depth: &'static Resour
     let b = crate::sizes::JITTER.load(Relaxed);
     let jitter = if b == 0 { (0.0, 0.0) } else { (f32::from_bits((b >> 32) as u32), f32::from_bits(b as u32)) };
     l.upscaling.scenes = [Some(Scene { frame: l.frame, motion, depth, jitter, at: Instant::now(), view: View::of(slots) }), l.upscaling.scenes[0]];
+}
+
+/// Something is drawn while an upscaler is at work. Before the first `particles` of a frame its lit picture is kept as it is: what they change of it is told to the upscaler, which has no other way to know of
+/// them and takes them for noise.
+pub fn draws(l: &mut Layer, particles: bool, to: &frame::Targets) {
+    let size = crate::sizes::scene_size();
+    let lit = to.colors[0].filter(|_| to.colors[1].is_none() || !particles).map(|t| t.resource).filter(|r| r.texture.is_some_and(|t| (t.width, t.height) == size && matches!(t.format.0, 9 | 10 | 26)));
+    if let Some(r) = lit {
+        l.upscaling.lit = Some((l.frame, r));
+    }
+    if !particles || l.upscaling.kept.is_some_and(|k| k.0 == l.frame) || f32::from_bits(PARTICLES.load(Relaxed)) == 0.0 {
+        return;
+    }
+    let Some((_, lit)) = l.upscaling.lit.filter(|x| x.0 == l.frame) else { return };
+    match own(l, KEPT, lit.texture.map_or(Format::RGBA16F, |t| t.format), size) {
+        Ok(kept) => {
+            let g = Region { mip: 0, layer: 0, layers: 1, offset: [0; 3], size: [size.0, size.1, 1] };
+            l.rec.copy_image(kept, g, lit, g);
+            l.upscaling.kept = Some((l.frame, lit));
+            if !std::mem::replace(&mut l.upscaling.tells, true) {
+                log(0, "the upscaler is told of particles");
+            }
+        }
+        Err(e) => l.say(format!("the upscaler isn't told of particles: {e}")),
+    }
 }
 
 /// The scene whose picture this frame finishes: its own, or the one before.
@@ -471,6 +509,16 @@ struct Work {
     camera: (f32, f32),
     /// The number of the first picture it is given.
     number: u64,
+    /// What it is told of particles.
+    particles: Option<Particles>,
+}
+struct Particles {
+    /// The lit picture and as it was before them; without any in this frame the same.
+    lit: &'static Resource,
+    kept: &'static Resource,
+    any: bool,
+    shares: [&'static Resource; 2],
+    mask: &'static Resource,
 }
 
 /// Records the upscaler in use. Returns where it writes.
@@ -485,9 +533,27 @@ fn run(l: &mut Layer, picture: &'static Resource, scene: Scene, result: Format) 
     // (Of a frame that is written down each picture is given to it.)
     let number = l.upscaling.count;
     l.upscaling.count += if l.between.writing() { l.between.pictures() as u64 } else { 1 };
-    let w = Work { made, scene, picture, images, camera: (near, fov), number };
+    // (Once there were particles, frames without any are told of too: the next ones are held against them.)
+    let kept = l.upscaling.kept.filter(|x| x.0 == scene.frame);
+    let particles = if l.upscaling.images[KEPT].as_ref().is_some_and(|i| i.texture.is_some_and(|t| (t.width, t.height) == k.render)) && device().gpu.caps.storage_read_any {
+        const R8: Format = Format(61);
+        let shares = [own(l, SHARES, R8, k.render)?, own(l, SHARES + 1, R8, k.render)?];
+        // SAFETY: buried before it goes.
+        let before: &'static Resource = unsafe { &*Arc::as_ptr(l.upscaling.images[KEPT].as_ref().ok_or("no image")?) };
+        let mask = own(l, MASK, R8, k.render)?;
+        Some(Particles { lit: kept.map_or(before, |x| x.1), kept: before, any: kept.is_some(), shares, mask })
+    } else {
+        None
+    };
     let mut uses = vec![(picture, Access::Read), (scene.depth, Access::Read), (scene.motion, Access::Read)];
     uses.extend(images.map(|i| (i, Access::Others)));
+    if let Some(p) = &particles {
+        uses.extend([(p.kept, Access::Read), (p.shares[0], Access::Others), (p.shares[1], Access::Others), (p.mask, Access::Others)]);
+        if !uses.iter().any(|u| std::ptr::eq(u.0, p.lit)) {
+            uses.push((p.lit, Access::Read));
+        }
+    }
+    let w = Work { made, scene, picture, images, camera: (near, fov), number, particles };
     l.rec.each(&uses, Arc::new(move |i, c| w.run(i, c)));
     Ok(images[RESULT])
 }
@@ -495,6 +561,9 @@ fn run(l: &mut Layer, picture: &'static Resource, scene: Scene, result: Format) 
 /// The program that makes the inputs, and where the card counts the points that were no numbers, with its place in the table.
 struct Inputs {
     program: Pipeline,
+    /// What particles changed, and what of that the upscaler is told.
+    share: Pipeline,
+    mask: Pipeline,
     wrong: gpu::Buffer,
     place: u32,
     /// How many were said, and when.
@@ -504,13 +573,16 @@ fn inputs() -> Result<&'static Inputs, String> {
     static I: OnceLock<Result<Inputs, String>> = OnceLock::new();
     let make = || {
         let g = device().gpu;
-        let w: Vec<u32> = upscale::INPUTS.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-        let program = g.compute(&g.module(&w)?, 0)?;
+        let make = |b: &[u8]| -> Result<Pipeline, String> {
+            let w: Vec<u32> = b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            g.compute(&g.module(&w)?, 0)
+        };
+        let (program, share, mask) = (make(upscale::INPUTS)?, make(upscale::SHARE)?, make(upscale::MASK)?);
         let wrong = g.readback_buffer(16)?;
         // SAFETY: a buffer of ours that nothing uses yet.
         unsafe { wrong.ptr().cast::<u32>().write_volatile(0) };
         let place = g.storage_place(&wrong, 0, 16)?;
-        Ok(Inputs { program, wrong, place, said: Mutex::new((0, None)) })
+        Ok(Inputs { program, share, mask, wrong, place, said: Mutex::new((0, None)) })
     };
     I.get_or_init(make).as_ref().map_err(|e: &String| e.clone())
 }
@@ -563,6 +635,20 @@ impl Work {
             }
         }
         c.compute(&p.program, &words, k.render.0.div_ceil(8), k.render.1.div_ceil(8), 1);
+        if let Some(x) = &self.particles {
+            // (The shares take turns, by the picture's number.)
+            let [now, last] = [s.frame & 1, !s.frame & 1].map(|i| x.shares[i as usize]);
+            let (x8, y8) = (k.render.0.div_ceil(8), k.render.1.div_ceil(8));
+            c.compute(&p.share, &[k.render.0, k.render.1, from(x.kept)?, from(x.lit)?, to(now)?, x.any as u32], x8, y8, 1);
+            c.buffers(Access::Storage, Access::Storage);
+            c.barriers();
+            let known = before.is_some() && m.shared == Some(s.frame.wrapping_sub(1));
+            m.shared = Some(s.frame);
+            c.compute(&p.mask, &[k.render.0, k.render.1, to(now)?, to(last)?, to(self.images[MOTION])?, to(x.mask)?, PARTICLES.load(Relaxed), known as u32], x8, y8, 1);
+            for i in [now, x.mask] {
+                c.image(i.image().ok_or("a buffer")?, Access::Storage, Access::Others);
+            }
+        }
         for i in [COLOR, MOTION, DEPTH] {
             c.image(self.images[i].image().ok_or("a buffer")?, Access::Storage, Access::Others);
         }
@@ -571,8 +657,12 @@ impl Work {
             Ok(Img::of(r.image().ok_or("a buffer")?, &*view(r, r.texture.ok_or("a buffer")?.format, usage)?))
         };
         let (color, mv, depth, output) = (img(COLOR, gpu::usage::SAMPLED)?, img(MOTION, gpu::usage::SAMPLED)?, img(DEPTH, gpu::usage::SAMPLED)?, img(RESULT, gpu::usage::STORAGE)?);
+        let mask = match &self.particles {
+            Some(x) => Some(Img::of(x.mask.image().ok_or("a buffer")?, &*view(x.mask, Format(61), gpu::usage::SAMPLED)?)),
+            None => None,
+        };
         let dt = before.map_or(16.7, |l| s.at.saturating_duration_since(l.1).as_secs_f32() * 1e3);
-        let f = Frame { color: &color, mv: &mv, depth: &depth, mask: None, output: &output, size: k.render, out_size: k.output, jitter: s.jitter, mv_scale: (1.0, 1.0), reset: before.is_none(), dt_ms: dt.clamp(0.5, 100.0), near: self.camera.0, fov_y: self.camera.1 };
+        let f = Frame { color: &color, mv: &mv, depth: &depth, mask: mask.as_ref(), output: &output, size: k.render, out_size: k.output, jitter: s.jitter, mv_scale: (1.0, 1.0), reset: before.is_none(), dt_ms: dt.clamp(0.5, 100.0), near: self.camera.0, fov_y: self.camera.1 };
         let mut done = Ok(());
         let backend = m.backend.as_mut().ok_or("it is gone")?;
         c.lend(|cb| done = backend.evaluate(cb, &f));

@@ -40,6 +40,7 @@ use work::{Told, Work};
 const SIZE: (f32, f32) = (780.0, 600.0);
 
 fn main() {
+    tlg_config::bindings::know_keyboard();
     let own = std::env::current_exe().unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();

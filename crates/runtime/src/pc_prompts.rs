@@ -521,6 +521,11 @@ fn bound(c: Control) -> Option<Input> {
 
 fn label(i: Option<Input>) -> String {
     let Some(i) = i else { return "-".into() };
+    if let Input::Key(k) = i
+        && let Some(s) = tlg_config::bindings::key_sign(k)
+    {
+        return s;
+    }
     let n = tlg_config::bindings::input_name(i);
     let short = [
         ("LShift", "Shift"),

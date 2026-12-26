@@ -1,0 +1,39 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_shader_image_load_formatted : require
+// Where an upscaler is to go by the present picture. DLSS, FSR and XeSS put many pictures together; what small flying things do stands in no picture of how things moved, so they take them for noise and
+// leave them out.
+// Told is what those particles change from one picture to the next, not that they are there: a veil of dust over a standing wall hides nothing the pictures before haven't shown, and an upscaler told of it
+// all over gathers no detail anywhere. So each point's share (`share.comp`) is held against what there was the picture before, where the scene was then, and a point round it: at edges the share goes by
+// which side of them a point falls on, and that changes with every picture's place in it.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 2) uniform image2D stores[];
+// The shares now and a picture before, how far each point is from where it was, in pixels (before less now); `strong`: how much a change counts, above 900 everything (for tests); `known`: there is a
+// picture before.
+layout(push_constant) uniform Words { uvec2 size; uint now; uint last; uint motion; uint to; float strong; uint known; };
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, ivec2(size)))) return;
+    float m = 0.0;
+    if (strong > 0.0 && known != 0) {
+        float s = imageLoad(stores[now], p).r;
+        vec2 v = imageLoad(stores[motion], p).rg;
+        if (!(abs(v.x) < 1e4 && abs(v.y) < 1e4)) v = vec2(0.0);
+        ivec2 q = p + ivec2(round(v));
+        // (Come into the picture just now: the upscaler has nothing from before there either.)
+        if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, ivec2(size)))) {
+            float least = 1.0, largest = 0.0;
+            for (int y = -1; y <= 1; y++)
+                for (int x = -1; x <= 1; x++) {
+                    float l = imageLoad(stores[last], clamp(q + ivec2(x, y), ivec2(0), ivec2(size) - 1)).r;
+                    least = min(least, l);
+                    largest = max(largest, l);
+                }
+            // (What is thick counts for a little however it stands: little of what lies behind is seen through it.)
+            m = clamp((max(least - s, s - largest) - 0.02) * strong, 0.0, 0.9);
+            m = max(m, s * 0.15);
+        }
+    }
+    if (strong > 900.0) m = 0.9;
+    imageStore(stores[to], p, vec4(m));
+}

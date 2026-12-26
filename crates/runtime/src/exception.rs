@@ -720,7 +720,8 @@ pub fn fault(from: &str) -> Result<(), String> {
     match from {
         "library" => FAULT.store(true, Ordering::SeqCst),
         "thread" => drop(std::thread::Builder::new().name("faulting".into()).spawn(fault_in_a_library)),
-        _ => return Err("fault library|thread".into()),
+        "driver" => crate::native::DEAF.store(true, Ordering::SeqCst),
+        _ => return Err("fault library|thread|driver".into()),
     }
     Ok(())
 }

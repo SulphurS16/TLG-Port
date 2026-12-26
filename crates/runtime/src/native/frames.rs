@@ -76,6 +76,7 @@ impl Lane {
             ran(j.comes_after | BESIDE);
         }
         let _s = crate::spans::span("makes commands", 0);
+        super::deaf();
         let ran = match j.often {
             None => device().run(j.tape),
             Some(f) => device().make(j.tape).and_then(|mut m| {
