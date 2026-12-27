@@ -304,26 +304,35 @@ fn rooms(camera: u64) -> ([f64; 4], bool) {
         // SAFETY: as below.
         unsafe { free(camera, &eye, &to, w) }.is_none_or(|part| part < 1.0)
     });
-    let room = std::array::from_fn(|i| {
-        let a = if i % 2 == 0 { lead[i] } else { -lead[i] };
+    // A place nearer to the boy by `IN`: on the way from where the eye stands turned by `a`, and as far as the eye may go.
+    let place = |i: usize, a: f64| -> ([f64; 3], f64) {
         let from = between::turning(ahead, if i < 2 { a } else { 0.0 }, if i < 2 { 0.0 } else { a })(ahead);
-        let way: [f64; 3] = std::array::from_fn(|k| ahead[k] - from[k]);
-        let far = apart(&way, &[0.0; 3]);
+        (std::array::from_fn(|k| about[k] - from[k] * (1.0 - IN / is)), apart(&ahead, &from))
+    };
+    // SAFETY: as above; the engine's physics is asked where its own camera asks it.
+    let free = |from: &[f64; 3], to: &[f64; 3]| unsafe { free(camera, from, to, w) }.unwrap_or(0.0);
+    let inner = place(0, 0.0).0;
+    // (Whether he is in sight from where the eye stands. If not, where it goes to doesn't go by that.)
+    let mut seen = None;
+    let room = std::array::from_fn(|i| {
+        let lead = lead[i].min(REACH / is) * if i % 2 == 0 { 1.0 } else { -1.0 };
+        let (to, far) = place(i, lead);
         if far <= ASIDE {
             return ASIDE;
         }
-        let long = far.min(REACH);
-        let to: [f64; 3] = std::array::from_fn(|k| eye[k] + way[k] * long / far);
-        let off = apart(&about, &to).max(0.1);
-        let (inner, to): ([f64; 3], [f64; 3]) = (std::array::from_fn(|k| eye[k] + ahead[k] / is * IN), std::array::from_fn(|k| to[k] + (about[k] - to[k]) / off * IN));
-        // SAFETY: as above; the engine's physics is asked where its own camera asks it.
-        match unsafe { free(camera, &inner, &to, w) } {
-            Some(part) => (long * part - LEFT).max(ASIDE),
-            None => ASIDE,
+        let long = (far * free(&inner, &to) - LEFT).max(ASIDE);
+        if long == ASIDE || !*seen.get_or_insert_with(|| free(&about, &inner) == 1.0) {
+            return long;
         }
+        // Only as far as he stays in sight: something between the eye and him would hide him for a picture, until the game's camera has come in front of it.
+        let looks = (long / A_LOOK).ceil().clamp(1.0, 5.0);
+        let sees = (1..=looks as u32).map(|n| n as f64 / looks).find(|part| free(&about, &place(i, lead * long / far * part).0) < 1.0);
+        sees.map_or(long, |part| (long * (part - 1.0 / looks)).max(ASIDE))
     });
     (room, pushed)
 }
+/// So far apart are the places on the way from which it is asked whether the boy is still in sight.
+const A_LOOK: f64 = 0.3;
 /// What part of the way from one place to another the camera's small ball goes until it meets something. (The camera's own way of asking, 0x67f0e0, with the thing it asks for its shaking by, whose answer
 /// it has read by now and nobody else looks at.)
 ///
@@ -340,7 +349,9 @@ unsafe fn free(camera: u64, from: &[f64; 3], to: &[f64; 3], w: f32) -> Option<f6
         }
         let place = |p: &[f64; 3]| [p[0] as f32, p[1] as f32, p[2] as f32, w];
         let (from, to, upright) = (place(from), place(to), [0.0f32, 0.0, 0.0, 1.0]);
+        let t = Instant::now();
         std::mem::transmute::<u64, extern "sysv64" fn(u64, *const f32, *const f32, *const f32, u32, u64, i32, i32)>(super::patch::base() + ASK)(by, from.as_ptr(), to.as_ptr(), upright.as_ptr(), 0x400, 0, 0, 1);
+        ASKED_FOR[2].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
         let (part, met) = (rd::<f32>(by + 0x70), rd::<u64>(by + 0x88));
         ASKED_FOR[0].fetch_add(1, Relaxed);
         let stops = rd::<u32>(by + 0x1c4) == 0 && (0.0..=1.0).contains(&part) && met != 0 && rd::<u32>(met + 0x30) != 0;
@@ -348,8 +359,8 @@ unsafe fn free(camera: u64, from: &[f64; 3], to: &[f64; 3], w: f32) -> Option<f6
         Some(if stops { part as f64 } else { 1.0 })
     }
 }
-/// How often the physics was asked, and how often something stood there.
-static ASKED_FOR: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// How often the physics was asked, how often something stood there, and the nanoseconds that took.
+static ASKED_FOR: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// The game's camera has worked out where it stands and looks, and written it where the springs take it from.
 extern "sysv64" fn camera_written(camera: u64) -> u64 {
@@ -590,7 +601,7 @@ pub fn turned() -> bool {
 pub fn status() -> String {
     let c: [u64; 3] = std::array::from_fn(|i| COUNTS[i].swap(0, Relaxed));
     let a = ASKED_FOR.each_ref().map(|x| x.swap(0, Relaxed));
-    format!("{} pictures turned to where the mouse is, {} of them not all the way, {} without a camera of the game's; asked {} times what stands beside the eye, {} times something did", c[0], c[1], c[2], a[0], a[1])
+    format!("{} pictures turned to where the mouse is, {} of them not all the way, {} without a camera of the game's; asked {} times what stands beside the eye, {} times something did, {:.1} us each", c[0], c[1], c[2], a[0], a[1], a[2] as f64 / 1e3 / a[0].max(1) as f64)
 }
 
 #[cfg(test)]
