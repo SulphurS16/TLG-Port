@@ -513,6 +513,15 @@ impl State {
         }
         block
     }
+    /// What was held back is recorded now, with these copies: their blocks count like those of the scene. (Looked up before the frame was written down, they didn't until 2026-12-27. So the blur of
+    /// pictures between was that of a whole frame: too short for what moves by itself, and without its limit for what the mouse turns.)
+    pub fn held(&mut self, copies: &[u32]) {
+        if self.writing() {
+            for n in copies.iter().map(|c| self.block(*c)).filter(|n| *n != 0).collect::<Vec<_>>() {
+                self.uses(n as u32);
+            }
+        }
+    }
     /// The scene is drawn with block `number`.
     pub fn uses(&mut self, number: u32) {
         self.blocks[number as usize - 1].used = true;
@@ -1760,6 +1769,10 @@ impl Many {
         if let (Some(t), true) = (before.filter(|_| self.turns.is_some()), apart > Duration::ZERO) {
             m.pictures *= (apart.as_secs_f32() / t.as_secs_f32().max(1e-4)).clamp(0.2, 2.0) * turn::blur(angle, t, apart, self.now.to_picture[0][0].abs());
         }
+        if turn::LOG.load(Relaxed) {
+            let told = self.blocks.iter().filter(|k| k.knows == Knows::Picture).map(|k| self.numbers[k.from + 0x1c0 / 4..k.from + 0x1d0 / 4].to_vec()).collect::<Vec<_>>();
+            crate::info!("turn: picture {i} of {} turned by {:.3} since the last one, {:.1?} before, {:.1?} apart; its shutter {:.4} pictures, told {told:?}, lens {:.3}, shutter {:.3}", self.n, angle.to_degrees(), before, apart, m.pictures, self.now.to_picture[0][0], super::told::shutter());
+        }
         // (What goes on from the last frame's results goes on from its last picture. Where that wasn't turned the engine's own numbers for it stay.)
         let history = (*self.history.lock()).as_ref().and_then(Eye::of);
         let numbers = between::numbers(m.part, m.old, self.far, &m.is_eye).ok_or("a camera nobody can look through")?;
@@ -1822,7 +1835,8 @@ impl Many {
         if turn::LOG.load(Relaxed) {
             let look = |c: &Camera| c.look().unwrap_or_default().map(f64::to_degrees);
             let ([a, b], [x, y]) = (look(&plain), look(&is));
-            crate::info!("turn: picture {i} of {}: looks {a:.3} {b:.3}, turned to {x:.3} {y:.3}; the mouse at {}; shown in {:.2} ms; {}", self.n, turn::asked_so_far(), at.saturating_duration_since(Instant::now()).as_secs_f64() * 1e3, self.turns.as_ref().map_or_else(String::new, |t| format!("frames have {} and {}", t.0.say(), t.1.say())));
+            let frames = self.turns.as_ref().map(|(a, b)| format!("{} to {}", a.say(), b.say()));
+            crate::info!("turn: picture {i} of {}: looks {a:.3} {b:.3}, turned to {x:.3} {y:.3}; frames {frames:?}; the mouse at {}; shown in {:.2} ms; {}", self.n, turn::asked_so_far(), at.saturating_duration_since(Instant::now()).as_secs_f64() * 1e3, self.turns.as_ref().map_or_else(String::new, |t| format!("frames have {} and {}", t.0.say(), t.1.say())));
         }
         Some((is, was))
     }

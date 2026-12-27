@@ -551,6 +551,11 @@ impl Held {
     fn change(&self, r: Reg, goes: Goes, k: f32) {
         self.set(r, of(self.get(r), goes, k));
     }
+    /// The first two numbers of a vector register.
+    fn both(&self, r: u8, by: f32) {
+        // SAFETY: as above.
+        unsafe { (&mut *self.vector.add(r as usize & 15))[..2].iter_mut().for_each(|x| *x *= by) }
+    }
     /// `r` holds something times a number that lies at a register's address + `off`: as if that number were right for the frame.
     fn times(&self, r: Reg, base: u8, off: u64, goes: Goes, k: f32) {
         // SAFETY: the game's instruction there has just read it.
@@ -682,6 +687,8 @@ const PLACES: &[Place] = &[
                 h.put(0, h.whole(0) & !0xffff_ffff | (n + gone() - 1).clamp(0, 299) as u64);
             }
         })),
+    // The runes of a spell (after a fall, in the opening): sixteen places push them about, each another way with every frame.
+    Place(0xc1ed4e, Before, Own(|h, _| h.both(0, gone() as f32))),
     // Bats: a new way is steered in over so many frames.
     Place(0x5400c0, After, All(&[(X(0), Adds)])),
     Place(0x5400c8, After, All(&[(X(1), Adds)])),

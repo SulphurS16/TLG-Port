@@ -58,8 +58,9 @@ pub struct Update {
 }
 
 impl Update {
+    /// What it has of the mouse, and how far to the left it looks by its own number.
     pub fn say(&self) -> String {
-        format!("{:.3}", self.taken[0].to_degrees())
+        format!("{:.3} ({:.3})", self.taken[0].to_degrees(), self.yaw.to_degrees())
     }
     /// How much of a turn `v` about axis `k` it takes by its limits: less near its highest and lowest look.
     fn slower(&self, k: usize, v: f64) -> f64 {
@@ -439,10 +440,15 @@ pub fn late(before: &Update, now: &Update, part: f64, at: Instant, more: u32, ap
 /// The engine's shutter is open for a part of a thirtieth of a second, which is right for a stick. A hand turns the view several times as fast, and the whole picture was smeared. So what the mouse turns is
 /// blurred for the time a picture is shown, and never far. (As in other ports, 2026-12-26.)
 pub fn blur(angle: f64, since: Duration, each: Duration, lens: f64) -> f32 {
-    // (By what it did from that picture to this one, not by how fast it is now: a hand that has just come to rest had the last picture's whole way blurred, until 2026-12-27.)
-    let hand = TURNS.lock().went;
     let since = since.as_secs_f64().max(1e-4);
-    blurred(angle / since, hand / since, super::told::shutter() as f64, each.as_secs_f64(), lens)
+    // (By what it did from that picture to this one, or a moment ago: the camera is still on its way after a hand that has just come to rest, and follows the boy more quickly while it is turned. All
+    // that was blurred the engine's way until 2026-12-27.)
+    let hand = {
+        let t = TURNS.lock();
+        let lately = t.speed().1;
+        (t.went / since).max(lately[0].hypot(lately[1]))
+    };
+    blurred(angle / since, hand, super::told::shutter() as f64, each.as_secs_f64(), lens)
 }
 /// The farthest the turning by mouse blurs, in parts of the picture's width.
 const FAR: f64 = 0.005;
@@ -451,7 +457,8 @@ fn blurred(speed: f64, hand: f64, shutter: f64, each: f64, lens: f64) -> f32 {
         return 1.0;
     }
     let short = (each * 30.0).clamp(0.05, 1.0);
-    let way = speed / 30.0 * short * shutter * lens * 0.5;
+    // (The engine's program, `ps_postprocess`, takes the way a point went in units of which the picture is two wide for parts of its width: sixteen samples along all of it.)
+    let way = speed / 30.0 * short * shutter * lens;
     let short = short * (FAR / way.max(1e-9)).min(1.0);
     // (What the game's camera does by itself meanwhile keeps its part.)
     (1.0 + (hand / speed).min(1.0) * (short - 1.0)) as f32
@@ -504,7 +511,7 @@ mod tests {
         // A quick hand, 400 degrees a second: half a hundredth of the picture's width and no more, however long a picture is shown.
         for each in [1.0 / 30.0, 1.0 / 60.0, 1.0 / 240.0] {
             let part = blurred(7.0, 7.0, 0.5, each, 1.7) as f64;
-            assert!((7.0 / 30.0 * part * 0.5 * 1.7 * 0.5 - FAR).abs() < 1e-5, "{each} {part}");
+            assert!((7.0 / 30.0 * part * 0.5 * 1.7 - FAR).abs() < 1e-5, "{each} {part}");
         }
         // Half of the turning is the game's own; all of it.
         assert!(near(blurred(slow, slow / 2.0, 0.5, 1.0 / 150.0, 1.7), 0.6));

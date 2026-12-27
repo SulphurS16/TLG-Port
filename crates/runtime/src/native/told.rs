@@ -120,7 +120,8 @@ fn dries(b: &mut [f32], k: f32) {
 /// The part of one of the console's frames the engine's shutter is open, as it told last. (Half of it is what cameras do; nothing told yet.)
 static SHUTTER: AtomicU32 = AtomicU32::new(0x3f00_0000);
 pub fn shutter() -> f32 {
-    f32::from_bits(SHUTTER.load(Relaxed)).clamp(0.05, 2.0)
+    // (The game's is below zero, -0.3, for which way it blurs. Taken as it is that was almost shut, and what turns by the mouse was blurred six times as far as it may, until 2026-12-27.)
+    f32::from_bits(SHUTTER.load(Relaxed)).abs().clamp(0.05, 2.0)
 }
 
 /// The finished picture: how much of a frame's way the shutter is open, and how much of the last picture stays in the shafts of light.

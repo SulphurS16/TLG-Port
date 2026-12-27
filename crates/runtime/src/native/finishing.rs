@@ -147,6 +147,7 @@ pub fn give(l: &mut Layer) {
                 }
             }
         }
+        l.between.held(&s.copies);
         l.rec.dispatch(s.program, &s.words, &s.constants, &s.copies, &s.uses, s.groups, s.indirect);
     }
 }
