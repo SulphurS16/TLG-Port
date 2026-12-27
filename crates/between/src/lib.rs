@@ -179,7 +179,8 @@ impl Camera {
         Some([a[0].atan2(a[2]), a[1].atan2(a[0].hypot(a[2]))])
     }
     /// The same turned about a point: to the left about the world's upright (its second axis), and up. It goes along with that by `aside` at most, and turns on the spot from there on.
-    pub fn turned(&self, about: [f64; 3], left: f64, up: f64, aside: f64) -> Option<Camera> {
+    /// Its eye is never farther from the point than `off`.
+    pub fn turned(&self, about: [f64; 3], left: f64, up: f64, aside: f64, off: f64) -> Option<Camera> {
         let mut m = inverse(&self.to_view)?;
         let ahead: [f64; 3] = std::array::from_fn(|c| about[c] - m[3][c]);
         let turn = turning(ahead, left, up);
@@ -193,6 +194,13 @@ impl Camera {
         let share = if far > aside { aside / far } else { 1.0 };
         for i in 0..3 {
             m[3][i] += way[i] * share;
+        }
+        let away: [f64; 3] = std::array::from_fn(|i| m[3][i] - about[i]);
+        let is = away.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if is > off {
+            for i in 0..3 {
+                m[3][i] = about[i] + away[i] * off / is;
+            }
         }
         Some(Camera { to_view: inverse(&m)?, to_picture: self.to_picture })
     }
@@ -263,13 +271,13 @@ mod tests {
         let about = [0.0, 0.0, 3.0];
         let look = |c: &Camera| inverse(&c.to_view).unwrap();
         // To the left and up, going along: it still looks at the point from three metres away.
-        let t = look(&c.turned(about, 0.3, 0.2, 10.0).unwrap());
+        let t = look(&c.turned(about, 0.3, 0.2, 10.0, f64::MAX).unwrap());
         for i in 0..3 {
             assert!((t[3][i] + 3.0 * t[2][i] - about[i]).abs() < 1e-9);
         }
         assert!((t[2][0].atan2(t[2][2]) - 0.3).abs() < 1e-9 && (t[2][1].asin() - 0.2).abs() < 1e-9);
         // On the spot: the same look, from where it stood.
-        let s = look(&c.turned(about, 0.3, 0.2, 0.0).unwrap());
+        let s = look(&c.turned(about, 0.3, 0.2, 0.0, f64::MAX).unwrap());
         assert!((0..3).all(|i| (s[2][i] - t[2][i]).abs() < 1e-9 && s[3][i].abs() < 1e-9));
     }
 

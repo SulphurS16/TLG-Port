@@ -18,6 +18,10 @@
 //! between some and none; a turn past the opened edge was cut off, so that some pictures in a row stood still and the next one jumped (457 of 819 pictures while the owner moved the mouse quickly); and a
 //! camera that moved a little by itself against the first count of the mouse was taken for one that something holds, which held the next pictures too. `tools/native/shake.py` measures it.
 //!
+//! **The eye goes around with the view** (2026-12-27). It circles the boy at three or four metres, and a view that turned while the eye came after, a frame or two later, had him swing aside with every
+//! quick move of the hand: two to five degrees in the mean, up to twenty on a full PC. That was seen as the camera's shaking. What lies between the places where the game's camera stood in two frames is
+//! free. How far the eye may go beyond is asked of the game's physics, as its own camera asks for its shaking, with the same small ball (`rooms`); where nobody asked it is `ASIDE`.
+//!
 //! Only the player's camera is turned, and only while it takes the mouse: the drawn camera has to stand where that one stood after one of its last updates, and has to be that one (`drawn`). Behind a
 //! scene's own camera it goes on and takes the mouse as well, which nobody sees. (Until 2026-12-27 the scene's was turned by that, up to fifteen degrees, and jumped back with the next frame: a tour's
 //! watch found it where the boy lies on the ground at the beginning of The Nest.)
@@ -55,12 +59,21 @@ pub struct Update {
     took: [[f64; 2]; 2],
     /// How far it has come from another camera's place: so much of its turn is in the picture.
     share: f64,
+    /// How far the eye may go around with a view that turns to the left, to the right, up, down (metres).
+    room: [f64; 4],
+    /// It has come nearer to the point it goes round because of something that stands right behind it: no picture's eye may be farther off.
+    pushed: bool,
 }
 
 impl Update {
     /// What it has of the mouse, and how far to the left it looks by its own number.
     pub fn say(&self) -> String {
         format!("{:.3} ({:.3})", self.taken[0].to_degrees(), self.yaw.to_degrees())
+    }
+    /// How far the eye is from the upright through the point it goes round, and from that point.
+    fn reach(&self) -> [f64; 2] {
+        let way: [f64; 3] = std::array::from_fn(|i| self.about[i] - self.eye[i]);
+        [way[0].hypot(way[2]), way[0].hypot(way[1]).hypot(way[2])]
     }
     /// How much of a turn `v` about axis `k` it takes by its limits: less near its highest and lowest look.
     fn slower(&self, k: usize, v: f64) -> f64 {
@@ -132,6 +145,15 @@ impl Turns {
         // (Those that come at once, held up on a busy PC, say nothing.)
         l[l.len() * 3 / 4]
     }
+    /// How much further than now a scene that is picked next has to be open to the left, to the right, up and down.
+    fn lead(&self) -> [f64; 4] {
+        let (speed, most) = self.speed();
+        // (The mean of the last frames; the console's take a thirtieth of a second.)
+        let ahead = (crate::shares::length() as f64 / 30.0).clamp(0.002, 0.1) * AHEAD;
+        // (A hand that turns back is as fast again soon.)
+        let least = LEAST + if turning() { (0.5 * QUICKENS * ahead * ahead).min(FOR_THAT) } else { 0.0 };
+        std::array::from_fn(|i| (least + ((if i % 2 == 0 { speed[i / 2] } else { -speed[i / 2] }).max(0.0) + 0.4 * most[i / 2]) * ahead).min(MOST))
+    }
     /// How fast it turned in the last twentieth of a second, a second; and at most in the last quarter, to either side.
     fn speed(&self) -> ([f64; 2], [f64; 2]) {
         let now = Instant::now();
@@ -185,8 +207,15 @@ const QUICKENS: f64 = 5000.0 * PI / 180.0;
 const FOR_THAT: f64 = 10.0 * PI / 180.0;
 /// From where the scene is picked to where its last picture goes to the card, in frames, about; the mouse may get faster meanwhile.
 const AHEAD: f64 = 3.5;
-/// How far the eye itself goes along with a late turn, in metres: nobody has looked what stands there. (With 0.4 a pillar the game's camera goes around was in front of it for one picture.)
-pub const ASIDE: f64 = 0.15;
+/// How far the eye itself goes along with a late turn where nobody has looked what stands there, in metres. (With 0.4 a pillar the game's camera goes around was in front of it for one picture.)
+const ASIDE: f64 = 0.15;
+/// How far that is asked for at most, and how much of what is free is left.
+const REACH: f64 = 1.5;
+const LEFT: f64 = 0.03;
+/// It is asked for from so much nearer to the boy: the ball rests against the wall behind it often enough, and what it touches as it sets out counts as in its way.
+const IN: f64 = 0.15;
+/// So much further than its eye can follow a view is turned at most: the boy swings aside by that, and what is left of the turn comes with the next frame, whose eye is there.
+const SWING: f64 = 5.0 * PI / 180.0;
 /// So much has to be asked for before it says whether something holds the camera.
 const TELLS: f64 = 1.5 * PI / 180.0;
 /// When the mouse last asked for something (process ms), and for how long after that each picture is still made ready to be turned.
@@ -251,9 +280,82 @@ pub fn a_scene() -> bool {
     SCENE.load(Relaxed)
 }
 
+/// How far the camera's eye may go around with the view to each side, from where it stands, and whether something behind it has pushed it nearer. Asked only while the hand is so quick that it matters.
+fn rooms(camera: u64) -> ([f64; 4], bool) {
+    if !turning() {
+        return ([ASIDE; 4], false);
+    }
+    let (lead, last) = {
+        let t = TURNS.lock();
+        (t.lead(), t.updates.back().filter(|u| u.free).map(|u| u.reach()[1]))
+    };
+    // SAFETY: the game's camera, which this thread has just worked out.
+    let (eye, about, w, seen) = unsafe {
+        let at = |a: u64| rd::<[f32; 3]>(camera + a).map(|x| x as f64);
+        (at(0x2370), at(0x23c0), rd::<f32>(camera + 0x237c), drawn(rd(camera + 0x28)))
+    };
+    let ahead: [f64; 3] = std::array::from_fn(|i| about[i] - eye[i]);
+    let is = apart(&ahead, &[0.0; 3]);
+    if !seen || !(is < 20.0) {
+        return ([ASIDE; 4], false);
+    }
+    let pushed = last.is_some_and(|last| last > is * 1.02 && {
+        let to: [f64; 3] = std::array::from_fn(|k| eye[k] - ahead[k] / is * (last - is + 0.1));
+        // SAFETY: as below.
+        unsafe { free(camera, &eye, &to, w) }.is_none_or(|part| part < 1.0)
+    });
+    let room = std::array::from_fn(|i| {
+        let a = if i % 2 == 0 { lead[i] } else { -lead[i] };
+        let from = between::turning(ahead, if i < 2 { a } else { 0.0 }, if i < 2 { 0.0 } else { a })(ahead);
+        let way: [f64; 3] = std::array::from_fn(|k| ahead[k] - from[k]);
+        let far = apart(&way, &[0.0; 3]);
+        if far <= ASIDE {
+            return ASIDE;
+        }
+        let long = far.min(REACH);
+        let to: [f64; 3] = std::array::from_fn(|k| eye[k] + way[k] * long / far);
+        let off = apart(&about, &to).max(0.1);
+        let (inner, to): ([f64; 3], [f64; 3]) = (std::array::from_fn(|k| eye[k] + ahead[k] / is * IN), std::array::from_fn(|k| to[k] + (about[k] - to[k]) / off * IN));
+        // SAFETY: as above; the engine's physics is asked where its own camera asks it.
+        match unsafe { free(camera, &inner, &to, w) } {
+            Some(part) => (long * part - LEFT).max(ASIDE),
+            None => ASIDE,
+        }
+    });
+    (room, pushed)
+}
+/// What part of the way from one place to another the camera's small ball goes until it meets something. (The camera's own way of asking, 0x67f0e0, with the thing it asks for its shaking by, whose answer
+/// it has read by now and nobody else looks at.)
+///
+/// # Safety
+/// The thread that works the camera out, right after it did.
+unsafe fn free(camera: u64, from: &[f64; 3], to: &[f64; 3], w: f32) -> Option<f64> {
+    const ASK: u64 = 0x67f0e0;
+    let by = camera + 0x37c0;
+    // SAFETY: the caller's; the engine's own function, told as it tells it.
+    unsafe {
+        let ball = rd::<u64>(by + 0x1e0);
+        if ball == 0 || rd::<u64>(ball + 0xb8) == 0 {
+            return None;
+        }
+        let place = |p: &[f64; 3]| [p[0] as f32, p[1] as f32, p[2] as f32, w];
+        let (from, to, upright) = (place(from), place(to), [0.0f32, 0.0, 0.0, 1.0]);
+        std::mem::transmute::<u64, extern "sysv64" fn(u64, *const f32, *const f32, *const f32, u32, u64, i32, i32)>(super::patch::base() + ASK)(by, from.as_ptr(), to.as_ptr(), upright.as_ptr(), 0x400, 0, 0, 1);
+        let (part, met) = (rd::<f32>(by + 0x70), rd::<u64>(by + 0x88));
+        ASKED_FOR[0].fetch_add(1, Relaxed);
+        let stops = rd::<u32>(by + 0x1c4) == 0 && (0.0..=1.0).contains(&part) && met != 0 && rd::<u32>(met + 0x30) != 0;
+        ASKED_FOR[1].fetch_add(stops as u64, Relaxed);
+        Some(if stops { part as f64 } else { 1.0 })
+    }
+}
+/// How often the physics was asked, and how often something stood there.
+static ASKED_FOR: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
 /// The game's camera has worked out where it stands and looks, and written it where the springs take it from.
 extern "sysv64" fn camera_written(camera: u64) -> u64 {
     let r = own::camera_written()(camera);
+    // (Before the lock, which the thread that hears the mouse waits for.)
+    let (room, pushed) = rooms(camera);
     let mut t = TURNS.lock();
     let Some((pending, _)) = title_patches::pending_turn() else { return r };
     // SAFETY: the game's camera, the three sets of parameters it looks at in its updates, and what it writes to.
@@ -267,7 +369,7 @@ extern "sysv64" fn camera_written(camera: u64) -> u64 {
         (p[2] != 0 && rd::<f32>(p[2] + 4) != 0.0 && flags & 0x80 == 0 && rd::<f32>(camera + 0x242c) <= 0.0 && drawn(to), flags & 8 != 0)
     };
     let share = if comes { f(0x2594).clamp(0.0, 1.0) } else { 1.0 };
-    let mut u = Update { about: [f(0x23c0), f(0x23c4), f(0x23c8)], taken, free: free && !p.contains(&0), up: f(0x2240), yaw: f(0x2244), took: [[1.0; 2]; 2], share, ..Default::default() };
+    let mut u = Update { about: [f(0x23c0), f(0x23c4), f(0x23c8)], taken, free: free && !p.contains(&0), up: f(0x2240), yaw: f(0x2244), took: [[1.0; 2]; 2], share, room, pushed, ..Default::default() };
     if !p.contains(&0) {
         // SAFETY: as above.
         let g = |p: u64, at: u64| unsafe { rd::<f32>(p + at) } as f64 * PI / 180.0;
@@ -374,15 +476,14 @@ fn find(t: &Turns, at: &[f64; 3]) -> Option<Update> {
 /// The scene is picked by a camera that stands at `at`: how much wider it is to look, left, right, up, down.
 pub fn margins(at: &[f64; 3]) -> [f64; 4] {
     let mut t = TURNS.lock();
-    let (speed, most) = t.speed();
-    // (The mean of the last frames; the console's take a thirtieth of a second.)
-    let ahead = (crate::shares::length() as f64 / 30.0).clamp(0.002, 0.1) * AHEAD;
-    // (A hand that turns back is as fast again soon.)
-    let least = LEAST + if turning() { (0.5 * QUICKENS * ahead * ahead).min(FOR_THAT) } else { 0.0 };
-    let one = |v: f64, most: f64| (least + (v.max(0.0) + 0.4 * most) * ahead).min(MOST);
-    let m = if find(&t, at).is_some() { [one(speed[0], most[0]), one(-speed[0], most[0]), one(speed[1], most[1]), one(-speed[1], most[1])] } else { [0.0; 4] };
+    let m = if find(&t, at).is_some() { t.lead() } else { [0.0; 4] };
     t.margins = [m, t.margins[0]];
     m
+}
+/// And how far a picture's eye may be from there then.
+pub fn aside(at: &[f64; 3]) -> f64 {
+    let t = TURNS.lock();
+    find(&t, at).map_or(0.0, |u| (0..4).map(|i| (t.margins[0][i] * u.reach()[1]).min(u.room[i])).fold(ASIDE, f64::max))
 }
 
 /// The game's camera that stood at `at`, if it takes the mouse.
@@ -405,8 +506,8 @@ pub fn goes_on(before: &[f64; 3], now: &[f64; 3]) -> Option<bool> {
 }
 
 /// How far a picture `part` of the way from one update's frame to the next one's, which goes to the card now and is shown at `at`, has to be turned to look where the mouse has it: left,
-/// up. `more`: so many of its frame come after it, each `apart` after the one before; `apart` 0: the frame has no other.
-pub fn late(before: &Update, now: &Update, part: f64, at: Instant, more: u32, apart: Duration) -> [f64; 2] {
+/// up; how far its eye may go around with that, and how far off it may be at most (`Camera::turned`). `more`: so many of its frame come after it, each `apart` after the one before; `apart` 0: the frame has no other.
+pub fn late(before: &Update, now: &Update, part: f64, at: Instant, more: u32, apart: Duration) -> ([f64; 2], [f64; 2]) {
     let mut g = TURNS.lock();
     let t = &mut *g;
     let clock = Instant::now();
@@ -414,7 +515,11 @@ pub fn late(before: &Update, now: &Update, part: f64, at: Instant, more: u32, ap
     let moment = t.clock.of(clock, at, words);
     let (total, last) = (t.by(moment, clock), t.by(moment + apart * more, clock));
     let m = t.margins;
-    let [l, r, u, d]: [f64; 4] = std::array::from_fn(|i| if apart.is_zero() { m[0][i] } else { m[0][i].min(m[1][i]) });
+    let far = now.reach();
+    let [l, r, u, d]: [f64; 4] = std::array::from_fn(|i| {
+        let open = if apart.is_zero() { m[0][i] } else { m[0][i].min(m[1][i]) };
+        open.min(now.room[i] / far[i / 2].max(0.1) + SWING)
+    });
     let from = t.shown.filter(|s| at.saturating_duration_since(s.0) < Duration::from_millis(100)).map(|s| s.1);
     let has: [f64; 2] = std::array::from_fn(|k| {
         let (least, most) = (now.taken[k] - [r, d][k], now.taken[k] + [l, u][k]);
@@ -431,7 +536,15 @@ pub fn late(before: &Update, now: &Update, part: f64, at: Instant, more: u32, ap
     // (What the frame itself took is only partly in this picture's camera yet.)
     let by: [f64; 2] = std::array::from_fn(|k| has[k] - now.taken[k]);
     let rest: [f64; 2] = std::array::from_fn(|k| (now.taken[k] - before.taken[k]) * (1.0 - part));
-    std::array::from_fn(|k| by[k] * now.takes(k, by[k]) + rest[k] * now.takes(k, rest[k]))
+    let (by, rest): ([f64; 2], [f64; 2]) = (std::array::from_fn(|k| by[k] * now.takes(k, by[k])), std::array::from_fn(|k| rest[k] * now.takes(k, rest[k])));
+    (std::array::from_fn(|k| by[k] + rest[k]), [along(now, by, rest), if now.pushed { now.reach()[1] } else { f64::MAX }])
+}
+/// How far the eye may go around with a turn by `by` beyond where the frame has it, and by `rest` which that has and the picture's camera hasn't yet.
+fn along(now: &Update, by: [f64; 2], rest: [f64; 2]) -> f64 {
+    let far = now.reach();
+    let on = |k: usize| (by[k].abs() * far[k]).min(now.room[2 * k + (by[k] < 0.0) as usize]);
+    // (What the frame itself has lies between two places of the game's camera. The one before may have been farther off: a third more.)
+    on(0).hypot(on(1)) + (rest[0] * far[0]).hypot(rest[1] * far[1]) * 1.33
 }
 
 /// How long the blur of a picture is whose view turned by `angle` (radians) since the one before, `since` ago, as a part of what the engine's shutter makes of it; pictures are `each` apart; `lens`: half the
@@ -476,7 +589,8 @@ pub fn turned() -> bool {
 }
 pub fn status() -> String {
     let c: [u64; 3] = std::array::from_fn(|i| COUNTS[i].swap(0, Relaxed));
-    format!("{} pictures turned to where the mouse is, {} of them not all the way, {} without a camera of the game's", c[0], c[1], c[2])
+    let a = ASKED_FOR.each_ref().map(|x| x.swap(0, Relaxed));
+    format!("{} pictures turned to where the mouse is, {} of them not all the way, {} without a camera of the game's; asked {} times what stands beside the eye, {} times something did", c[0], c[1], c[2], a[0], a[1])
 }
 
 #[cfg(test)]
@@ -486,7 +600,7 @@ mod tests {
     #[test]
     fn a_picture_gets_what_its_frames_have_not() {
         let d = PI / 180.0;
-        let u = |taken: f64| Update { taken: [taken, 0.0], free: true, limits: [-60.0 * d, 60.0 * d], soft: 5.0 * d, took: [[1.0; 2]; 2], share: 1.0, ..Default::default() };
+        let u = |taken: f64| Update { taken: [taken, 0.0], free: true, limits: [-60.0 * d, 60.0 * d], soft: 5.0 * d, took: [[1.0; 2]; 2], share: 1.0, eye: [0.0, 0.0, -4.0], room: [4.0; 4], ..Default::default() };
         TURNS.lock().margins = [[10.0 * d; 4]; 2];
         TURNS.lock().total = [30.0 * d, 0.0];
         // The frame before had 10 degrees of the mouse in it, this one 20; the mouse is at 30.
@@ -494,11 +608,11 @@ mod tests {
         let (at, apart) = (Instant::now(), Duration::from_millis(5));
         for part in [0.0, 0.25, 1.0] {
             // (The picture's own camera has 10 + 10 x part.)
-            assert!((late(&a, &b, part, at, 0, apart)[0] - (20.0 - 10.0 * part) * d).abs() < 1e-9);
+            assert!((late(&a, &b, part, at, 0, apart).0[0] - (20.0 - 10.0 * part) * d).abs() < 1e-9);
         }
         // Not much further than the scene was picked for.
         TURNS.lock().total = [45.0 * d, 0.0];
-        assert!((late(&a, &b, 1.0, at, 0, apart)[0] - 10.0 * d).abs() < 1e-9);
+        assert!((late(&a, &b, 1.0, at, 0, apart).0[0] - 10.0 * d).abs() < 1e-9);
         (TURNS.lock().total, TURNS.lock().shown) = ([0.0; 2], None);
     }
 
@@ -516,6 +630,16 @@ mod tests {
         // Half of the turning is the game's own; all of it.
         assert!(near(blurred(slow, slow / 2.0, 0.5, 1.0 / 150.0, 1.7), 0.6));
         assert_eq!((blurred(2.0, 0.0, 0.5, 1.0 / 150.0, 1.7), blurred(0.0, 1.0, 0.5, 1.0 / 150.0, 1.7)), (1.0, 1.0));
+    }
+
+    #[test]
+    fn the_eye_goes_around_as_far_as_there_is_room() {
+        let stands = |far: f64| Update { eye: [0.0, 0.0, -far], room: [1.0, 0.1, 0.15, 0.15], ..Default::default() };
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let u = stands(4.0);
+        // To the left there is a metre, to the right hardly any; what the frame itself has is always free.
+        assert!(near(along(&u, [0.2, 0.0], [0.0; 2]), 0.8) && near(along(&u, [0.5, 0.0], [0.0; 2]), 1.0) && near(along(&u, [-0.2, 0.0], [0.0; 2]), 0.1));
+        assert!(near(along(&u, [0.2, 0.0], [0.3, 0.0]), 0.8 + 1.2 * 1.33));
     }
 
     #[test]

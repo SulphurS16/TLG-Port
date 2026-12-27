@@ -937,7 +937,7 @@ fn open(planes: Planes, whole: &M4, both: bool) -> Planes {
         return planes;
     }
     let (old, stood, way) = if both { (old, stood, way) } else { (planes, at, 0.0) };
-    let aside = if wider == [0.0; 4] { 0.05 } else { 0.05 + turn::ASIDE };
+    let aside = 0.05 + turn::aside(&at);
     std::array::from_fn(|i| {
         let normal = |p: &[f32; 4]| -> [f64; 3] { std::array::from_fn(|c| p[c] as f64) };
         let (n, o) = (normal(&planes[i]), normal(&old[i]));
@@ -1479,8 +1479,8 @@ impl Late {
     /// It goes to the card now and is to be shown at `at`; `step`: how long the frame before it is there, as the blur of what moves has it.
     pub fn tell(self, at: Instant, step: Duration) {
         let (a, b) = &self.turns;
-        let [left, up] = turn::late(a, b, 1.0, at, 0, Duration::ZERO);
-        let is = self.now.turned(b.about, left, up, turn::ASIDE).unwrap_or(self.now);
+        let ([left, up], [aside, off]) = turn::late(a, b, 1.0, at, 0, Duration::ZERO);
+        let is = self.now.turned(b.about, left, up, aside, off).unwrap_or(self.now);
         if turn::LOG.load(Relaxed) {
             crate::info!("turn: a frame's one picture is turned by {:.3} {:.3}, frames have {} and {}, the mouse at {}, {} blocks", left.to_degrees(), up.to_degrees(), a.say(), b.say(), turn::asked_so_far(), self.blocks.len());
         }
@@ -1815,9 +1815,9 @@ impl Many {
         let (part, old) = Moment::parts(i, self.n);
         let plain = Camera::between(&self.before, &self.now, part)?;
         let turned = self.turns.as_ref().filter(|_| !ZERO.load(Relaxed)).and_then(|(a, b)| {
-            let [left, up] = turn::late(a, b, part, at, self.n - i, apart);
+            let ([left, up], [aside, off]) = turn::late(a, b, part, at, self.n - i, apart);
             let about = std::array::from_fn(|c| a.about[c] + (b.about[c] - a.about[c]) * part);
-            plain.turned(about, left, up, turn::ASIDE)
+            plain.turned(about, left, up, aside, off)
         });
         let is = turned.unwrap_or(plain);
         let mut shown = SHOWN.lock();
@@ -1835,7 +1835,9 @@ impl Many {
         if turn::LOG.load(Relaxed) {
             let look = |c: &Camera| c.look().unwrap_or_default().map(f64::to_degrees);
             let ([a, b], [x, y]) = (look(&plain), look(&is));
-            let frames = self.turns.as_ref().map(|(a, b)| format!("{} to {}", a.say(), b.say()));
+            // (And how far beside the middle of the picture the point is that it goes round, as the frames have it and as this picture has it.)
+            let beside = |c: &Camera, u: &turn::Update| c.at().zip(c.look()).map_or(0.0, |(e, l)| ((u.about[0] - e[0]).atan2(u.about[2] - e[2]) - l[0]).to_degrees());
+            let frames = self.turns.as_ref().map(|(a, b)| format!("{} to {}, beside {:.2} {:.2} {:.2}", a.say(), b.say(), beside(&self.before, a), beside(&self.now, b), beside(&is, b)));
             crate::info!("turn: picture {i} of {}: looks {a:.3} {b:.3}, turned to {x:.3} {y:.3}; frames {frames:?}; the mouse at {}; shown in {:.2} ms; {}", self.n, turn::asked_so_far(), at.saturating_duration_since(Instant::now()).as_secs_f64() * 1e3, self.turns.as_ref().map_or_else(String::new, |t| format!("frames have {} and {}", t.0.say(), t.1.say())));
         }
         Some((is, was))
