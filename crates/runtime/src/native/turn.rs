@@ -245,7 +245,7 @@ unsafe fn drawn(all: u64) -> bool {
     all != 0 && unsafe { rd::<u32>(all + 0x18c) == 0 && rd::<u32>(all + 0x1138) & 0x400 == 0 }
 }
 
-/// A scene's own camera is drawn: nobody can turn that, on the console neither.
+/// A scene's own camera is drawn, or a fixed one: nobody can turn that, on the console neither.
 static SCENE: AtomicBool = AtomicBool::new(false);
 pub fn a_scene() -> bool {
     SCENE.load(Relaxed)
@@ -344,7 +344,7 @@ extern "sysv64" fn camera_followed(s: u64) -> u64 {
     TURNS.lock().fresh = false;
     let r = own::camera_followed()(s);
     // SAFETY: who has all cameras, as above.
-    SCENE.store(unsafe { rd::<u32>(s + 0x18c) } == 4, Relaxed);
+    SCENE.store(!matches!(unsafe { rd::<u32>(s + 0x18c) }, 0 | 3), Relaxed);
     let mut t = TURNS.lock();
     if let Some((_, mut u)) = t.written.filter(|_| t.fresh) {
         // SAFETY: the same.
