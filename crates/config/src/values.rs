@@ -168,6 +168,18 @@ impl Values {
         }
     }
 
+    /// Takes what isn't in the files yet along, for whoever writes it: here it counts as written.
+    pub fn split(&mut self) -> Values {
+        let c = self.clone();
+        self.changed.clear();
+        c
+    }
+    /// That one has tried: what it couldn't write is to be written again.
+    pub fn back(&mut self, c: Values) {
+        self.there |= c.there;
+        c.changed.into_iter().for_each(|(k, v)| _ = self.changed.entry(k).or_insert(v));
+    }
+
     /// Whether something was changed that isn't in the files yet.
     pub fn unwritten(&self) -> bool {
         !self.changed.is_empty()
@@ -304,6 +316,18 @@ mod tests {
     }
 
     /// The first file says what the settings are at first, every setting that counts, and nothing else.
+    #[test]
+    fn what_somebody_else_writes_counts_as_written() {
+        let mut v = Values::default();
+        v.put("vsync", "off").unwrap();
+        let taken = v.split();
+        assert!(!v.unwritten() && taken.unwritten() && taken.get("vsync") == "off");
+        // It couldn't be written, and has changed since.
+        v.put("vsync", "fast").unwrap();
+        v.back(taken);
+        assert!(v.unwritten() && v.get("vsync") == "fast");
+    }
+
     #[test]
     fn the_first_file_says_what_is() {
         let (v, errors) = Values::parse(&first_file(), &crate::bindings::first_file());

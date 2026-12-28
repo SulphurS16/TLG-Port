@@ -89,6 +89,8 @@ struct Taken {
 struct How {
     between: bool,
     ease: f32,
+    /// Its number among all pictures shown (`pacing`).
+    frame: u64,
 }
 
 /// Until when (ms) what happens flashes and flies by: `native watch busy <ms>`.
@@ -231,7 +233,7 @@ fn take(c: &mut Commands, r: &'static Resource, motion: Option<&'static Resource
                 let views = (of(l.number - l.span).and_then(|m| m.view), of(l.number + l.span).and_then(|m| m.view));
                 let near = [l.number - l.span, l.number, l.number + l.span].iter().filter_map(|&n| of(n)).fold(1.0f32, |x, m| x.max(m.ease));
                 let ease = near * if let (Some(a), Some(b)) = views { let (m, d) = b.step(&a); ease(m, d) } else { 1.0 };
-                How { between: of(l.number).is_some_and(|m| m.between.is_some()), ease }
+                How { between: of(l.number).is_some_and(|m| m.between.is_some()), ease, frame: of(l.number).map_or(0, |m| m.frame) }
             };
             l.into_iter().map(|l| (how(&l), l)).map(|(h, l)| (l, h)).collect()
         }
@@ -427,6 +429,7 @@ fn judging(from: mpsc::Receiver<Job>) {
     // (Events are counted through the whole run, a window's change included.)
     let mut before = 0;
     let (mut set, mut looked) = (String::new(), 0u64);
+    let mut lights: Option<std::io::BufWriter<std::fs::File>> = None;
     let end = |j: &mut Judge, number: u64, told: &mut HashMap<u32, String>, before: u32, say: &mut dyn FnMut(&str)| {
         for mut e in j.over(number) {
             let t = told.remove(&e.id).unwrap_or_default();
@@ -454,7 +457,23 @@ fn judging(from: mpsc::Receiver<Job>) {
                     continue;
                 }
                 let (number, span) = (l.number, l.span);
-                let found = j.look(number, span, &l.cells(), how.between, how.ease);
+                let cells = l.cells();
+                // (How bright each picture was, for whoever wants to know whether a stop could be seen: `light.txt`, a line each.)
+                if span == 1 {
+                    let (w, h) = j.size();
+                    let light = cells.iter().map(|c| c.place[1] as u64).sum::<u64>() as f64 / (w as f64 * h as f64);
+                    if lights.is_none() {
+                        lights = crate::run_dir().and_then(|d| std::fs::File::options().create(true).append(true).open(d.join("light.txt")).ok()).map(std::io::BufWriter::new);
+                    }
+                    if let Some(f) = &mut lights {
+                        use std::io::Write;
+                        let _ = writeln!(f, "{} {light:.1}", how.frame);
+                        if looked % 64 == 0 {
+                            let _ = f.flush();
+                        }
+                    }
+                }
+                let found = j.look(number, span, &cells, how.between, how.ease);
                 if let Some(e) = EYE.lock().as_mut() {
                     e.watch.read(l);
                 }
@@ -479,7 +498,9 @@ fn judging(from: mpsc::Receiver<Job>) {
                             crate::info!("watch: #{} {} of {:.0} in picture {} at {:?}", before + e.id, f.kind.name(), f.by, f.number, f.at);
                         }
                     }
-                    if !keep {
+                    // (`TLG_WATCH_KEEP=0`: none of its pictures, where the time counts: each asks the driver for memory in the middle of play.)
+                    static KEEPS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                    if !keep || !*KEEPS.get_or_init(|| std::env::var("TLG_WATCH_KEEP").map_or(true, |v| v != "0")) {
                         continue;
                     }
                     if e.times > 1 && let Some(t) = told.get_mut(&e.id) {

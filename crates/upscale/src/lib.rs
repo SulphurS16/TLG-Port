@@ -184,14 +184,14 @@ pub fn available(m: Method) -> Result<(), String> {
         Method::Off => Ok(()),
         Method::Fsr => {
             if has("amd_fidelityfx_loader_vk.dll") && has("amd_fidelityfx_upscaler_vk.dll") {
-                Ok(())
+                microsofts().map_err(|n| format!("AMD FSR {n}"))
             } else {
                 Err("AMD FSR's libraries are not in the upscalers folder".into())
             }
         }
         Method::Xess => {
             if has("libxess.dll") {
-                Ok(())
+                microsofts().map_err(|n| format!("Intel XeSS {n}"))
             } else {
                 Err("Intel XeSS's libxess.dll is not in the upscalers folder".into())
             }
@@ -215,6 +215,24 @@ pub fn available(m: Method) -> Result<(), String> {
             }
         }
     }
+}
+
+/// What AMD's and Intel's libraries are built upon: Microsoft's runtime for C++, which nearly every PC has from some other program, but a fresh Windows doesn't. Without it they can't be loaded, and a player would
+/// find a choice that does nothing. (After other ports. `TLG_NO_RUNTIME=1` for tests: as if it weren't there.)
+#[cfg(windows)]
+fn microsofts() -> Result<(), String> {
+    let system = std::env::var_os("SystemRoot").map(|r| std::path::Path::new(&r).join("System32"));
+    let beside = exe_dir();
+    let there = |n: &str| system.iter().chain(&beside).chain(&folders()).any(|d| d.join(n).is_file());
+    let without = std::env::var_os("TLG_NO_RUNTIME").is_some();
+    match ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"].into_iter().find(|n| without || !there(n)) {
+        None => Ok(()),
+        Some(n) => Err(format!("needs Microsoft's Visual C++ runtime, which this PC lacks ({n})")),
+    }
+}
+#[cfg(not(windows))]
+fn microsofts() -> Result<(), String> {
+    Ok(())
 }
 
 /// A vendor library from the upscalers folders, loaded (kept for the

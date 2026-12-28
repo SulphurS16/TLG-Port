@@ -53,11 +53,44 @@ pub fn room(now: u32, own: f64, works: &[Work], limit: Option<f64>, most: u32) -
     }
 }
 
-/// The number as it is kept: soon fewer, more only after a while, so that it stays the same while the player looks about.
+/// Whether the pictures there are hold the engine up far more than they may, by the works alone: then there are fewer soon, however restless that is.
+fn far_too_many(now: u32, own: f64, works: &[Work]) -> bool {
+    let needs = works.iter().map(|w| w.of(now)).fold(own * 1.04, f64::max) / FULL;
+    now > 1 && needs > SLOWEST.max(own * 1.12) * 1.2
+}
+
+/// How long fewer pictures have to be right before there are fewer. At the edge, where the engine by itself makes nearly as many as the display takes, what it needs goes up and down by a tenth, and the
+/// number went with it, up and down several times a second at worst (2026-12-28, the fight in Condor Clash: five times in eight seconds, and one picture in forty came late by it). So where fewer didn't hold it takes
+/// twice as long each time until they are tried again, up to sixteen seconds, until a number has held for ten. (The idea is another port's, `More` in its `between.rs`, there for more of them.)
+#[derive(Default)]
+struct Fewer {
+    waits: Duration,
+    since: Option<Instant>,
+}
+impl Fewer {
+    fn after(&self) -> Duration {
+        self.waits.max(Duration::from_secs(1))
+    }
+    fn changes(&mut self, fewer: bool, now: Instant) {
+        if fewer {
+            self.since = Some(now);
+        } else if self.since.take().is_some_and(|t| now - t < Duration::from_secs(10)) {
+            self.waits = (self.after() * 2).min(Duration::from_secs(16));
+        }
+    }
+    fn holds(&mut self, now: Instant) {
+        if self.since.is_some_and(|t| now - t >= Duration::from_secs(10)) {
+            *self = Fewer::default();
+        }
+    }
+}
+
+/// The number as it is kept, so that it stays the same while the player looks about.
 #[derive(Default)]
 pub struct Room {
     number: u32,
     other: Option<Instant>,
+    fewer: Fewer,
     /// Milliseconds the engine takes for a frame by itself, and from one to the next.
     own: f64,
     frames: u32,
@@ -69,24 +102,31 @@ const FIRST: u32 = 20;
 impl Room {
     /// A frame is over: `gap` milliseconds after the one before, of which the engine was held back for `held`. Returns how many pictures the next one gets, and the least time to
     /// the one after.
-    pub fn frame(&mut self, gap: f64, held: f64, works: &[Work], limit: Option<f64>, most: u32) -> (u32, Duration) {
+    pub fn frame(&mut self, t: Instant, gap: f64, held: f64, works: &[Work], limit: Option<f64>, most: u32) -> (u32, Duration) {
         // (Something was loaded, or it stood still: counted anew.)
         if gap <= 0.0 || gap > 120.0 {
             (self.frames, self.own) = (0, 0.0);
             return (self.number.max(1), Duration::ZERO);
         }
         self.frames += 1;
+        // (A single long one hardly counts.)
         let now = (gap - held.min(gap)).max(0.5);
-        self.own = if self.own == 0.0 { now } else { self.own * 0.94 + now * 0.06 };
+        self.own = if self.own == 0.0 { now } else { self.own * 0.95 + now.min(self.own * 2.0) * 0.05 };
         let at = self.number.max(1);
         let (right, step) = room(at, self.own, works, limit, most);
         if self.frames < FIRST {
             return (at, Duration::ZERO);
         }
-        let t = Instant::now();
+        let wait = match right > at {
+            true => Duration::from_millis(400),
+            false if far_too_many(at, self.own, works) => Duration::from_millis(120),
+            false => self.fewer.after(),
+        };
         if right == at {
             self.other = None;
-        } else if self.other.get_or_insert(t).elapsed().as_millis() >= if right > at { 400 } else { 120 } {
+            self.fewer.holds(t);
+        } else if t.saturating_duration_since(*self.other.get_or_insert(t)) >= wait {
+            self.fewer.changes(right < at, t);
             (self.number, self.other) = (right, None);
         }
         // (Until the number changes, the step for the one there is.)
@@ -134,6 +174,38 @@ mod tests {
         // A limit out of reach: what there is room for, no more than the limit.
         let (n, step) = room(1, 9.0, &[CARD, RECORDED], Some(1000.0), 8);
         assert!(n == 3 && step > 12.6, "{n} {step}");
+    }
+
+    /// A game whose own frames need `own(i)` milliseconds, beside the card's `work`, for so many seconds: how often the number changed, and what it was at the end.
+    fn plays(seconds: f64, limit: Option<f64>, work: &[Work], own: &dyn Fn(usize) -> f64) -> (usize, u32) {
+        let mut r = Room::default();
+        let (from, mut at, mut n, mut step, mut changes, mut i) = (Instant::now(), 0.0, 1u32, 0.0f64, 0, 0);
+        while at < seconds * 1e3 {
+            let needs = work.iter().map(|w| w.of(n)).fold(own(i), f64::max);
+            let gap = needs.max(step).max(limit.map_or(0.0, |l| n as f64 * 1e3 / l));
+            at += gap;
+            let (m, s) = r.frame(from + Duration::from_secs_f64(at / 1e3), gap, gap - own(i), work, limit, 8);
+            changes += (m != n) as usize;
+            (n, step, i) = (m, s.as_secs_f64() * 1e3, i + 1);
+        }
+        (changes, n)
+    }
+
+    #[test]
+    fn at_the_edge_it_is_tried_less_and_less_often() {
+        // The engine needs now a little more, now a little less than the display's step, in waves of a second.
+        let wave = |i: usize| 5.75 + 0.75 * (i as f64 / 25.0).sin();
+        let work = [Work { once: 1.2, each: 1.6 }];
+        let (changes, _) = plays(60.0, Some(165.0), &work, &wave);
+        assert!(changes <= 12, "{changes}");
+        // Without a limit as well.
+        let card = |a: f64| [Work { once: 1.2, each: a }];
+        assert!(plays(60.0, None, &card(1.9), &wave).0 <= 12);
+        // Clearly slower or faster: at once, and for good.
+        assert_eq!(plays(20.0, Some(165.0), &work, &|_| 8.0), (1, 2));
+        assert_eq!(plays(20.0, Some(165.0), &work, &|i| if i < 200 { 8.0 } else { 4.0 }), (2, 1));
+        // A single long frame changes nothing.
+        assert_eq!(plays(20.0, Some(165.0), &work, &|i| if i % 300 == 200 { 60.0 } else { 4.0 }), (0, 1));
     }
 
     #[test]

@@ -104,6 +104,10 @@ pub struct Timed {
     pub begun: u64,
     pub over: u64,
 }
+/// First contents of things that went by themselves, and work beside the drawing: kinds of their own, timed only while somebody looks (`TIME_ALL`).
+pub const CONTENTS: u8 = 4;
+pub const BESIDE: u8 = 5;
+pub static TIME_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Told of each.
 pub static TIMED: std::sync::OnceLock<fn(&Timed)> = std::sync::OnceLock::new();
 /// One the card hasn't said the times of yet: the two questions, its submission, and what is known of it.
@@ -685,15 +689,37 @@ impl Device {
         if pending {
             let _drawing = self.running.lock();
             if let Some((s, buffers)) = self.take_uploads() {
-                let n = self.gpu.submit(vec![s], &[], None)?;
+                let n = self.timed(CONTENTS, vec![s], |c| self.gpu.submit(c, &[], None), || self.gpu.commands())?;
                 if buffers {
                     self.handed_over(n);
                 }
             }
         }
         let s = self.build_beside(t, !self.gpu.caps.beside)?;
-        let n = self.gpu.submit_beside(vec![s], self.uploaded.load(Acquire))?;
+        let n = self.timed(BESIDE, vec![s], |c| self.gpu.submit_beside(c, self.uploaded.load(Acquire)), || self.gpu.commands_beside())?;
         self.busy.lock().extend(t.chunks.iter().map(|&c| (n, c)));
+        Ok(n)
+    }
+
+    /// Hands recordings over, between two that note the card's time while somebody looks.
+    fn timed(&'static self, kind: u8, mut l: Vec<Submission>, send: impl FnOnce(Vec<Submission>) -> Result<u64, String>, make: impl Fn() -> Result<Commands, String>) -> Result<u64, String> {
+        let mut asked = None;
+        if TIME_ALL.load(Relaxed)
+            && let (Some(a), Some(b)) = (self.gpu.query(gpu::Query::Time), self.gpu.query(gpu::Query::Time))
+        {
+            let note = |q: u32| make().map(|mut c| {
+                c.note_time(q);
+                c.finish().apart()
+            });
+            l.insert(0, note(a)?);
+            l.push(note(b)?);
+            asked = Some((a, b));
+        }
+        let handed = std::time::Instant::now();
+        let n = send(l)?;
+        if let Some((a, b)) = asked {
+            self.times.lock().push_back(Asked(a, b, n, Timed { kind, frame: 0, lay: Default::default(), handed, begun: 0, over: 0 }));
+        }
         Ok(n)
     }
 
@@ -749,12 +775,14 @@ impl Device {
                 };
                 let x = self.gpu.answer(gpu::Query::Time, a).unwrap_or(y);
                 let ns = (y.saturating_sub(x) as f64 * self.gpu.caps.timestamps_ns) as u64;
-                self.stats.device_ns.fetch_add(ns, Relaxed);
                 if let Some(f) = TIMED.get() {
                     f(&Timed { begun: x, over: y, ..told });
                 }
-                mean(&self.stats.kinds[told.kind as usize % KINDS][0], ns);
-                self.stats.device_frames.fetch_add(1, Relaxed);
+                if (told.kind as usize) < KINDS {
+                    self.stats.device_ns.fetch_add(ns, Relaxed);
+                    mean(&self.stats.kinds[told.kind as usize][0], ns);
+                    self.stats.device_frames.fetch_add(1, Relaxed);
+                }
                 g.pop_front();
             }
         }
@@ -785,6 +813,14 @@ impl Device {
     /// Pipelines made so far, the time that took and the slowest since the last look, in nanoseconds.
     pub fn pipelines_made(&self) -> (u64, u64, u64) {
         (self.programs.made.load(Relaxed), self.programs.made_ns.load(Relaxed), self.programs.slowest_ns.swap(0, Relaxed))
+    }
+
+    /// Pipelines that came whole from the store, and those joined from parts, since the last look: how many, and milliseconds for one. (Whoever made them, helpers too.)
+    pub fn pipelines_by_way(&self) -> [(u64, f64); 2] {
+        self.programs.ways.each_ref().map(|w| {
+            let w = w.swap(0, Relaxed);
+            (w >> 40, (w & ((1 << 40) - 1)) as f64 / 1e3 / (w >> 40).max(1) as f64)
+        })
     }
 
     /// Of the blocks of frames' memory those on the card itself, and all.

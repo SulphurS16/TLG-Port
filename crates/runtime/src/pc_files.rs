@@ -596,15 +596,15 @@ impl Archive {
     }
 }
 
-/// All files of the archives that come with the start, in these folders, whose names end so: each name once, the first folder's and the update's (`trico_bootp`) before the game's own.
-pub fn all_of(folders: &[std::path::PathBuf], ending: &str) -> Vec<Vec<u8>> {
+/// All files of the archives that come with the start, in these folders, whose names end so, with them: each name once, the first folder's and the update's (`trico_bootp`) before the game's own.
+pub fn all_of(folders: &[std::path::PathBuf], ending: &str) -> Vec<(String, Vec<u8>)> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for name in ["trico_bootp.psarc", "trico_boot.psarc"] {
         for f in folders {
             let Some(a) = Archive::open(&f.join(name)) else { continue };
-            let mut l: Vec<usize> =
-                a.names().into_iter().map(|(n, i)| (n.trim_start_matches('/').to_ascii_lowercase(), i)).filter(|(n, _)| n.ends_with(ending) && seen.insert(n.clone())).map(|x| x.1).collect();
+            let mut l: Vec<(usize, String)> =
+                a.names().into_iter().map(|(n, i)| (i, n.trim_start_matches('/').to_ascii_lowercase())).filter(|(_, n)| n.ends_with(ending) && seen.insert(n.clone())).collect();
             l.sort_unstable();
             // (Tens of thousands of small ones: read by several threads, in their order in the file.)
             let next = std::sync::atomic::AtomicUsize::new(0);
@@ -616,7 +616,7 @@ pub fn all_of(folders: &[std::path::PathBuf], ending: &str) -> Vec<Vec<u8>> {
                         loop {
                             let from = next.fetch_add(64, Ordering::Relaxed);
                             let Some(some) = l.get(from..l.len().min(from + 64)).filter(|s| !s.is_empty()) else { break };
-                            mine.extend(some.iter().filter_map(|&i| Some((i, a.entry(i)?))));
+                            mine.extend(some.iter().filter_map(|(i, n)| Some((*i, n.clone(), a.entry(*i)?))));
                         }
                         found.lock().append(&mut mine);
                     });
@@ -624,7 +624,7 @@ pub fn all_of(folders: &[std::path::PathBuf], ending: &str) -> Vec<Vec<u8>> {
             });
             let mut found = found.into_inner();
             found.sort_by_key(|x| x.0);
-            out.extend(found.into_iter().map(|x| x.1));
+            out.extend(found.into_iter().map(|x| (x.1, x.2)));
         }
     }
     out

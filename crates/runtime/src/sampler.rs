@@ -93,6 +93,10 @@ fn module_range() -> (u64, u64) {
 }
 
 fn run(h: HANDLE, name: String) {
+    // (`TLG_SAMPLE_AFTER=<seconds>`: only from then on. While the game's program is being made ready its functions can't be followed yet, and that ended a run.)
+    if let Some(s) = std::env::var("TLG_SAMPLE_AFTER").ok().and_then(|v| v.parse().ok()) {
+        std::thread::sleep(std::time::Duration::from_secs_f64(s));
+    }
     crate::info!("sampler: profiling thread '{name}'");
     let (lo, hi) = module_range();
     let mut leaf: HashMap<u64, u64> = HashMap::new();
@@ -123,8 +127,13 @@ fn run(h: HANDLE, name: String) {
             SymInitializeW(GetCurrentProcess(), dir.as_ptr(), 1);
         }
     };
+    // (`TLG_SAMPLE_US`: how many microseconds from one look to the next, less than the usual thousand, for single frames. Each sampled thread costs a core then.)
+    let step = std::env::var("TLG_SAMPLE_US").ok().and_then(|v| v.parse::<u64>().ok()).filter(|n| *n < 1000).map(std::time::Duration::from_micros);
     loop {
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        match step {
+            Some(t) => _ = crate::thread::spin_until(t, || false),
+            None => std::thread::sleep(std::time::Duration::from_millis(1)),
+        }
         let mut frames = [0u64; DEPTH];
         let mut k = 0usize;
         unsafe {
@@ -141,8 +150,10 @@ fn run(h: HANDLE, name: String) {
                     frames[k] = rip;
                     k += 1;
                     let mut image = 0u64;
-                    let f = RtlLookupFunctionEntry(rip, &mut image, std::ptr::null_mut());
-                    if f.is_null() && k > 1 {
+                    // (What the game's code has there since 2026-12-27 is only for faults that pass through it, `exception::caught`: it says nothing about its frames.)
+                    let games = crate::mem::is_guest(rip, 1);
+                    let f = if games { std::ptr::null_mut() } else { RtlLookupFunctionEntry(rip, &mut image, std::ptr::null_mut()) };
+                    if f.is_null() && (k > 1 || games) {
                         // No unwind data past the leaf: guest code and the HLE
                         // entry trampolines keep an rbp frame chain.
                         let rbp = c.Rbp;

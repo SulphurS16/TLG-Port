@@ -174,9 +174,10 @@ pub unsafe fn from_handle<'a>(h: u64) -> Option<&'a Equeue> {
 
 //
 // Most of these polls are locks: whoever finds one taken adds a timer, waits for it, deletes it and tries again. (On the PS4 that is how a thread steps back; the lock itself is free
-// after a few microseconds.) So a thread that begins to poll tries again after a fraction of a microsecond, then after longer and longer pauses (`Poll`), without a timer or a call
-// of the system. After some 60 us it gives its core to whoever wants it before each further try (the lock's holder may have been pushed off its own); only what isn't there after
-// about a millisecond is waited for by the timer, 100 us at a time as the engine has it.
+// after a few microseconds.) So a thread that begins to poll tries again after a fraction of a microsecond, then every 1.3 us (`Poll`), without a timer or a call
+// of the system. After some 80 us it gives its core to whoever wants it before each further try (the lock's holder may have been pushed off its own); only what isn't there after
+// about a millisecond is waited for by the timer, 100 us at a time as the engine has it. (Until 2026-12-28 the pauses grew to 20 us. In turn within one run, in a place with much going on: 160.1
+// frames a second and 8.7 ms for the slowest hundredth of them that way, 162.6 and 8.0 this way.)
 
 /// A thread's polling: the timer it has asked for and not waited for yet, when its last poll ended, how many came right after another.
 #[derive(Clone, Copy)]
@@ -191,14 +192,17 @@ struct Poll {
 thread_local! {
     static POLL: std::cell::Cell<Poll> = const { std::cell::Cell::new(Poll { queue: 0, ident: 0, udata: 0, ns: 0, ended: 0, row: 0 }) };
 }
-/// Pauses of the processor before each try, one after another (some 40 ns each on this kind of processor).
-const PAUSES: [u32; 9] = [8, 16, 32, 64, 96, 128, 256, 384, 512];
-/// So many tries more, each after the core was offered to others and as many pauses as before the last of those.
+/// Pauses of the processor before each try (some 40 ns each on this kind of processor): twice as many before each of the first, then as many as this.
+const PAUSES: u32 = 32;
+/// So many such tries.
+const TRIES: usize = 60;
+/// So many tries more, each after the core was offered to others and as many pauses as this.
 const YIELDS: usize = 40;
+const LONG_PAUSE: u32 = 512;
 /// Ticks of the processor's clock within which a poll counts as the next try of the one before: some 5 us.
 const NEXT: u64 = 20_000;
-/// How many polls there were of each of these tries, of those that offered their core, and of those that went to the timer.
-pub static POLLS: [std::sync::atomic::AtomicU64; PAUSES.len() + 2] = [const { std::sync::atomic::AtomicU64::new(0) }; PAUSES.len() + 2];
+/// How many polls there were: first tries, further ones by tens, those that offered their core, and those that went to the timer.
+pub static POLLS: [std::sync::atomic::AtomicU64; TRIES / 10 + 3] = [const { std::sync::atomic::AtomicU64::new(0) }; TRIES / 10 + 3];
 
 /// Where the game waits by the timer, by the return address and the one above it (`tune hrt_fast 2`; told by the `cpu` command).
 pub static LONG: Mutex<std::collections::BTreeMap<Vec<u64>, u64>> = Mutex::new(std::collections::BTreeMap::new());
@@ -207,12 +211,12 @@ fn quick_polls() -> bool {
     crate::tune::get(crate::tune::HRT_FAST) != 0
 }
 #[cfg(target_arch = "x86_64")]
-fn ticks() -> u64 {
+pub fn ticks() -> u64 {
     // SAFETY: every x86-64 processor has it.
     unsafe { core::arch::x86_64::_rdtsc() }
 }
 #[cfg(not(target_arch = "x86_64"))]
-fn ticks() -> u64 {
+pub fn ticks() -> u64 {
     static T: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     T.get_or_init(Instant::now).elapsed().as_nanos() as u64 * 4
 }
@@ -220,18 +224,27 @@ fn ticks() -> u64 {
 fn try_again(p: &mut Poll) -> Option<u32> {
     let now = ticks();
     p.row = if now.wrapping_sub(p.ended) < NEXT { p.row + 1 } else { 0 };
-    let i = match p.row as usize {
-        i if i < PAUSES.len() => i,
-        i if i < PAUSES.len() + YIELDS => PAUSES.len(),
-        _ => PAUSES.len() + 1,
+    let row = p.row as usize;
+    let (i, pauses) = match row {
+        0 => (0, Some(PAUSES / 4)),
+        r if r < TRIES => (1 + r / 10, Some(if r == 1 { PAUSES / 2 } else { PAUSES })),
+        r if r < TRIES + YIELDS => (POLLS.len() - 2, Some(LONG_PAUSE)),
+        _ => (POLLS.len() - 1, None),
     };
     POLLS[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let row = p.row as usize;
-    if row >= PAUSES.len() && row < PAUSES.len() + YIELDS {
+    if row >= TRIES && pauses.is_some() {
         std::thread::yield_now();
-        return Some(PAUSES[PAUSES.len() - 1]);
     }
-    PAUSES.get(row).copied()
+    pauses
+}
+
+/// This thread rests for 100 us, by the same timer (`native::locks`).
+pub fn nap() {
+    thread_local!(static OWN: &'static Equeue = Box::leak(Box::new(Equeue { magic: EQ_MAGIC, name: "naps".into(), events: Mutex::new(Vec::new()), cv: Condvar::new() })));
+    let q = OWN.with(|q| *q);
+    add_timer(q, q as *const Equeue as u64, 1, 100_000, 0);
+    let mut told = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }];
+    q.wait(&mut told, None);
 }
 
 struct Timer {

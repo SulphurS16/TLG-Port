@@ -138,6 +138,7 @@ fn part(i: usize) {
 /// The engine begins its frame with compute work.
 pub fn begins() {
     part(0);
+    frame::TIME_ALL.store(spans::on(), Relaxed);
     // (A frame that was held back at its beginning kept this thread waiting: that isn't time the engine needs.)
     let held = latency::taken();
     if !held.is_zero() {
@@ -160,6 +161,24 @@ pub fn began(scene: u64) {
 /// How late a frame may be and still keep the limit's even steps (the next one then comes that much sooner).
 const LATE: Duration = Duration::from_millis(4);
 
+/// The time from frame to frame, smoothed, once another came `gap` after the one before. Single long ones hardly count: until 2026-12-28 three of 50 ms had the forty behind them shown as slowly, a third of
+/// a second behind the engine, which had long caught up.
+fn usual(each: Duration, gap: Duration) -> Duration {
+    const MOST: Duration = Duration::from_millis(50);
+    match each {
+        Duration::ZERO => gap.min(MOST),
+        _ => (each * 11 + gap.min(each * 3 / 2).min(MOST)) / 12,
+    }
+}
+/// When a frame's first picture is to be shown: in even steps from frame to frame (`planned`: an `each` after the one before), as far behind the engine as they need (`soonest`). At once later where that is too
+/// little, only bit by bit sooner where it is more, and never further behind than one frame.
+fn moment(planned: Option<Instant>, soonest: Instant, each: Duration) -> Instant {
+    match planned {
+        Some(t) if t > soonest => (t - (t - soonest).min(each / 14)).min(soonest + each),
+        _ => soonest,
+    }
+}
+
 impl Flow {
     /// The frame that is done now, at `now`, with so many pictures: when the engine may go on, when the first one is to be shown, and the time from one to the next.
     fn moments(&mut self, now: Instant, pictures: u32) -> (Instant, Instant, Duration) {
@@ -170,19 +189,14 @@ impl Flow {
             _ => now + step,
         });
         let gap = self.done.replace(now).map_or(Duration::ZERO, |t| now - t);
-        self.each = if gap > Duration::from_millis(100) || self.each.is_zero() { gap.min(Duration::from_millis(50)) } else { (self.each * 11 + gap) / 12 };
+        self.each = usual(self.each, gap);
         // (One by itself without a limit is shown as soon as it is done.)
         if pictures == 1 && pacing::limit().is_none() {
             self.show = None;
             return (gate, now, Duration::ZERO);
         }
-        // Even steps from frame to frame, as far behind the engine as they need: at once later where that is too little, only bit by bit sooner where it is more.
         let each = if self.each < step + step / 25 { step.max(self.each) } else { self.each };
-        let soonest = now + showing::lead();
-        let first = match self.show {
-            Some(t) if t > soonest => t - (t - soonest).min(each / 14),
-            _ => soonest,
-        };
+        let first = moment(self.show, now + showing::lead(), each);
         self.show = Some(first + each);
         (gate, first, each / pictures)
     }
@@ -222,7 +236,7 @@ impl Flow {
                 let made = Work { once: made.0 + made.1, each: or(RUNNING.load(Relaxed) as f64 / 1e6, 0.2) };
                 let recorded = Work { once: RECORDING.load(Relaxed) as f64 / 1e6 + or(between::recording(), 1.2), each: 0.0 };
                 let (gap, held) = (GAP.load(Relaxed) as f64 / 1e6, self.held.as_secs_f64() * 1e3);
-                self.room.get_or_insert_default().frame(gap, held, &[card, made, recorded], limit, between::MOST + 1)
+                self.room.get_or_insert_default().frame(Instant::now(), gap, held, &[card, made, recorded], limit, between::MOST + 1)
             }
             n => (n + 1, limit.map_or(Duration::ZERO, |l| Duration::from_secs_f64((n + 1) as f64 / l))),
         };
@@ -447,6 +461,50 @@ pub fn present(renderer: u64, scene: u64) {
     }
 }
 const BEGIN_FRAME: u64 = 0x1495480;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Frames that are done `gaps` milliseconds after each other, one picture each: how far behind the engine each is shown (ms), and how long after the one before.
+    fn shown(gaps: &[f64], step: f64) -> Vec<(f64, f64)> {
+        let ms = |x: f64| Duration::from_secs_f64(x / 1e3);
+        let mut now = Instant::now();
+        let (mut each, mut planned, mut last, mut l) = (Duration::ZERO, None, now, vec![]);
+        for g in gaps {
+            now += ms(*g);
+            each = usual(each, ms(*g));
+            let e = if each < ms(step) + ms(step) / 25 { ms(step).max(each) } else { each };
+            let first = moment(planned, now + ms(3.0), e);
+            planned = Some(first + e);
+            l.push(((first - now).as_secs_f64() * 1e3, first.saturating_duration_since(last).as_secs_f64() * 1e3));
+            last = first;
+        }
+        l
+    }
+
+    #[test]
+    fn a_few_long_frames_hold_none_up_behind_them() {
+        let mut gaps = vec![6.06; 100];
+        gaps.extend([49.0, 49.0, 49.0]);
+        gaps.extend([5.0; 60]);
+        let l = shown(&gaps, 6.06);
+        // Before: in even steps. Behind them: no more than one frame in line, and no longer apart than it takes.
+        assert!(l[20..100].iter().all(|x| (x.1 - 6.06).abs() < 0.5), "{:?}", &l[20..30]);
+        assert!(l[104..].iter().all(|x| x.0 < 16.0 && x.1 < 9.5), "{:?}", &l[100..130]);
+        // The same where the engine is slower for good: its pictures come as slowly after a while, evenly.
+        let mut gaps = vec![6.06; 100];
+        gaps.extend([12.0; 100]);
+        assert!(shown(&gaps, 6.06)[160..].iter().all(|x| (x.1 - 12.0).abs() < 1.0));
+    }
+
+    #[test]
+    fn uneven_frames_are_shown_evenly() {
+        let gaps: Vec<f64> = (0..400).map(|i| [6.0, 8.0, 5.0, 9.0][i % 4]).collect();
+        let l = shown(&gaps, 6.06);
+        assert!(l[100..].iter().all(|x| (x.1 - 7.0).abs() < 1.0), "{:?}", &l[100..120]);
+    }
+}
 
 /// In words: what a frame needs, and how many pictures it gets for that.
 pub fn status() -> String {

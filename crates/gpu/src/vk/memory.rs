@@ -15,6 +15,13 @@ const BLOCK: u64 = 128 << 20;
 /// The same in the PC's memory, where little is kept for long: what is on its way to the card, and what comes back from there. (With 128 MiB there as well 896 lay in the PC's memory for 241 in use, 128 of them for one small
 /// buffer that is read back; 2026-12-25.)
 const SMALL: u64 = 16 << 20;
+/// What is on its way to the card by itself, in blocks of this size: a picture of 4096 x 4096 with its levels takes 22 MiB. (Until 2026-12-28 each piece of more than 4 MiB had a block of its own, which the driver
+/// was asked for in the middle of play: 24 ms on the mean for one of 29 MiB.)
+const ON_ITS_WAY: u64 = 32 << 20;
+/// Those blocks keep to themselves, so that they are empty again as soon as what lay in them is over.
+const PASSING: u8 = 9;
+/// So many of them stay though nothing lies in them, and one of each other kind that comes and goes in play (`ahead`).
+const PASSING_READY: usize = 4;
 /// On a card with less than so much of its own memory large pieces lie alone and small ones in small blocks, each for pieces of about one size: images come and go with the player's way, in sizes from
 /// kilobytes to many megabytes, and in blocks of 128 MiB for all of them a third of what the card gave lay in holes (2.4 GB used, 3.3 taken). A large card has that to spare and is spared the calls into
 /// the driver. (The sizes are another port's, found there by trying them on what a run asked for.)
@@ -138,6 +145,10 @@ pub(crate) struct Allocator {
     /// When the driver last refused a block of the card's memory that is written directly: other programs use the same small part of it (214 MiB in all where the board doesn't
     /// open up the whole card). Not asked for again for a while: seen refused a hundred times in a run, once for each new piece.
     direct_refused: Mutex<Option<std::time::Instant>>,
+    /// Which kinds of blocks there have to be empty ones of (`ahead`): the memory type, plain data or images, the class. How many, and how large.
+    ready: Vec<((u32, bool, u8), usize, u64)>,
+    /// The thread that makes them, to be told when one is needed (`keep_ready`).
+    readies: std::sync::OnceLock<std::thread::Thread>,
     /// For tests: so much of the card's own memory and no more, as a smaller card has (`GPU_CARD_MB`); 0: as much as it gives.
     card_limit: u64,
     /// Blocks of the card's memory refused for that limit or the system's budget.
@@ -165,8 +176,10 @@ impl Allocator {
             gpu_log!(0, "what the system leaves of the card taken as {} MiB at most (GPU_BUDGET_MB){}", budget_pretended >> 20,
                 if budget.is_some() { "" } else { ", but the driver tells no budget" });
         }
-        Allocator { props, blocks: Mutex::new(Vec::new()), direct, addresses, used: Default::default(), direct_used: Default::default(), direct_refused: Default::default(), card_limit, refused: Default::default(), budget, budget_seen: Mutex::new(None),
-            budget_pretended, diary: Default::default() }
+        let mut a = Allocator { props, blocks: Mutex::new(Vec::new()), direct, addresses, used: Default::default(), direct_used: Default::default(), direct_refused: Default::default(), ready: Vec::new(), readies: Default::default(), card_limit, refused: Default::default(), budget, budget_seen: Mutex::new(None),
+            budget_pretended, diary: Default::default() };
+        a.ready = a.to_be_ready();
+        a
     }
 
     /// What lies or lay at one of the device's addresses.
@@ -230,6 +243,61 @@ impl Allocator {
         let heaps = &self.props.memory_heaps[..self.props.memory_heap_count as usize];
         let most = heaps.iter().filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL)).map(|h| h.size).max().unwrap_or(0);
         (if self.card_limit != 0 { most.min(self.card_limit) } else { most }) < SMALL_CARD
+    }
+
+    /// Blocks that are to be there before anybody needs them.
+    ///
+    /// The driver takes a few milliseconds for a block as a rule, and 50 to 285 now and then (this port's logs of 2026-12-27 and 28: 76 blocks of 128 MiB took 12 ms on the mean and 142 at the most), and whoever draws waited for that in
+    /// the middle of play. (After the owner's ports of another port, `READY`, and another port, `stock`.)
+    fn to_be_ready(&self) -> Vec<((u32, bool, u8), usize, u64)> {
+        let mut l = Vec::new();
+        let first = |k: Kind| self.types(k, u32::MAX).first().copied();
+        if let Some(ty) = first(Kind::Staging).filter(|t| !self.on_card(*t)) {
+            l.push(((ty, true, PASSING), PASSING_READY, ON_ITS_WAY));
+        }
+        if let Some(ty) = first(Kind::Device).filter(|t| self.on_card(*t)) {
+            if self.small_card() {
+                l.push(((ty, true, 0), 1, shares(true, false).0));
+                l.extend([(4u8, true), (2, false)].map(|(c, read)| ((ty, false, c), 1, shares(false, read).0)));
+            } else {
+                l.extend([true, false].map(|linear| ((ty, linear, 0), 1, BLOCK)));
+            }
+        }
+        l
+    }
+    /// How many empty blocks of a kind stay.
+    fn stay(&self, kind: (u32, bool, u8)) -> usize {
+        self.ready.iter().find(|r| r.0 == kind).map_or(1, |r| r.1)
+    }
+    /// Sees to it that they are there, on a thread of its own, which nobody waits for.
+    pub fn keep_ready(&self, dev: &ash::Device) -> ! {
+        let _ = self.readies.set(std::thread::current());
+        loop {
+            self.ahead(dev);
+            std::thread::park_timeout(std::time::Duration::from_secs(1));
+        }
+    }
+    /// One of them is in use now.
+    fn one_less(&self) {
+        if let Some(t) = self.readies.get() {
+            t.unpark();
+        }
+    }
+    /// Makes those that are missing, one after the other. Not of the card's memory where that is nearly full.
+    fn ahead(&self, dev: &ash::Device) {
+        let tight = self.card_budget().is_some_and(|(budget, used)| used > budget / 100 * 70);
+        for &(kind, n, bytes) in &self.ready {
+            let there = || self.blocks.lock().iter().flatten().filter(|b| (b.ty, b.linear, b.class) == kind && !b.whole && b.empty.is_some()).count();
+            if self.on_card(kind.0) && (tight || self.card_limit != 0 && self.blocks.lock().iter().flatten().filter(|b| self.on_card(b.ty)).map(|b| b.size).sum::<u64>() + bytes > self.card_limit / 100 * 80) {
+                continue;
+            }
+            while there() < n {
+                match self.block(dev, kind.0, kind.1, bytes) {
+                    Ok(Some((raw, ptr))) => _ = self.keep(Block { raw, size: bytes, ptr, ty: kind.0, linear: kind.1, class: kind.2, holes: vec![(0, bytes)], whole: false, empty: Some(Instant::now()) }),
+                    _ => return,
+                }
+            }
+        }
     }
 
     /// What the blocks hold, by memory type and kind.
@@ -314,7 +382,7 @@ impl Allocator {
     pub fn alloc(&self, dev: &ash::Device, req: vk::MemoryRequirements, kind: Kind, linear: bool, spill: bool, what: Thing) -> Result<Memory, String> {
         let types = self.types(kind, req.memory_type_bits);
         for &ty in &types {
-            if let Some(m) = self.alloc_from(dev, req, ty, linear, spill)? {
+            if let Some(m) = self.alloc_from(dev, req, ty, linear, spill, matches!(kind, Kind::Staging))? {
                 self.used.fetch_add(m.size, std::sync::atomic::Ordering::Relaxed);
                 self.diary.lock().there.insert((m.raw.as_raw(), m.offset), (m.size, what, Instant::now()));
                 return Ok(m);
@@ -323,10 +391,13 @@ impl Allocator {
         Err(format!("out of memory for {} bytes ({kind:?})", req.size))
     }
 
-    fn alloc_from(&self, dev: &ash::Device, req: vk::MemoryRequirements, ty: u32, linear: bool, spill: bool) -> Result<Option<Memory>, String> {
+    /// `passes`: it is on its way to the card, and soon gone again.
+    fn alloc_from(&self, dev: &ash::Device, req: vk::MemoryRequirements, ty: u32, linear: bool, spill: bool, passes: bool) -> Result<Option<Memory>, String> {
         let align = req.alignment.max(1);
         let size = req.size.next_multiple_of(align.min(4096));
-        let (block, from, class) = if !self.on_card(ty) {
+        let (block, from, class) = if !self.on_card(ty) && passes {
+            (ON_ITS_WAY, ON_ITS_WAY, PASSING)
+        } else if !self.on_card(ty) {
             (SMALL, SMALL / 4, 0)
         } else if self.small_card() {
             let (block, from) = shares(linear, spill);
@@ -362,7 +433,9 @@ impl Allocator {
             }
             if let Some((_, b, h, at)) = best {
                 let x = blocks[b].as_mut().unwrap();
-                x.empty = None;
+                if x.empty.take().is_some() {
+                    self.one_less();
+                }
                 let (o, n) = x.holes.remove(h);
                 let mut i = h;
                 if at > o {
@@ -376,8 +449,6 @@ impl Allocator {
             }
         }
         let t = self.props.memory_types[ty as usize];
-        let mappable = t.property_flags.contains(vk::MemoryPropertyFlags::HOST_VISIBLE);
-        let direct = mappable && t.property_flags.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL);
         let heap = self.props.memory_heaps[t.heap_index as usize].size;
         let bytes = if big { size } else { block.min(heap / 16).max(size) };
         let held = |blocks: &[Option<Block>]| blocks.iter().flatten().filter(|b| self.on_card(b.ty)).map(|b| b.size).sum::<u64>();
@@ -410,8 +481,18 @@ impl Allocator {
             }
             return Ok(None);
         }
+        let Some((raw, ptr)) = self.block(dev, ty, linear, bytes)? else { return Ok(None) };
+        let holes = if bytes > size { vec![(size, bytes - size)] } else { vec![] };
+        let i = self.keep(Block { raw, size: bytes, ptr, ty, linear, class, holes, whole: big, empty: None });
+        Ok(Some(Memory { raw, offset: 0, size, ptr, block: i as u32, card: self.on_card(ty) }))
+    }
+    /// Memory of the driver's, mapped for its whole life where it can be. None: refused.
+    fn block(&self, dev: &ash::Device, ty: u32, linear: bool, bytes: u64) -> Result<Option<(vk::DeviceMemory, *mut u8)>, String> {
+        let t = self.props.memory_types[ty as usize];
+        let mappable = t.property_flags.contains(vk::MemoryPropertyFlags::HOST_VISIBLE);
+        let direct = mappable && t.property_flags.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL);
         let t0 = std::time::Instant::now();
-        // SAFETY: a plain allocation, mapped for its whole life where it can be.
+        // SAFETY: a plain allocation.
         unsafe {
             let mut flags = vk::MemoryAllocateFlagsInfo::default().flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
             let mut info = vk::MemoryAllocateInfo::default().allocation_size(bytes).memory_type_index(ty);
@@ -430,7 +511,7 @@ impl Allocator {
             };
             let ptr = if mappable { err("map", dev.map_memory(raw, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()))? as *mut u8 } else { std::ptr::null_mut() };
             if t0.elapsed().as_micros() > 2000 {
-                gpu_log!(0, "a block of {} MiB (type {ty}) took {:.1} ms", bytes >> 20, t0.elapsed().as_secs_f64() * 1e3);
+                gpu_log!(0, "a block of {} MiB (type {ty}) took {:.1} ms, asked for by {}", bytes >> 20, t0.elapsed().as_secs_f64() * 1e3, std::thread::current().name().unwrap_or("a thread of the game's"));
             }
             if direct {
                 self.direct_used.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
@@ -446,20 +527,21 @@ impl Allocator {
                 }
                 g.blocks.push((raw.as_raw(), a, bytes, ty, linear, None));
             }
-            let holes = if bytes > size { vec![(size, bytes - size)] } else { vec![] };
-            let block = Block { raw, size: bytes, ptr, ty, linear, class, holes, whole: big, empty: None };
-            let mut blocks = self.blocks.lock();
-            let i = match blocks.iter().position(|b| b.is_none()) {
-                Some(i) => {
-                    blocks[i] = Some(block);
-                    i
-                }
-                None => {
-                    blocks.push(Some(block));
-                    blocks.len() - 1
-                }
-            };
-            Ok(Some(Memory { raw, offset: 0, size, ptr, block: i as u32, card: self.on_card(ty) }))
+            Ok(Some((raw, ptr)))
+        }
+    }
+    /// Its place among the blocks.
+    fn keep(&self, b: Block) -> usize {
+        let mut blocks = self.blocks.lock();
+        match blocks.iter().position(|b| b.is_none()) {
+            Some(i) => {
+                blocks[i] = Some(b);
+                i
+            }
+            None => {
+                blocks.push(Some(b));
+                blocks.len() - 1
+            }
         }
     }
 
@@ -506,7 +588,7 @@ impl Allocator {
                     let rest = if card && tight { std::time::Duration::ZERO } else { REST[if !card { 0 } else if direct { 2 } else { 1 }] };
                     x.empty.is_some_and(|t| t.elapsed() >= rest)
                 };
-                let spare = |x: &Block| !x.whole && blocks.iter().flatten().filter(|y| (y.ty, y.linear, y.class) == (x.ty, x.linear, x.class) && !y.whole && y.empty.is_some()).count() < 2;
+                let spare = |x: &Block| !x.whole && blocks.iter().flatten().filter(|y| (y.ty, y.linear, y.class) == (x.ty, x.linear, x.class) && !y.whole && y.empty.is_some()).count() <= self.stay((x.ty, x.linear, x.class));
                 let found = blocks.iter().position(|b| b.as_ref().is_some_and(|x| long(x) && !spare(x)));
                 found.and_then(|i| blocks[i].take())
             };
@@ -539,7 +621,11 @@ impl Allocator {
         if let Some(x) = self.diary.lock().blocks.iter_mut().rev().find(|x| x.0 == b.raw.as_raw() && x.5.is_none()) {
             x.5 = Some(Instant::now());
         }
+        let t0 = Instant::now();
         // SAFETY: nothing lies in it, and nobody finds it any more.
         unsafe { dev.free_memory(b.raw, None) };
+        if t0.elapsed().as_micros() > 2000 {
+            gpu_log!(0, "a block of {} MiB (type {}) given back in {:.1} ms", b.size >> 20, b.ty, t0.elapsed().as_secs_f64() * 1e3);
+        }
     }
 }

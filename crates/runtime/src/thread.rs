@@ -202,7 +202,10 @@ pub fn cpu_report() {
     if !long.is_empty() {
         crate::info!("long waits a second: {}", long.iter().take(12).map(|(at, n)| format!("{:x?} {:.0}", at, *n as f64 / secs)).collect::<Vec<_>>().join(", "));
     }
-    crate::info!("polls a second by their number in a row, the last by the timer: {}", polls.join(" "));
+    crate::info!("polls a second, first tries, further ones by tens, those that offered their core, those by the timer: {}", polls.join(" "));
+    let w = crate::native::locks::WAITS.each_ref().map(|w| w.swap(0, Ordering::Relaxed) as f64 / secs);
+    let hz = crate::hle::kernel::time::tsc_hz_or(4_000_000_000) as f64;
+    crate::info!("the engine's locks a second: {:.0} waited for, {:.1} us each, {:.0} times by the timer", w[0], w[1] / w[0].max(1.0) / hz * 1e6, w[2]);
     *last = Some((std::time::Instant::now(), now.into_iter().map(|(k, v)| (k, v.1)).collect()));
 }
 
@@ -292,6 +295,13 @@ pub fn side(name: &str) -> Option<cores::Side> {
 pub fn raise_priority() {
     use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
+}
+
+/// The calling host thread goes behind everything else on this PC, what it reads from the disk too.
+pub fn behind_all() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+    // SAFETY: this thread.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
 }
 
 /// Whether a guest thread of SceKernel priority `prio` (256 highest .. 767

@@ -355,6 +355,10 @@ impl Judge {
         Judge { size, grid, past: VecDeque::new(), open: Vec::new(), ids: 0, uneven: VecDeque::new(), eased: 1.0, cuts: VecDeque::new(), restless: vec![Restless::default(); (grid.0 * grid.1) as usize], seen: Seen::default() }
     }
 
+    /// Of the pictures it looks at.
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
     /// Events counted so far.
     pub fn ids(&self) -> u32 {
         self.ids

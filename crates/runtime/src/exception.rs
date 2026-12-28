@@ -721,7 +721,8 @@ pub fn fault(from: &str) -> Result<(), String> {
         "library" => FAULT.store(true, Ordering::SeqCst),
         "thread" => drop(std::thread::Builder::new().name("faulting".into()).spawn(fault_in_a_library)),
         "driver" => crate::native::DEAF.store(true, Ordering::SeqCst),
-        _ => return Err("fault library|thread|driver".into()),
+        "panic" => drop(std::thread::Builder::new().name("faulting".into()).spawn(|| panic!("a panic, as asked"))),
+        _ => return Err("fault library|thread|driver|panic".into()),
     }
     Ok(())
 }
@@ -740,6 +741,36 @@ fn fault_in_a_library() {
         let Some(f) = GetProcAddress(GetModuleHandleA(c"ntdll.dll".as_ptr() as *const u8), c"strlen".as_ptr() as *const u8) else { return };
         std::hint::black_box(std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "C" fn(usize) -> usize>(f)(std::hint::black_box(16)));
     }
+}
+
+/// The port has stopped itself over something that can't be (a panic): written down like any other fault, with the way to it, and the game ends as with one. Without this its words went to a console nobody sees,
+/// and the log just stopped. (After another port, 2026-12-27.)
+pub fn panicked(what: &std::panic::PanicHookInfo) {
+    use std::fmt::Write;
+    // SAFETY: plain calls about this thread and process.
+    unsafe {
+        let me = windows_sys::Win32::System::Threading::GetCurrentThreadId();
+        if IN_HANDLER.swap(true, Ordering::SeqCst) {
+            if REPORTER.load(Ordering::SeqCst) == me {
+                // (Within a report.)
+                windows_sys::Win32::System::Threading::TerminateProcess(windows_sys::Win32::System::Threading::GetCurrentProcess(), 0xBB0F);
+            }
+            crate::log::last_words(&format!("another thread stops as well: {what}"));
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+        REPORTER.store(me, Ordering::SeqCst);
+        let mut r = format!("FATAL the port stopped itself [{}]: {what}\n", crate::log::thread_name());
+        let mut l = [std::ptr::null_mut(); 48];
+        let n = windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace(1, l.len() as u32, l.as_mut_ptr(), std::ptr::null_mut());
+        for a in l[..n as usize].iter().map(|a| *a as u64) {
+            let _ = writeln!(r, "    {}", if in_guest(a) || a >= host_image().0 && a < host_image().1 { describe(a) } else { let (n, b) = module_at(a); format!("{n}+{:#x}", a.wrapping_sub(b)) });
+        }
+        crate::log::last_words(&r);
+        crate::crash_file(&r);
+    }
+    crate::fatal_exit(0xBB01, "the port stopped itself");
 }
 
 /// Writes down a fault that ends the game, and ends it.

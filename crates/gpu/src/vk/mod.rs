@@ -17,7 +17,7 @@ pub use anti_lag::Step as LagStep;
 pub use latency::{Latency, Mark, Sleep, Timing};
 pub use commands::{Barriers, Commands, Pass, Submission};
 pub use memory::{Census, MappedRange, Memory};
-pub use pieces::Keeper;
+pub use pieces::{Keeper, compiled_here};
 pub use pipeline::{MADE_BY, Module, Part, Pipeline, VERTEX_CONSTANTS, VERTEX_WORDS};
 pub use query::Query;
 pub use rays::{Build, Tree, TreeBuild, TreeSize, Triangles};
@@ -95,8 +95,10 @@ pub struct Gpu {
     pub(crate) fault: fault::Fault,
     /// Pipelines being compiled now, and what the driver crashed on (`guard_in`).
     pub(crate) guard: std::sync::OnceLock<crate::guard::Guard>,
-    /// Pipelines in pieces that can be kept, and who keeps them.
+    /// Pipelines in pieces that can be kept (None: the driver hands none out, each is kept in a cache of its own), and who keeps them; what they hold for: this device with this driver.
     pub(crate) pieces: Option<pieces::Pieces>,
+    pub(crate) apart: pieces::Apart,
+    pub(crate) holds_for: String,
     pub(crate) keeper: std::sync::OnceLock<Box<dyn Keeper>>,
     pub(crate) compiling: pieces::Compiling,
 }
@@ -695,10 +697,18 @@ impl Gpu {
             };
             gpu_log!(0, "{} ({}), {} MiB, {} MiB written directly", caps.name, caps.driver, caps.video_memory >> 20, caps.direct_memory >> 20);
             let yes = |b: bool| if b { "yes" } else { "no" };
+            // (In the words `GPU_WITHOUT` takes, so that a player's report can be tried here.)
+            let lacks: Vec<&str> = [
+                ("parts", caps.parts), ("pieces", pieces), ("dynamic", caps.dynamic_clamp), ("rays", caps.rays), ("reconverge", caps.reconverge), ("robust", caps.robust), ("beside", caps.beside), ("border", caps.custom_border), ("conditional", caps.conditional),
+                ("mirror_once", caps.mirror_once), ("present_id", caps.ids), ("present_wait", caps.present_wait), ("clocks", caps.clocks), ("reflex", caps.reflex), ("anti_lag", caps.anti_lag), ("dual_source", caps.dual_source), ("geometry", caps.geometry),
+                ("budget", caps.budget), ("reads of written images in any format", caps.storage_read_any), ("denormals flushed", caps.flush_denormals), ("infinities kept", caps.keep_nan),
+            ].iter().filter(|x| !x.1).map(|x| x.0).collect();
+            gpu_log!(0, "the card does without: {}", if lacks.is_empty() { "nothing".into() } else { lacks.join(", ") });
             gpu_log!(0, "numbered presents {}, waiting until shown {}, Reflex {}, Anti-Lag 2 {}, the device's clock {}", yes(caps.ids), yes(caps.present_wait), yes(caps.reflex), yes(caps.anti_lag), yes(caps.clocks));
             let update = if with("anti_lag") { Some(anti_lag::stand_in as anti_lag::Update) } else { instance.get_device_proc_addr(dev.handle(), c"vkAntiLagUpdateAMD".as_ptr()).map(|f| std::mem::transmute::<unsafe extern "system" fn(), anti_lag::Update>(f)) };
             let clocks = clock_name.map(|n| if n == khr::calibrated_timestamps::NAME { latency::Clocks::Khr(khr::calibrated_timestamps::Device::new(&instance, &dev)) } else { latency::Clocks::Ext(ash::ext::calibrated_timestamps::Device::new(&instance, &dev)) });
-            let pieces = if pieces { pieces::Pieces::new(&instance, dev.handle(), holds_for) } else { None };
+            let pieces = if pieces { pieces::Pieces::new(&instance, dev.handle()) } else { None };
+            gpu_log!(0, "pipelines are joined from parts {}, what the driver makes of programs is kept {}", yes(caps.parts), if pieces.is_some() { "in pieces" } else { "in caches, one for each" });
             let g: &'static Gpu = Box::leak(Box::new(Gpu {
                 waits: caps.present_wait.then(|| khr::present_wait::Device::new(&instance, &dev)),
                 latency: caps.reflex.then(|| ash::nv::low_latency2::Device::new(&instance, &dev)),
@@ -744,6 +754,8 @@ impl Gpu {
                 fault,
                 guard: Default::default(),
                 pieces,
+                apart: Default::default(),
+                holds_for,
                 keeper: Default::default(),
                 compiling: Default::default(),
             }));
@@ -886,6 +898,14 @@ impl Gpu {
     pub fn collect(&self) {
         *self.clean.0.lock() = true;
         self.clean.1.notify_one();
+    }
+
+    /// Has some of the card's memory and of the PC's ready from now on, for whoever needs more in the middle of play (`memory`).
+    pub fn keep_memory_ready(&'static self) {
+        let run = move || self.memory.keep_ready(&self.dev);
+        if let Err(e) = std::thread::Builder::new().name("keeps memory".into()).spawn(run) {
+            gpu_log!(1, "no memory is kept ready: {e}");
+        }
     }
 
     /// The cleaner, a thread of its own: both freeing things and making a recording ready to be used again can take longer than

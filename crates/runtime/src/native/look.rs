@@ -229,6 +229,10 @@ pub fn report(c: Counts, steps: (usize, usize, usize, usize)) {
                 s.joined[1].swap(0, Relaxed) as f64 / n,
             ),
         );
+        let [whole, joined] = d.pipelines_by_way();
+        if whole.0 + joined.0 != 0 {
+            log(0, &format!("pipelines: {} whole from the store in {:.2} ms each, {} joined from parts in {:.2}", whole.0, whole.1, joined.0, joined.1));
+        }
         log(0, &super::newborn::told());
         log(0, &super::spare::told());
         log(0, &things::LATE_CONTENTS.lock().told());

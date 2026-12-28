@@ -199,6 +199,11 @@ pub fn presented(n: u64, way: Way) {
         s.run.add(interval, t);
         let since = ms(way.recorded.saturating_duration_since(recorded));
         if interval > hitch_ms() {
+            // (Tests with `TLG_SAMPLE`: what those threads were at meanwhile. The engine's part of it lies a little before.)
+            crate::spans::stood(interval as f64);
+            if crate::sampler::active() {
+                crate::sampler::spike(way.recorded - Duration::from_secs_f32(since / 1e3), way.recorded, format!("frame {n}"));
+            }
             crate::info!(
                 "hitch: {interval:.1} ms before frame {n} at {t:.1} s (phase {}, {} frames since the last one shown): recorded {since:.1} ms after the one before, commands made in {:.1} ms, held {:.1} ms, shown in {:.1} ms; the game's own frame {} ms",
                 s.phase.name,

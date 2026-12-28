@@ -71,9 +71,11 @@ pub fn move_saves(_old: &str, new: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Waits (up to `limit`) for a save-data memory write in progress.
+/// Waits (up to `limit`) until what the game gave to be kept is on the disk.
 pub fn wait_writes(limit: std::time::Duration) {
-    drop(SDMEM.try_lock_for(limit));
+    let end = std::time::Instant::now() + limit;
+    let mut w = WAITING.0.lock();
+    while w.anything() && !WAITING.1.wait_until(&mut w, end).timed_out() {}
 }
 
 /// Where locally recorded trophy unlocks of the running title live.
@@ -162,7 +164,7 @@ fn memory_file(user: i32) -> PathBuf {
 
 // ---------------------------------------------------------------------------
 // Save-data memory, version 2 (SDK 4: Setup/Get/Set SaveDataMemory2, Sync).
-// The image lives in RAM; every Set2 and Sync replaces `memory.dat` atomically
+// The image lives in RAM; every Set2 replaces `memory.dat` atomically
 // (temporary file, flushed, renamed over the old one, which is kept as
 // `memory.dat.bak`), so a crash never leaves a half-written save.
 
@@ -172,6 +174,107 @@ struct SdMemory {
 }
 
 static SDMEM: Mutex<Option<SdMemory>> = Mutex::new(None);
+
+/// What the game gave to be kept, on its way to the disk: the newest of each kind, with whose it is.
+///
+/// A thread of its own writes it. The game saves at every checkpoint, three times in a row from a job its frame waits for, and each time is up to six files flushed to the disk: 10 ms on a fast one, and a frame of 26 to 39 ms at
+/// each checkpoint there (until 2026-12-28, found by going through whole levels; on a hard disk far more). Nothing is lost by it: the program waits for this thread before it ends (`wait_writes`).
+#[derive(Default)]
+struct Waiting {
+    image: Option<(i32, Vec<u8>)>,
+    param: Option<(i32, Vec<u8>)>,
+    icon: Option<(i32, Vec<u8>)>,
+    /// Whole files of the port's (`keep_file`).
+    files: Vec<(PathBuf, Vec<u8>)>,
+    /// The thread is there; it writes now; it couldn't, which the game hears with its next save.
+    there: bool,
+    at_it: bool,
+    failed: bool,
+}
+impl Waiting {
+    fn anything(&self) -> bool {
+        self.at_it || self.any()
+    }
+    fn any(&self) -> bool {
+        self.image.is_some() || self.param.is_some() || self.icon.is_some() || !self.files.is_empty()
+    }
+}
+static WAITING: (Mutex<Waiting>, parking_lot::Condvar) = (Mutex::new(Waiting { image: None, param: None, icon: None, files: Vec::new(), there: false, at_it: false, failed: false }), parking_lot::Condvar::new());
+
+/// Has these written. False: what came before couldn't be.
+fn keep(user: i32, image: Option<Vec<u8>>, param: Option<Vec<u8>>, icon: Option<Vec<u8>>) -> bool {
+    let mut w = WAITING.0.lock();
+    let w_ = &mut *w;
+    for (to, new) in [(&mut w_.image, image), (&mut w_.param, param), (&mut w_.icon, icon)] {
+        if let Some(new) = new {
+            *to = Some((user, new));
+        }
+    }
+    begin(w)
+}
+/// Has a file written whole, in the place of what it was, without the caller waiting for the disk. (Who reads it waits for that first: `wait_writes`.)
+pub fn keep_file(file: PathBuf, contents: Vec<u8>) {
+    let mut w = WAITING.0.lock();
+    w.files.retain(|f| f.0 != file);
+    w.files.push((file, contents));
+    begin(w);
+}
+fn begin(mut w: parking_lot::MutexGuard<'static, Waiting>) -> bool {
+    if !w.there {
+        // (Without a thread it is written here, as ever.)
+        w.there = std::thread::Builder::new().name("keeps saves".into()).spawn(writes).is_ok();
+        if !w.there {
+            drop(w);
+            write_what_waits();
+            return !std::mem::take(&mut WAITING.0.lock().failed);
+        }
+    }
+    WAITING.1.notify_all();
+    !std::mem::take(&mut w.failed)
+}
+fn writes() {
+    crate::log::set_thread_name("keeps saves");
+    loop {
+        {
+            let mut w = WAITING.0.lock();
+            while !w.any() {
+                WAITING.1.wait(&mut w);
+            }
+        }
+        write_what_waits();
+    }
+}
+fn write_what_waits() {
+    let (image, param, icon, whole) = {
+        let mut w = WAITING.0.lock();
+        w.at_it = true;
+        (w.image.take(), w.param.take(), w.icon.take(), std::mem::take(&mut w.files))
+    };
+    let mut failed = false;
+    if let Some((user, d)) = image {
+        match sdmem_store(user, &d) {
+            Ok(()) => crate::info!("save-data memory: {:#x} bytes written", d.len()),
+            Err(e) => {
+                crate::error!("save-data memory: writing {} failed: {e}", memory_file(user).display());
+                failed = true;
+            }
+        }
+    }
+    for (x, name) in [(param, "param.bin"), (icon, "icon0.png")] {
+        if let Some((user, d)) = x {
+            let _ = files::replace(&sdmem_dir(user).join("sce_sys").join(name), &d);
+        }
+    }
+    for (file, d) in whole {
+        if let Err(e) = files::replace(&file, &d) {
+            crate::error!("{} can't be written: {e}", file.display());
+        }
+    }
+    let mut w = WAITING.0.lock();
+    w.at_it = false;
+    w.failed |= failed;
+    WAITING.1.notify_all();
+}
 
 fn sdmem_dir(user: i32) -> PathBuf {
     user_root(user, std::ptr::null()).join("sdmemory")
@@ -233,21 +336,24 @@ unsafe fn sdmem_data(p: *const u8) -> (*mut u8, usize, u64) {
 }
 
 /// SceSaveDataIcon {buf*, bufSize, dataSize}: stores the icon's data.
-unsafe fn store_icon(dir: &std::path::Path, icon: *const u64) {
+unsafe fn icon_of(icon: *const u64) -> Option<Vec<u8>> {
     unsafe {
-        let (buf, size) = (*icon as *const u8, *icon.add(2) as usize);
-        if !buf.is_null() && size > 0 {
-            let _ = files::replace(&dir.join("sce_sys").join("icon0.png"), std::slice::from_raw_parts(buf, size));
+        if icon.is_null() {
+            return None;
         }
+        let (buf, size) = (*icon as *const u8, *icon.add(2) as usize);
+        (!buf.is_null() && size > 0).then(|| std::slice::from_raw_parts(buf, size).to_vec())
     }
 }
 
-unsafe fn store_param(dir: &std::path::Path, param: *const SaveParam) {
+unsafe fn param_of(param: *const SaveParam) -> Option<Vec<u8>> {
     unsafe {
+        if param.is_null() {
+            return None;
+        }
         let mut p: SaveParam = std::ptr::read_unaligned(param);
         p.mtime = (crate::hle::libs::rtc::now_tick() / 1_000_000) as i64 - 62_135_596_800;
-        let bytes = std::slice::from_raw_parts(&p as *const _ as *const u8, std::mem::size_of::<SaveParam>());
-        let _ = files::replace(&dir.join("sce_sys").join("param.bin"), bytes);
+        Some(std::slice::from_raw_parts(&p as *const _ as *const u8, std::mem::size_of::<SaveParam>()).to_vec())
     }
 }
 
@@ -520,7 +626,6 @@ sysv! {
         let mut data = existing.unwrap_or_default();
         let grow = data.len() < size;
         if grow { data.resize(size, 0); }
-        let dir = sdmem_dir(user);
         if existed == 0 || grow {
             if let Err(e) = sdmem_store(user, &data) {
                 crate::error!("save-data memory: writing {} failed: {e}", memory_file(user).display());
@@ -528,8 +633,7 @@ sysv! {
             }
         }
         if existed == 0 {
-            if option & 1 != 0 && !init_param.is_null() { store_param(&dir, init_param); }
-            if !init_icon.is_null() { store_icon(&dir, init_icon); }
+            keep(user, None, param_of(init_param).filter(|_| option & 1 != 0), icon_of(init_icon));
         }
         crate::info!("sceSaveDataSetupSaveDataMemory2 user {user} option {option:#x} size {size:#x} icon {icon_size:#x} existed {existed:#x} ({})", memory_file(user).display());
         *SDMEM.lock() = Some(SdMemory { user, data });
@@ -551,6 +655,7 @@ sysv! {
             std::ptr::copy_nonoverlapping(m.data.as_ptr().add(off as usize), buf, n);
         }
         let dir = sdmem_dir(user);
+        if !param.is_null() || !icon.is_null() { wait_writes(std::time::Duration::from_secs(2)); }
         if !param.is_null() { std::ptr::write_unaligned(param, read_save_param(&dir)); }
         if !icon.is_null() {
             let (buf, cap) = (*icon as *mut u8, *icon.add(1) as usize);
@@ -570,32 +675,22 @@ sysv! {
         let icon = *(set.add(24) as *const u64) as *const u64;
         let mut g = SDMEM.lock();
         let Some(m) = g.as_mut().filter(|m| m.user == user) else { return ERR_NOT_FOUND };
+        let mut image = None;
         if !data.is_null() {
             let (buf, n, off) = sdmem_data(data);
             if buf.is_null() || off as usize + n > m.data.len() { return ERR_PARAMETER; }
             std::ptr::copy_nonoverlapping(buf, m.data.as_mut_ptr().add(off as usize), n);
-            if let Err(e) = sdmem_store(user, &m.data) {
-                crate::error!("save-data memory: writing {} failed: {e}", memory_file(user).display());
-                return ERR_INTERNAL;
-            }
-            crate::info!("save-data memory: {n:#x} bytes at {off:#x} written");
+            image = Some(m.data.clone());
         }
-        let dir = sdmem_dir(user);
-        if !param.is_null() { store_param(&dir, param); }
-        if !icon.is_null() { store_icon(&dir, icon); }
-        0
+        if keep(user, image, param_of(param), icon_of(icon)) { 0 } else { ERR_INTERNAL }
     }
-    /// SceSaveDataMemorySync {user i32, reserved}: the image is already on disk
-    /// after every Set2; this rewrites it (atomically) to be sure.
+    /// SceSaveDataMemorySync {user i32, reserved}: the image goes to the disk
+    /// with every Set2; nothing is left to do but to say how that went.
     fn sceSaveDataSyncSaveDataMemory(sync: *const u8) -> i32 {
         if sync.is_null() { return ERR_PARAMETER; }
         let user = *(sync as *const i32);
-        let g = SDMEM.lock();
-        let Some(m) = g.as_ref().filter(|m| m.user == user) else { return ERR_NOT_FOUND };
-        match sdmem_store(user, &m.data) {
-            Ok(()) => 0,
-            Err(e) => { crate::error!("save-data memory sync failed: {e}"); ERR_INTERNAL }
-        }
+        if SDMEM.lock().as_ref().is_none_or(|m| m.user != user) { return ERR_NOT_FOUND; }
+        if keep(user, None, None, None) { 0 } else { ERR_INTERNAL }
     }
 }
 

@@ -194,6 +194,8 @@ fn window(own: &Path, updated: bool, plays: bool) -> Result<(), String> {
     k = k.min(most.0 as f32 * 0.95 / SIZE.0).min(most.1 as f32 * 0.88 / SIZE.1).max(0.7);
     w.resize((SIZE.0 * k) as u32, (SIZE.1 * k) as u32);
     w.at_least((SIZE.0 * k) as u32, (SIZE.1 * k) as u32);
+    // (Windows takes the sizes it needs from the program itself; elsewhere a window has the picture it is given.)
+    #[cfg(not(windows))]
     if let Some((px, a, b)) = icon::picture() {
         w.icon(&px, a, b);
     }

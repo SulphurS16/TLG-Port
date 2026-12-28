@@ -237,6 +237,8 @@ impl PipelineKey {
 
 enum Job {
     Program(Arc<Program>),
+    /// A vertex program's part of pipelines in another form than the usual (`make_front`), only to be kept.
+    Front(&'static Arc<Program>, u8),
     Pipeline(&'static Kept),
     Better(&'static Kept),
     /// Only to be kept (`Device::prepare_pair`).
@@ -281,6 +283,8 @@ pub(crate) struct Programs {
     store: OnceLock<(Arc<Store>, u64)>,
     pub made: AtomicU64,
     pub made_ns: AtomicU64,
+    /// Those that came whole from the store, and those joined from parts: how many (from bit 40 on), and the microseconds that took.
+    pub ways: [AtomicU64; 2],
     pub slowest_ns: AtomicU64,
 }
 
@@ -306,6 +310,7 @@ impl Programs {
             store: OnceLock::new(),
             made: AtomicU64::new(0),
             made_ns: AtomicU64::new(0),
+            ways: Default::default(),
             slowest_ns: AtomicU64::new(0),
         }
     }
@@ -328,13 +333,12 @@ impl Device {
         let options = format!("{:?}", self.options());
         let mark = [shaders::TRANSLATOR, gpu::MADE_BY, &options].iter().fold(BEGIN, |h, s| sum(h, s.as_bytes()));
         match Store::open(self.gpu, folder, mark) {
-            Ok(Some(s)) => {
+            Ok(s) => {
                 let s = Arc::new(s);
                 log(0, &format!("{} pipelines and parts of them are kept from earlier runs, {} MiB (translator {mark:016x})", s.count(), s.bytes() >> 20));
                 self.gpu.keep_with(Box::new(Shared(s.clone())));
                 self.programs.store.set((s, mark)).is_ok()
             }
-            Ok(None) => false,
             Err(e) => {
                 log(1, &format!("what the driver makes can't be kept: {e}"));
                 false
@@ -348,14 +352,14 @@ impl Device {
             log(0, &format!("programs: {}", what()));
         }
     }
-    /// Programs so far of which nothing lies in the store.
+    /// Programs so far of which nothing lies in the store. (Where pipelines aren't joined from parts only those that compute are kept by themselves.)
     pub fn unkept(&self) -> Vec<String> {
         let kind = |p: &Program| match p.stage {
             Stage::Compute => COMPUTE,
             Stage::Pixel => PIXEL,
             _ => FRONT,
         };
-        self.all_programs().iter().filter(|p| !self.kept(p.id, kind(p)).is_some_and(|(s, name)| s.has_key(&name))).map(|p| format!("{}{}", p.name, if p.usable() { "" } else { " (not usable)" })).collect()
+        self.all_programs().iter().filter(|p| self.gpu.caps.parts || p.stage == Stage::Compute).filter(|p| !self.kept(p.id, kind(p)).is_some_and(|(s, name)| s.has_key(&name))).map(|p| format!("{}{}", p.name, if p.usable() { "" } else { " (not usable)" })).collect()
     }
     /// All of them are being made ahead: nothing about that is worth a word.
     pub fn prepares(&self) {
@@ -369,6 +373,10 @@ impl Device {
     fn kept(&self, id: u64, kind: u8) -> Option<(&Arc<Store>, Vec<u8>)> {
         self.programs.store.get().map(|(s, mark)| (s, [&mark.to_le_bytes()[..], &id.to_le_bytes(), &[kind]].concat()))
     }
+    /// The program of that number, with the form it is in, for the log.
+    fn named(&self, id: u64) -> String {
+        self.all_programs().iter().find(|p| p.id == id).map_or("not yet known".into(), |p| format!("{} {:?}", p.name, p.options))
+    }
     /// Something the driver makes: from the store by its name (`known`, with the driver's key), or made and then named there.
     fn made<T>(&self, id: u64, kind: u8, known: impl FnOnce(&[u8]) -> Option<T>, make: impl FnOnce() -> Result<T, String>, key: impl FnOnce(&T) -> Option<Vec<u8>>) -> Result<T, String> {
         let kept = self.kept(id, kind);
@@ -377,18 +385,27 @@ impl Device {
         let lay = there.is_some();
         if let Some(x) = there.and_then(|k| known(&k)) {
             if t.elapsed() > Duration::from_millis(20) {
-                Self::told(|| format!("one of kind {kind} came from the store in {:.1} ms ({id:016x})", t.elapsed().as_secs_f64() * 1e3));
+                Self::told(|| format!("one of kind {kind} came from the store in {:.1} ms ({id:016x}, {})", t.elapsed().as_secs_f64() * 1e3, self.named(id)));
             }
             return Ok(x);
         }
+        // (Where the driver hands nothing out, what is kept is found on this way too, from the program itself.)
+        let before = gpu::compiled_here();
         let x = make()?;
-        if kept.is_some() && !self.programs.prepares.load(Relaxed) {
-            Self::told(|| format!("one of kind {kind} was made anew in {:.1} ms, {} ({id:016x})", t.elapsed().as_secs_f64() * 1e3, if lay { "the driver didn't take what was kept" } else { "it wasn't in the store" }));
+        let anew = gpu::compiled_here() != before;
+        if kept.is_some() && anew && !self.programs.prepares.load(Relaxed) {
+            Self::told(|| format!("one of kind {kind} was made anew in {:.1} ms, {} ({id:016x}, {})", t.elapsed().as_secs_f64() * 1e3, if lay { "the driver didn't take what was kept" } else { "it wasn't in the store" }, self.named(id)));
         }
-        if let (Some((s, name)), Some(k)) = (kept, key(&x)) {
+        if let (Some((s, name)), Some(k)) = (kept, key(&x).filter(|_| anew || !lay)) {
             s.keep_key(&name, &k);
         }
         Ok(x)
+    }
+    /// Reads the store through once (`Store::read_through`).
+    pub fn read_store(&self) {
+        if let Some((s, _)) = self.programs.store.get() {
+            s.read_through();
+        }
     }
 
     /// What was used so far beyond what programs' files say: lines `f <file's sum> <read> <written> <unfed> <many>` for each program in each of its forms, in the order they were met, then
@@ -433,6 +450,19 @@ impl Device {
         g.later.push_back(Job::Whole(Box::new(Kept { now: AtomicPtr::new(std::ptr::null_mut()), refused: AtomicBool::new(false), making: Mutex::new(()), key, vertex, pixel })));
         drop(g);
         self.programs.wake.notify_one();
+        true
+    }
+
+    /// The same for a vertex program by itself, for pipelines that clamp depth where that can't be said while recording (`Caps::dynamic_clamp`).
+    pub fn prepare_clamped(&self, vertex: &'static Arc<Program>) {
+        self.programs.asked.fetch_add(1, Relaxed);
+        self.programs.jobs.lock().later.push_back(Job::Front(vertex, 2));
+        self.programs.wake.notify_one();
+    }
+    /// Has the pipeline of two programs ready before anything is drawn with it, behind all that is needed now. (As `prepare_pair`, for this run.)
+    pub fn make_ready(&self, vertex: &'static Arc<Program>, pixel: Option<&'static Arc<Program>>, rest: &str) -> bool {
+        let Some(k) = PipelineKey::read([vertex.serial, pixel.map_or(0, |p| p.serial)], rest) else { return false };
+        self.pipeline_for(k, vertex, pixel, true);
         true
     }
 
@@ -497,7 +527,7 @@ impl Device {
                 self.programs.asked.fetch_add(1, Relaxed);
                 g.first.push_back(j)
             }
-            Job::Better(_) | Job::Whole(_) => g.later.push_back(j),
+            Job::Better(_) | Job::Whole(_) | Job::Front(..) => g.later.push_back(j),
         }
         drop(g);
         self.programs.wake.notify_one();
@@ -546,6 +576,12 @@ impl Device {
                 }
                 Job::Pipeline(k) => {
                     self.ready(k);
+                }
+                Job::Front(x, flags) => {
+                    if x.usable() && self.gpu.caps.parts {
+                        self.make_front(x, flags);
+                    }
+                    p.done.fetch_add(1, Relaxed);
                 }
                 Job::Whole(k) => {
                     if k.vertex.usable() && k.pixel.is_none_or(|p| p.usable()) {
@@ -688,6 +724,10 @@ impl Device {
 
     /// The pipeline of a key, on its way: a helper makes it from now on.
     pub(crate) fn pipeline(&self, k: PipelineKey, vertex: &'static Arc<Program>, pixel: Option<&'static Arc<Program>>) -> &'static Kept {
+        self.pipeline_for(k, vertex, pixel, false)
+    }
+    /// `ahead`: nothing is drawn with it yet.
+    fn pipeline_for(&self, k: PipelineKey, vertex: &'static Arc<Program>, pixel: Option<&'static Arc<Program>>, ahead: bool) -> &'static Kept {
         if let Some(x) = self.programs.pipelines.read().get(&k) {
             return x;
         }
@@ -698,7 +738,12 @@ impl Device {
         let x: &'static Kept = Box::leak(Box::new(Kept { now: AtomicPtr::new(std::ptr::null_mut()), refused: AtomicBool::new(false), making: Mutex::new(()), key: k.clone(), vertex, pixel }));
         g.insert(k, x);
         drop(g);
-        self.ask(Job::Pipeline(x));
+        if ahead {
+            self.programs.jobs.lock().later.push_back(Job::Pipeline(x));
+            self.programs.wake.notify_one();
+        } else {
+            self.ask(Job::Pipeline(x));
+        }
         x
     }
 
@@ -721,6 +766,7 @@ impl Device {
         match whole.map_or_else(|| self.join(k, false), Ok) {
             Ok(p) => {
                 let ns = t.elapsed().as_nanos() as u64;
+                self.programs.ways[!best as usize].fetch_add(1 << 40 | (ns / 1000).min((1 << 30) - 1), Relaxed);
                 self.waited(t, || format!("{} + {}{}", k.vertex.name, k.pixel.map_or("nothing", |p| &p.name), if best { ", whole from the store" } else { "" }));
                 self.programs.made.fetch_add(1, Relaxed);
                 self.programs.made_ns.fetch_add(ns, Relaxed);

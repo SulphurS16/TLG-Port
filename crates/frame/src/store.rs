@@ -72,10 +72,9 @@ fn place(l: &[u8]) -> Option<(Vec<u8>, Place)> {
     (n > 0 && n < 40 && sum(&l[..64]) == w(64)).then(|| (l[1..1 + n].to_vec(), Place { at: w(40), size: w(48), sum: w(56) }))
 }
 impl Store {
-    /// `folder`: where all cards' folders lie. `mark`: of the translator, as the names of what it made begin. None: the driver gives nothing to keep.
-    pub fn open(g: &Gpu, folder: &Path, mark: u64) -> Result<Option<Store>, String> {
-        let Some(name) = g.pieces_hold_for() else { return Ok(None) };
-        let here = folder.join(format!("{name}-{FORM}"));
+    /// `folder`: where all cards' folders lie. `mark`: of the translator, as the names of what it made begin.
+    pub fn open(g: &Gpu, folder: &Path, mark: u64) -> Result<Store, String> {
+        let here = folder.join(format!("{}-{FORM}", g.pieces_hold_for()));
         std::fs::create_dir_all(&here).map_err(|e| format!("{}: {e}", here.display()))?;
         // (Its time says when it was used last.)
         let _ = std::fs::write(here.join("used"), []);
@@ -90,9 +89,16 @@ impl Store {
         }
         let s = Self::open_in(&here)?;
         if s.writing.lock().end < LARGE {
-            return Ok(Some(s));
+            return Ok(s);
         }
-        s.swept(&here, mark).map(Some)
+        s.swept(&here, mark)
+    }
+    /// Reads all of it once, so that the system has it at hand: what is needed in the middle of a frame then doesn't wait for the disk. (Whoever calls lets everybody else read first.)
+    pub fn read_through(&self) {
+        let (mut b, mut at) = (vec![0u8; 1 << 20], 0);
+        while let Ok(n @ 1..) = read_at(&self.data[0], &mut b, at) {
+            at += n as u64;
+        }
     }
     fn open_in(here: &Path) -> Result<Store, String> {
         let (data, places) = (here.join("programs.bin"), here.join("programs.places"));

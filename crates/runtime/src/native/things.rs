@@ -873,6 +873,10 @@ fn program(o: Obj) -> Result<Coded, String> {
     let told = super::told::blocks(file);
     let numbers = super::told::numbers(&told);
     let program = d.program(&format!("{stage}_{sum:016x}"), file, shaders::Options { numbers, ..d.options() });
+    if !program.usable() {
+        return Err(format!("{} can't be had", program.name));
+    }
+    super::prepare::loaded(sum, program);
     let part = super::between::Part::of(file, stage == "vs");
     let blocks = program.shader().constants.iter().map(|c| (told.iter().find(|t| t.0 == c.slot).map(|t| t.1), part.knows.iter().find(|k| k.0 == c.slot).map(|k| k.1))).collect();
     let mut slots = Vec::new();

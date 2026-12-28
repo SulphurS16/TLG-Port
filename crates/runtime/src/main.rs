@@ -732,8 +732,12 @@ pub fn run_line(line: &str) {
                 None => Err("cores all|home|split|near|half|lone|fast".into()),
             },
             "spans" => {
-                let name = parts.next().unwrap_or("frame").to_string();
-                spans::begin(&name, parts.next().and_then(|v| v.parse().ok()).unwrap_or(6));
+                let (name, n) = (parts.next().unwrap_or("frame").to_string(), parts.next());
+                // spans catch <ms>: around every frame that takes as long.
+                match name == "catch" {
+                    true => spans::catch(&name, n.and_then(|v| v.parse().ok()).unwrap_or(20.0)),
+                    false => spans::begin(&name, n.and_then(|v| v.parse().ok()).unwrap_or(6)),
+                }
                 Ok(())
             }
             "mark" => {
@@ -801,6 +805,10 @@ pub fn run_line(line: &str) {
 
 pub fn fatal_report(text: &str) {
     crate::log::write(crate::log::Level::Error, format_args!("{text}"));
+    crash_file(text);
+}
+/// What ended the game, in a file of its own in the run's folder.
+pub fn crash_file(text: &str) {
     if let Some(dir) = RUN_DIR.get() {
         let _ = std::fs::write(dir.join("crash.txt"), crate::log::redact(text).as_bytes());
     }
@@ -837,6 +845,7 @@ pub fn fatal_exit(code: u32, reason: &str) -> ! {
     config::note_run("fault");
     // (A save-data write in progress on another thread finishes first.)
     hle::libs::savedata::wait_writes(Duration::from_millis(1500));
+    config::write_settings();
     // (A display mode switched for exclusive fullscreen goes back.)
     window::restore_display();
     native::last(Duration::from_millis(700));
@@ -908,6 +917,7 @@ pub fn shutdown(code: i32) -> ! {
     });
     // A save being written finishes first.
     hle::libs::savedata::wait_writes(Duration::from_secs(3));
+    config::write_settings();
     window::restore_display();
     config::note_run(if code == 0 || code == RESTARTED { "ended" } else { "fault" });
     native::watching::finish();
@@ -958,6 +968,8 @@ fn read_proc_param(m: &loader::LoadedModule) -> (u64, String, i32) {
 }
 
 fn main() {
+    // (A panic of the port's own ends the program at once, `panic = "abort"`: what it was has to be said before.)
+    std::panic::set_hook(Box::new(|i| exception::panicked(i)));
     // The guest address range must be reserved before the process grows, and
     // the TLS slots taken first. A failure is reported once the log exists
     // (GitHub #14: under Proton the launcher saw exit code 2 and no log).

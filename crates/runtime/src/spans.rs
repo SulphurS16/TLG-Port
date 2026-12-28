@@ -21,8 +21,13 @@ struct Notes {
     name: String,
     left: u32,
     at: Option<(Instant, u64)>,
+    /// `catch`: a frame of so many ticks is wanted; where among the notes the last frames ended; how many were caught, and whether one was just now.
+    long: u64,
+    ends: Vec<(usize, u64)>,
+    caught: u32,
+    just: bool,
 }
-static NOTES: Mutex<Notes> = Mutex::new(Notes { l: Vec::new(), names: Vec::new(), name: String::new(), left: 0, at: None });
+static NOTES: Mutex<Notes> = Mutex::new(Notes { l: Vec::new(), names: Vec::new(), name: String::new(), left: 0, at: None, long: 0, ends: Vec::new(), caught: 0, just: false });
 /// So many at most.
 const MOST: usize = 1 << 21;
 /// Who has no thread here.
@@ -108,6 +113,48 @@ pub fn begin(name: &str, frames: u32) {
     (n.name, n.left, n.at) = (name.to_string(), frames + 1, Some((Instant::now(), ticks())));
     ON.store(true, Relaxed);
 }
+/// Notes all the time from now on, and keeps what was done around each frame that takes `ms` or longer, the first sixteen (`<name><n>-spans.txt`, three frames before it and one after); 0: no more.
+pub fn catch(name: &str, ms: f64) {
+    let mut n = NOTES.lock();
+    n.l.clear();
+    n.ends.clear();
+    (n.name, n.left, n.at) = (name.to_string(), 0, Some((Instant::now(), ticks())));
+    (n.long, n.caught, n.just) = ((ms / 1e3 * hz()) as u64, 0, false);
+    ON.store(ms > 0.0, Relaxed);
+}
+/// A picture was on the screen for so long (ms): that is caught as well, whoever held it up.
+pub fn stood(ms: f64) {
+    if on() {
+        let mut n = NOTES.lock();
+        n.just |= n.long != 0 && ms / 1e3 * hz() >= n.long as f64;
+    }
+}
+/// The same for a frame that has just ended at `t`.
+fn catches(n: &mut Notes, t: u64) {
+    let len = n.l.len();
+    let before = n.ends.last().map(|e| e.1);
+    n.ends.push((len, t));
+    if std::mem::take(&mut n.just) {
+        n.caught += 1;
+        let (name, l, names, at) = (format!("{}{}", n.name, n.caught), n.l.clone(), n.names.clone(), n.at);
+        // (Copied, and written by somebody else: the game goes on.)
+        std::thread::spawn(move || write_out(&name, &l, &names, at));
+        if n.caught >= 16 {
+            ON.store(false, Relaxed);
+            n.long = 0;
+        }
+    } else if before.is_some_and(|b| t - b >= n.long) {
+        n.just = true;
+        return;
+    }
+    if n.ends.len() > 4 {
+        let gone = n.ends[n.ends.len() - 4].0;
+        n.l.drain(..gone);
+        let k = n.ends.len() - 4;
+        n.ends.drain(..k);
+        n.ends.iter_mut().for_each(|e| e.0 -= gone);
+    }
+}
 /// The recording thread is done with a frame.
 pub fn frame_over() {
     if !on() {
@@ -117,6 +164,9 @@ pub fn frame_over() {
     let who = me(&mut n);
     let t = ticks();
     n.l.push((who, "the frame's end", 0, t, t));
+    if n.long != 0 {
+        return catches(&mut n, t);
+    }
     n.left = n.left.saturating_sub(1);
     // (The card tells its times a few frames late.)
     if n.left == 0 {
@@ -129,19 +179,24 @@ pub fn frame_over() {
 }
 fn write() {
     let mut n = NOTES.lock();
-    let first = n.l.iter().map(|x| x.3).min().unwrap_or(0);
+    let (l, name, at) = (std::mem::take(&mut n.l), n.name.clone(), n.at);
+    write_out(&name, &l, &n.names, at);
+}
+fn write_out(name: &str, l: &[Note], names: &[String], at: Option<(Instant, u64)>) {
+    let first = l.iter().map(|x| x.3).min().unwrap_or(0);
     let us = |t: u64| t.wrapping_sub(first) as i64 as f64 * 1e6 / hz();
     let mut s = String::new();
-    for x in &n.l {
+    for x in l {
         let who = match x.0 {
             CARD => "card",
             BESIDE => "card beside",
-            i => n.names.get(i as usize).map_or("?", |s| s),
+            i => names.get(i as usize).map_or("?", |s| s),
         };
         let _ = writeln!(s, "{who}\t{}\t{:x}\t{:.1}\t{:.1}", x.1, x.2, us(x.3), us(x.4));
     }
-    let Some(p) = crate::run_dir().map(|d| d.join(format!("{}-spans.txt", n.name))) else { return };
+    let Some(p) = crate::run_dir().map(|d| d.join(format!("{name}-spans.txt"))) else { return };
     let r = std::fs::write(&p, s);
-    crate::info!("spans: {} notes in {} ({r:?})", n.l.len(), p.display());
-    n.l = Vec::new();
+    // (When it began, by the log's clock.)
+    let began = at.map_or(0.0, |(i, t)| i.saturating_duration_since(crate::log::start_instant()).as_secs_f64() * 1e3 + first.wrapping_sub(t) as i64 as f64 * 1e3 / hz());
+    crate::info!("spans: {} notes from {began:.1} ms on in {} ({r:?})", l.len(), p.display());
 }

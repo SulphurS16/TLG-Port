@@ -33,7 +33,7 @@ pub struct Coming {
 
 static QUEUE: (Mutex<VecDeque<Coming>>, Condvar) = (Mutex::new(VecDeque::new()), Condvar::new());
 
-/// Nanoseconds from the engine's end of a frame until its pictures are done, less what their moments are apart: the most of the last ones.
+/// Nanoseconds from the engine's end of a frame until its pictures are done, less what their moments are apart: what nearly all of the last ones needed.
 static LEAD: AtomicU64 = AtomicU64::new(0);
 /// A little more, for a thread that is woken late.
 const SPARE: Duration = Duration::from_micros(300);
@@ -42,6 +42,18 @@ const SPARE: Duration = Duration::from_micros(300);
 pub fn lead() -> Duration {
     Duration::from_nanos(LEAD.load(Relaxed)) + SPARE
 }
+/// What the last pictures needed (ns). All of them but two are to be there in time: a single one that took long is late once, and has none behind it wait as long.
+struct Needed([u64; 48], usize);
+impl Needed {
+    fn push(&mut self, ns: u64) -> u64 {
+        self.0[self.1 % 48] = ns;
+        self.1 += 1;
+        let mut l = self.0;
+        l.sort_unstable();
+        l[45]
+    }
+}
+static NEEDED: Mutex<Needed> = Mutex::new(Needed([0; 48], 0));
 
 /// Pictures between shown at their moment, and those that were done later than that; nanoseconds they were late altogether.
 pub static LATE: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
@@ -84,8 +96,9 @@ fn show(c: Coming) {
         }
         let now = Instant::now();
         let took = if already { 0 } else { now.saturating_duration_since(c.recorded).saturating_sub(behind).min(Duration::from_millis(60)).as_nanos() as u64 };
-        let old = LEAD.load(Relaxed);
-        LEAD.store(took.max(old - old / 50), Relaxed);
+        // (Later at once, sooner bit by bit.)
+        let (old, needed) = (LEAD.load(Relaxed), NEEDED.lock().push(took));
+        LEAD.store(needed.max(old - old / 50), Relaxed);
         let late = now.saturating_duration_since(at);
         LATE[(late > Duration::from_micros(500)) as usize].fetch_add(1, Relaxed);
         LATE[2].fetch_add(late.as_nanos() as u64, Relaxed);

@@ -1299,6 +1299,8 @@ pub fn create(title: &str) -> Result<&'static Window, String> {
             }
             let hinst = GetModuleHandleW(std::ptr::null());
             let class = wide("tlg_window");
+            // (Resource 1, when the executable has an icon: each in the size it is shown in, not one made smaller or larger.)
+            let icon = |w: i32, h: i32| LoadImageW(hinst, 1 as _, IMAGE_ICON, GetSystemMetrics(w), GetSystemMetrics(h), LR_SHARED) as HICON;
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW,
@@ -1306,13 +1308,12 @@ pub fn create(title: &str) -> Result<&'static Window, String> {
                 cbClsExtra: 0,
                 cbWndExtra: 0,
                 hInstance: hinst,
-                // (Resource 1, when the executable has an icon.)
-                hIcon: LoadIconW(hinst, 1 as _),
+                hIcon: icon(SM_CXICON, SM_CYICON),
                 hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
                 hbrBackground: GetStockObject(BLACK_BRUSH) as HBRUSH,
                 lpszMenuName: std::ptr::null(),
                 lpszClassName: class.as_ptr(),
-                hIconSm: std::ptr::null_mut(),
+                hIconSm: icon(SM_CXSMICON, SM_CYSMICON),
             };
             RegisterClassExW(&wc);
             let Some(m) = find_monitor(&s.monitor) else {

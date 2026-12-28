@@ -168,12 +168,20 @@ impl Gpu {
     pub fn no_module(&'static self) -> Module {
         Module(Arc::new(Raw { gpu: self, raw: vk::ShaderModule::null(), sum: 0 }))
     }
-    /// `known`: only from the pieces kept by this key.
+    /// `known`: only from the pieces kept by this key. `own`: what the port knows it by.
     #[allow(clippy::type_complexity)]
-    fn kept_or_known(&self, info: *const c_void, flags: vk::PipelineCreateFlags, known: Option<&[u8]>, make: &dyn Fn(*mut c_void, How) -> Result<vk::Pipeline, String>) -> Result<(vk::Pipeline, Option<Vec<u8>>), String> {
+    fn kept_or_known(&self, info: *const c_void, flags: vk::PipelineCreateFlags, own: u64, known: Option<&[u8]>, make: &dyn Fn(*mut c_void, How) -> Result<vk::Pipeline, String>) -> Result<(vk::Pipeline, Option<Vec<u8>>), String> {
         match known {
             Some(k) => self.known(k, make).map(|p| (p, Some(k.to_vec()))).ok_or_else(|| "its pieces aren't there".into()),
-            None => self.kept(info, flags, make),
+            None => self.kept(info, flags, own, make),
+        }
+    }
+    /// The cache the driver is to look in for a pipeline, and to keep it in.
+    fn cache_for(&self, how: How) -> vk::PipelineCache {
+        match how {
+            How::Cached => self.cache,
+            How::Apart(c) => c,
+            How::Pieces | How::Kept => vk::PipelineCache::null(),
         }
     }
 
@@ -217,20 +225,21 @@ impl Gpu {
             stage = stage.push_next(&mut size);
         }
         let info = vk::ComputePipelineCreateInfo::default().stage(stage).layout(self.layouts[1]);
+        let own = m.0.sum.rotate_left(7) ^ lanes as u64;
         let make = |extra: *mut c_void, how: How| {
             let mut i = info;
             let ask = || {
                 // SAFETY: plain object creation; `extra` is null or a structure of the interface's.
                 unsafe {
                     i.p_next = in_front(extra, info.p_next);
-                    self.dev.create_compute_pipelines(if how == How::Cached { self.cache } else { vk::PipelineCache::null() }, &[i], None)
+                    self.dev.create_compute_pipelines(self.cache_for(how), &[i], None)
                 }
                 .map(|p| p[0])
                 .map_err(|e| e.1)
             };
-            self.asked(m.0.sum.rotate_left(7) ^ lanes as u64, how, ask).map_err(|e| format!("compute pipeline: {e}"))
+            self.asked(own, how, ask).map_err(|e| format!("compute pipeline: {e}"))
         };
-        let (raw, key) = self.kept_or_known(&raw const info as *const c_void, info.flags, known, &make)?;
+        let (raw, key) = self.kept_or_known(&raw const info as *const c_void, info.flags, own, known, &make)?;
         Ok(Pipeline { gpu: self, raw, compute: true, parts: vec![], key })
     }
 
@@ -378,7 +387,7 @@ impl Gpu {
                 // SAFETY: plain object creation; `extra` is null or a structure of the interface's.
                 unsafe {
                     i.p_next = in_front(extra, info.p_next);
-                    self.dev.create_graphics_pipelines(if how == How::Cached { self.cache } else { vk::PipelineCache::null() }, &[i], None)
+                    self.dev.create_graphics_pipelines(self.cache_for(how), &[i], None)
                 }
                 .map(|p| p[0])
                 .map_err(|e| e.1)
@@ -389,7 +398,7 @@ impl Gpu {
         if stages.is_empty() {
             return make(std::ptr::null_mut(), How::Cached).map(|p| (p, None));
         }
-        self.kept_or_known(&raw const info as *const c_void, info.flags, known, &make)
+        self.kept_or_known(&raw const info as *const c_void, info.flags, key(d, part), known, &make)
     }
 }
 

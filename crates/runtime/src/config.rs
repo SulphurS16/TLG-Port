@@ -83,10 +83,36 @@ pub fn persist(key: &str, value: &str) {
     if let Err(e) = v.put(key, &value) {
         return crate::warn!("settings: {e}");
     }
-    if let Some(p) = try_paths()
-        && let Err(e) = v.write(p)
-    {
-        crate::warn!("settings: {key} not written: {e}");
+    drop(g);
+    // (Written a moment later, by a thread of its own: a slider that is dragged changes twenty times a second, and each time the menu would wait for the disk.)
+    static WRITER: std::sync::OnceLock<Option<std::sync::mpsc::Sender<()>>> = std::sync::OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
+        let (to, from) = std::sync::mpsc::channel::<()>();
+        let write = move || {
+            while from.recv().is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                while from.try_recv().is_ok() {}
+                write_settings();
+            }
+        };
+        std::thread::Builder::new().name("keeps settings".into()).spawn(write).ok().map(|_| to)
+    });
+    if writer.as_ref().is_none_or(|w| w.send(()).is_err()) {
+        write_settings();
+    }
+}
+/// What was changed goes into the player's files now. (The end of the program asks for it.)
+pub fn write_settings() {
+    static ONE: Mutex<()> = Mutex::new(());
+    let patience = std::time::Duration::from_millis(500);
+    let Some(_one) = ONE.try_lock_for(patience) else { return };
+    let Some(p) = try_paths() else { return };
+    let Some(mut v) = VALUES.try_lock_for(patience).and_then(|mut g| g.as_mut().filter(|v| v.unwritten()).map(|v| v.split())) else { return };
+    if let Err(e) = v.write(p) {
+        crate::warn!("settings: not written: {e}");
+    }
+    if let Some(mut g) = VALUES.try_lock_for(patience) {
+        g.get_or_insert_with(Values::default).back(v);
     }
 }
 

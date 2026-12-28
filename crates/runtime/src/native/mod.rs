@@ -10,6 +10,7 @@
 
 pub mod aim;
 pub mod between;
+mod bodies;
 mod bones;
 mod cloths;
 pub mod detail;
@@ -26,8 +27,10 @@ pub mod latency;
 pub mod layer;
 pub mod leaves;
 pub mod lens;
+pub mod locks;
 pub mod look;
 mod makers;
+mod names;
 mod newborn;
 pub mod patch;
 pub mod pixels;
@@ -36,6 +39,7 @@ pub mod rays;
 mod region;
 pub mod resting;
 mod room;
+mod rules;
 pub mod screen;
 mod showing;
 pub mod spare;
@@ -243,9 +247,13 @@ pub fn open_device(prepares: bool) -> Result<(), String> {
         g.guard_in(d);
     }
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let (helpers, begin): (usize, fn(usize)) = if prepares { ((cores * 2 / 3).clamp(1, 12), preparer_begins) } else { ((cores / 2).clamp(1, 12), helper_begins) };
+    // (Before the game is played the whole processor has nothing better to do, and they are behind everything else on this PC: but for one, for whoever asks how far it is.)
+    let (helpers, begin): (usize, fn(usize)) = if prepares { ((cores - 1).clamp(1, 24), preparer_begins) } else { ((cores / 2).clamp(1, 12), helper_begins) };
     let d = frame::Device::new(g, frame::Helpers { count: helpers, begin, save: keep_cache }, (cores / 4).clamp(1, 6))?;
     DEVICE.set(d).map_err(|_| "started twice")?;
+    if !prepares {
+        d.gpu.keep_memory_ready();
+    }
     if store_folder().is_some_and(|f| d.keep_in(&f)) {
         // (What versions before kept is in its place.)
         if let Some(f) = cache_file() {
@@ -283,6 +291,12 @@ pub fn start() -> Result<(), String> {
     open_device(false)?;
     prepare::note_met();
     let (d, g) = (device(), device().gpu);
+    // (What is kept of programs lies at hand once it was read, whoever else wants the disk first.)
+    let _ = std::thread::Builder::new().name("reads programs".into()).spawn(|| {
+        crate::log::set_thread_name("reads programs");
+        crate::thread::behind_all();
+        device().read_store();
+    });
     upscale::attach(g);
     layer::begin(0, frame::Recorder::new(d, false));
     layer::begin(1, frame::Recorder::new(d, true));
@@ -294,7 +308,7 @@ pub fn start() -> Result<(), String> {
         if crate::spans::on() {
             let g = device().gpu;
             if let (Some(a), Some(b)) = (g.when(t.begun), g.when(t.over)) {
-                crate::spans::card(false, ["a frame", "the engine's part", "a picture", "other"][t.kind as usize % 4], 0, a, b);
+                crate::spans::card(false, ["a frame", "the engine's part", "a picture", "other", "contents", "work beside"][t.kind as usize % 6], 0, a, b);
             }
         }
     });
@@ -327,7 +341,7 @@ pub fn install(p: &mut crate::patch::Patcher) {
     if let Err(e) = hud::patch(p) {
         log(1, &format!("the hints stay in the menus' area: {e}"));
     }
-    match patch::install(p, &[aim::table(), lens::table(), detail::table(), hud::table(), region::table(), layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), watched]) {
+    match patch::install(p, &[aim::table(), lens::table(), detail::table(), hud::table(), region::table(), layer::table(), between::table(), turn::table(), bones::table(), jobs::table(), newborn::table(), resting::table(), names::functions(), locks::functions(), bodies::functions(), watched]) {
         Ok(n) => {
             log(0, &format!("{n} functions of the game's graphics layer taken over"));
             // (`TLG_JOBS=own`: the threads for jobs as they were, to compare with.)
@@ -359,6 +373,8 @@ pub fn command(a: &[&str]) -> Result<(), String> {
         ["stale"] => look::stale(),
         ["resources"] => look::resources()?,
         ["heap"] => heap::held()?,
+        ["names"] => log(0, &names::told()),
+        ["bodies"] => log(0, &bodies::told()),
         ["thing", a] => look::thing(u64::from_str_radix(a.trim_start_matches("0x"), 16).map_err(|_| "an address")?)?,
         ["memory"] => {
             for c in device().gpu.census() {

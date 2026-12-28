@@ -261,6 +261,8 @@ pub fn count() -> u32 {
 
 /// The recorded unlocks: id and Unix time (0: not recorded, older files). None: they can't be read now.
 fn recorded() -> Option<Vec<(i32, u64)>> {
+    // (What was unlocked just now may still be on its way to the disk.)
+    crate::hle::libs::savedata::wait_writes(std::time::Duration::from_secs(2));
     let t = match files::read(&crate::hle::libs::savedata::trophy_file()) {
         Ok(t) => t.unwrap_or_default(),
         Err(e) => {
@@ -298,11 +300,9 @@ fn record(ids: &[(i32, u64)]) -> bool {
     }
     all.sort();
     let text: String = all.iter().map(|(i, t)| format!("{i} {t}\n")).collect();
-    let ok = files::replace(&crate::hle::libs::savedata::trophy_file(), text.as_bytes()).is_ok();
-    if ok {
-        later.clear();
-    }
-    ok
+    crate::hle::libs::savedata::keep_file(crate::hle::libs::savedata::trophy_file(), text.into_bytes());
+    later.clear();
+    true
 }
 
 /// The title unlocked a trophy: recorded (with the time), its pop-up queued;

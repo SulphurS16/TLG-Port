@@ -3,6 +3,7 @@
 use super::pipeline::{CONSTANTS, compare_index, stencil_op};
 use super::resources::{Buffer, Image, View, compare};
 use super::{Gpu, Pipeline, err};
+use crate::gpu_log;
 use crate::{Access, Load, RasterState, Rect, Region, Topology, Use, Viewport, stages};
 use ash::vk;
 use std::mem::MaybeUninit;
@@ -503,6 +504,7 @@ impl Gpu {
     /// A submission: again where there was no memory for it (nothing happened then), and what is known of the device's end where it is lost.
     pub(super) fn handed_in(&self, what: &str, mut f: impl FnMut() -> Result<(), vk::Result>) -> Result<(), String> {
         let mut lost = false;
+        let t0 = std::time::Instant::now();
         let r = self.patient(what, || {
             let r = f();
             lost = r == Err(vk::Result::ERROR_DEVICE_LOST);
@@ -510,6 +512,10 @@ impl Gpu {
         });
         if lost {
             self.lost();
+        }
+        // (It only puts it in line as a rule, in some 50 us.)
+        if t0.elapsed().as_millis() >= 3 {
+            gpu_log!(0, "the driver took {:.1} ms to take {what}", t0.elapsed().as_secs_f64() * 1e3);
         }
         r
     }

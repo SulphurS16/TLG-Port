@@ -152,6 +152,17 @@ pub fn flush() {
     }
 }
 
+/// What a program that ends right after has to say. (The log may be held by this very thread, or by one that no longer runs: not waited for for long.)
+pub fn last_words(text: &str) {
+    let line = redact(&format!("[{:>10.3}][{}] E: {text}\n", elapsed_ms(), thread_name())).into_owned();
+    let _ = std::io::stderr().write_all(line.as_bytes());
+    if let Some(mut g) = SINK.try_lock_for(std::time::Duration::from_millis(500)) {
+        if let Some(w) = g.as_mut() {
+            let _ = w.write_all(line.as_bytes()).and_then(|_| w.flush());
+        }
+    }
+}
+
 /// Flush without blocking if another thread holds the sink (used from crash handlers).
 pub fn try_flush() {
     if let Some(mut g) = SINK.try_lock() {
