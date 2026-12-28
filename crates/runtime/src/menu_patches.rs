@@ -228,12 +228,16 @@ pub fn apply(p: &mut Patcher, name: &str) {
 
 fn patch(p: &mut Patcher) -> Result<(), String> {
     use iced_x86::code_asm::*;
-    let checks: [(usize, &[u8]); 13] = [
+    // (Functions that are only called: one of ours may stand in for them by now.)
+    for (off, b) in [(SYM_HASH as usize, &SYM_HASH_BYTES), (SYM_INTERN as usize, &SYM_INTERN_BYTES)] {
+        if p.image.get(off..off + b.len()) != Some(&b[..]) && !crate::native::patch::stands_in(off) {
+            return Err(format!("unexpected code at +{off:#x} (not update 01.03?)"));
+        }
+    }
+    let checks: [(usize, &[u8]); 11] = [
         (TITLE_ASK_SITE, &TITLE_ASK_BYTES),
         (PAUSE_ASK_SITE, &PAUSE_ASK_BYTES),
         (REQ_EPILOGUE as usize, &REQ_EPILOGUE_BYTES),
-        (SYM_HASH as usize, &SYM_HASH_BYTES),
-        (SYM_INTERN as usize, &SYM_INTERN_BYTES),
         (LIST_SITE, &LIST_BYTES),
         (CHOICE_SITE, &CHOICE_BYTES),
         (HELPER_SITE, &HELPER_BYTES),
@@ -588,6 +592,21 @@ fn cursor_place(_ctx: u64, item: u32, a: u32, b: u32) {
     }
 }
 
+/// For tests (`TLG_MENU_TRACE=1`): on which item of a list the cursor stands, said as it changes.
+fn stands_at(items: &[u32], cursor: u64) {
+    static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if !trace_on() || !crate::debug_mem::host_or_guest_readable(cursor, 4) {
+        return;
+    }
+    // SAFETY: the list's cursor, checked readable.
+    let i = unsafe { std::ptr::read_volatile(cursor as *const u32) } as usize;
+    if let Some(&s) = items.get(i)
+        && LAST.swap(s, Ordering::Relaxed) != s
+    {
+        crate::info!("menu item: {}", crate::title_patches::symbol_name(s));
+    }
+}
+
 /// The list the game's list helper last ran over (each frame while a list
 /// menu is up): its items (symbols), the cursor's address, when (ms).
 pub struct ActiveList {
@@ -614,6 +633,7 @@ fn list_helper(_ctx: u64, items: u64, count: u32, cursor: u64) {
     }
     // SAFETY: the helper's arguments: `count` symbols at `items`.
     let syms = unsafe { std::slice::from_raw_parts(items as *const u32, count as usize) };
+    stands_at(syms, cursor);
     if let Some(mut a) = ACTIVE_LIST.try_lock() {
         let same = a.as_ref().is_some_and(|l| l.items == syms && l.cursor == cursor);
         if !same && trace_on() {
@@ -695,6 +715,7 @@ fn main_list(menu: u64, rbp: u64, kind: u32) -> i32 {
     let now = crate::log::elapsed_ms() as u64;
     let n = items.len();
     let first = items.first().copied().unwrap_or(0);
+    stands_at(&items, cursor);
     if let Some(mut m) = MAIN_LIST.try_lock() {
         if trace_on() && m.as_ref().is_none_or(|l| l.items != items || l.cursor != cursor) {
             let names: Vec<String> = items.iter().map(|&s| crate::title_patches::symbol_name(s)).collect();

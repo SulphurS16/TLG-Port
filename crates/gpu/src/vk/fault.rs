@@ -92,5 +92,32 @@ impl Gpu {
                 gpu_log!(2, "  {} ({:#x}, {:#x})", std::ffi::CStr::from_ptr(v.description.as_ptr()).to_string_lossy(), v.vendor_fault_code, v.vendor_fault_data);
             }
         }
+        self.dump(get);
+    }
+
+    /// The driver's own dump, which names the command and the program (NVIDIA's: Nsight Graphics opens it). Last of all, should the driver stop over it. (The card was lost once in all of three games at the same
+    /// moment, one of them had written to an address below everything there is, and nothing said by which command: 2026-12-28.)
+    fn dump(&self, get: vk::PFN_vkGetDeviceFaultInfoEXT) {
+        const MOST: u64 = 64 << 20;
+        let Some(folder) = crate::DUMPS.get() else { return };
+        let mut n = vk::DeviceFaultCountsEXT::default();
+        // SAFETY: the same question once more, with room for the dump alone.
+        unsafe {
+            let _ = get(self.dev.handle(), &mut n, std::ptr::null_mut());
+            if n.vendor_binary_size == 0 || n.vendor_binary_size > MOST {
+                return;
+            }
+            let mut d = vec![0u8; n.vendor_binary_size as usize];
+            (n.address_info_count, n.vendor_info_count) = (0, 0);
+            let mut info = vk::DeviceFaultInfoEXT { p_vendor_binary_data: d.as_mut_ptr() as *mut _, ..Default::default() };
+            let _ = get(self.dev.handle(), &mut n, &mut info);
+            d.truncate(n.vendor_binary_size as usize);
+            let nvidia = self.instance.get_physical_device_properties(self.pdev).vendor_id == 0x10DE;
+            let file = folder.join(if nvidia { "lost-card.nv-gpudmp" } else { "lost-card.bin" });
+            match std::fs::write(&file, &d) {
+                Ok(()) => gpu_log!(2, "  the driver's own dump of it, {} KiB, lies beside this log", d.len() >> 10),
+                Err(e) => gpu_log!(1, "  the driver's own dump of it can't be written: {e}"),
+            }
+        }
     }
 }

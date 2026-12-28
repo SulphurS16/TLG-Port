@@ -64,6 +64,14 @@ pub fn redirect(p: &mut crate::patch::Patcher, lo: u32, hi: u32, from: u64, to: 
     n
 }
 
+/// The functions of the engine's that ours stand in for.
+static TAKEN: parking_lot::Mutex<Vec<u32>> = parking_lot::Mutex::new(Vec::new());
+/// Whether one of ours stands in for the engine's function at `at`: its first bytes aren't the engine's any more, but whoever calls it gets what it did. (The names' function was taken over, and the menus, which
+/// call it, found other code there than they know and left PC Settings out of the game's Options: 2026-12-28.)
+pub fn stands_in(at: usize) -> bool {
+    TAKEN.lock().iter().any(|&t| t as usize == at)
+}
+
 /// Puts the tables' functions in, all or none: half a takeover is worse than none.
 pub fn install(p: &mut crate::patch::Patcher, tables: &[Vec<Replace>]) -> Result<usize, String> {
     let all = || tables.iter().flatten();
@@ -80,6 +88,7 @@ pub fn install(p: &mut crate::patch::Patcher, tables: &[Vec<Replace>]) -> Result
 fn one(p: &mut crate::patch::Patcher, r: &Replace) -> Result<(), String> {
     let o = r.at as usize;
     let ip = p.base + r.at as u64;
+    TAKEN.lock().push(r.at);
     let code = p.image[o..(o + 64).min(p.image.len())].to_vec();
     let (ins, len) = prologue(&code, ip)?;
     if let Some(own) = r.own {

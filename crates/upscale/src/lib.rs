@@ -361,6 +361,8 @@ pub struct Key {
     pub ldr: bool,
     /// A finished picture for an HDR display: its colours follow the PQ curve.
     pub pq: bool,
+    /// Each picture comes with a mask (`Frame::mask`).
+    pub masked: bool,
 }
 
 pub trait Backend: Send {

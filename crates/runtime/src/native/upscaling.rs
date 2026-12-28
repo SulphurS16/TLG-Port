@@ -226,7 +226,7 @@ pub fn next_frame(l: &mut Layer, hdr: bool) {
     l.upscaling.smoothed = false;
     l.finishing.at_once = false;
     let (render, output) = sizes();
-    let k = Key { render, output, ldr: render != output, pq: hdr && render != output };
+    let k = Key { render, output, ldr: render != output, pq: hdr && render != output, masked: device().gpu.caps.storage_read_any };
     let mut m = chosen();
     if m != Method::Off && FAILED.load(Relaxed) & 1 << m as u8 == 0 && l.upscaling.made.as_ref().is_none_or(|x| x.0 != m) {
         if let Err(e) = upscale::available(m) {
@@ -512,6 +512,8 @@ struct Work {
     camera: (f32, f32),
     /// The number of the first picture it is given.
     number: u64,
+    /// Nothing but zeros, as long as there were no particles.
+    mask: Option<&'static Resource>,
     /// What it is told of particles.
     particles: Option<Particles>,
 }
@@ -548,7 +550,10 @@ fn run(l: &mut Layer, picture: &'static Resource, scene: Scene, result: Format) 
     } else {
         None
     };
+    // (An upscaler that was told of a mask as it was made wants one with every picture: until there are particles one of nothing but zeros.)
+    let mask = if k.masked && particles.is_none() { Some(own(l, MASK, Format(61), k.render)?) } else { None };
     let mut uses = vec![(picture, Access::Read), (scene.depth, Access::Read), (scene.motion, Access::Read)];
+    uses.extend(mask.map(|m| (m, Access::Others)));
     uses.extend(images.map(|i| (i, Access::Others)));
     if let Some(p) = &particles {
         uses.extend([(p.kept, Access::Read), (p.shares[0], Access::Others), (p.shares[1], Access::Others), (p.mask, Access::Others)]);
@@ -556,7 +561,7 @@ fn run(l: &mut Layer, picture: &'static Resource, scene: Scene, result: Format) 
             uses.push((p.lit, Access::Read));
         }
     }
-    let w = Work { made, scene, picture, images, camera: (near, fov), number, particles };
+    let w = Work { made, scene, picture, images, camera: (near, fov), number, mask, particles };
     l.rec.each(&uses, Arc::new(move |i, c| w.run(i, c)));
     Ok(images[RESULT])
 }
@@ -664,8 +669,8 @@ impl Work {
             Ok(Img::of(r.image().ok_or("a buffer")?, &*view(r, r.texture.ok_or("a buffer")?.format, usage)?))
         };
         let (color, mv, depth, output) = (img(COLOR, gpu::usage::SAMPLED)?, img(MOTION, gpu::usage::SAMPLED)?, img(DEPTH, gpu::usage::SAMPLED)?, img(RESULT, gpu::usage::STORAGE)?);
-        let mask = match &self.particles {
-            Some(x) => Some(Img::of(x.mask.image().ok_or("a buffer")?, &*view(x.mask, Format(61), gpu::usage::SAMPLED)?)),
+        let mask = match self.particles.as_ref().map(|x| x.mask).or(self.mask) {
+            Some(x) => Some(Img::of(x.image().ok_or("a buffer")?, &*view(x, Format(61), gpu::usage::SAMPLED)?)),
             None => None,
         };
         let dt = before.map_or(16.7, |l| s.at.saturating_duration_since(l.1).as_secs_f32() * 1e3);

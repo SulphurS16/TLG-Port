@@ -19,6 +19,7 @@ const QUALITY_AA: u32 = 106;
 /// plus, 105).
 const QUALITY_PRESETS: std::ops::RangeInclusive<u32> = 100..=105;
 const FLAG_INVERTED_DEPTH: u32 = 1 << 1;
+const FLAG_RESPONSIVE_PIXEL_MASK: u32 = 1 << 3;
 const FLAG_LDR_INPUT_COLOR: u32 = 1 << 6;
 const FLAG_ENABLE_AUTOEXPOSURE: u32 = 1 << 8;
 
@@ -170,8 +171,15 @@ struct InitParams {
     pipeline_cache: vk::PipelineCache,
 }
 
+/// So many of its pictures may be under way. It keeps what its programs are told (sets of descriptors) for ten and then writes over the oldest, whether the card is through with it or not (watched on 2026-12-28); a frame
+/// with three pictures between has four, and up to three frames are under way.
+const UNDER_WAY: usize = 8;
+
 pub struct Xess {
     ctx: Context,
+    /// The submissions its last pictures went with, and how many there were.
+    sent: [u64; UNDER_WAY],
+    pictures: usize,
 }
 
 // (Used by one thread at a time: `upscale::STATE`'s lock.)
@@ -219,7 +227,8 @@ impl Xess {
             quality,
             // (Native AA: the scene before exposure, XeSS's own exposure;
             // upscaling: the finished picture, LDR.)
-            flags: FLAG_INVERTED_DEPTH | if k.ldr { FLAG_LDR_INPUT_COLOR } else { FLAG_ENABLE_AUTOEXPOSURE },
+            // (Without the word about the mask it takes no notice of one: from another port.)
+            flags: FLAG_INVERTED_DEPTH | if k.masked { FLAG_RESPONSIVE_PIXEL_MASK } else { 0 } | if k.ldr { FLAG_LDR_INPUT_COLOR } else { FLAG_ENABLE_AUTOEXPOSURE },
             creation_node_mask: 1,
             visible_node_mask: 1,
             temp_buffer_heap: vk::DeviceMemory::null(),
@@ -233,7 +242,7 @@ impl Xess {
             unsafe { (a.destroy)(x) };
             return Err(format!("xessVKInit returned {r}"));
         }
-        Ok(Xess { ctx: x })
+        Ok(Xess { ctx: x, sent: [0; UNDER_WAY], pictures: 0 })
     }
 }
 
@@ -280,6 +289,13 @@ impl Backend for Xess {
             reserved: [0; 2],
             output_base: [0; 2],
         };
+        if let Some(g) = crate::gpu() {
+            // (That one was handed over frames ago.)
+            let i = self.pictures % UNDER_WAY;
+            g.wait(self.sent[i]);
+            self.sent[i] = g.next_submission();
+            self.pictures += 1;
+        }
         let mut inputs = vec![f.color.image, f.mv.image, f.depth.image];
         inputs.extend(f.mask.map(|m| m.image));
         transition(cb, &inputs, true);

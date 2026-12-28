@@ -86,9 +86,9 @@ pub struct Scene {
     turn: u64,
     /// So many triangles and meshes are sorted in a picture to be kept, at least one mesh.
     pub budget: (u32, usize),
-    /// Those just sorted: the question how small each can become.
-    asked: Vec<(Arc<Model>, u32)>,
-    /// Those the last recording sorted.
+    /// Those just sorted: which tree each has (its address), and the question how small that can become.
+    asked: Vec<(Arc<Model>, u64, u32)>,
+    /// Those the last recording sorted, or moved into less memory.
     fresh: Vec<Arc<Model>>,
     // Memory each picture works in:
     scratch: Option<Buffer>,
@@ -103,7 +103,7 @@ pub struct Scene {
 
 impl Drop for Scene {
     fn drop(&mut self) {
-        self.asked.drain(..).for_each(|a| self.gpu.forget(Query::Size, a.1));
+        self.asked.drain(..).for_each(|a| self.gpu.forget(Query::Size, a.2));
     }
 }
 
@@ -140,7 +140,7 @@ impl Scene {
         })
     }
 
-    /// The last recording is made once more, or wasn't handed over: what it sorted isn't there.
+    /// The last recording is made once more, or wasn't handed over: what it sorted isn't there, nor what it moved.
     pub fn undo(&mut self) {
         self.fresh.drain(..).for_each(|m| m.life.store(0, Relaxed));
     }
@@ -153,21 +153,24 @@ impl Scene {
         self.fresh.clear();
         // (The picture before worked in the same memory, and what is sorted now was brought by copies and programs.)
         c.everything();
-        // Trees whose size is known by now move into as little as they need.
+        // Trees whose size is known by now move into as little as they need. (Each by its own size: a mesh may have been sorted again since it was asked for, and the card writes past the end of too little memory,
+        // which nothing guards here.)
         let mut moved = 0;
         let mut asked = std::mem::take(&mut self.asked);
-        asked.retain(|(m, q)| {
+        let fresh = &mut self.fresh;
+        asked.retain(|(m, of, q)| {
             if moved >= 48 {
                 return true;
             }
             let Some(size) = gpu.answer(Query::Size, *q) else { return true };
             let mut t = m.tree.lock().unwrap_or_else(|e| e.into_inner());
-            if let (Some(from), true) = (t.as_ref().filter(|t| size > 0 && size < t.size), m.there(life)) {
+            if let (Some(from), true) = (t.as_ref().filter(|t| size > 0 && size < t.size && t.address == *of), m.there(life)) {
                 if let Ok(to) = gpu.tree(size, false) {
                     c.compact(from, &to);
                     self.bytes -= from.size - size;
                     // (The old one rests until no recording names it.)
                     *t = Some(to);
+                    fresh.push(m.clone());
                     moved += 1;
                 }
             }
@@ -285,7 +288,7 @@ impl Scene {
             for ((m, ..), (t, ..)) in new.iter().zip(&kept) {
                 if let (Some(q), Some(t)) = (gpu.query(Query::Size), t.as_ref()) {
                     c.ask_size(t, q);
-                    self.asked.push((m.clone(), q));
+                    self.asked.push((m.clone(), t.address, q));
                 }
             }
         }

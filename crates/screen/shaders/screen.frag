@@ -8,8 +8,9 @@
 layout(set = 0, binding = 0) uniform texture2D images[];
 layout(set = 0, binding = 1) uniform sampler samplers[];
 layout(set = 0, binding = 3) readonly buffer Numbers { float n[]; } buffers[];
+// (From where the pixel stage's words begin: those before are the vertex stage's, and on cards that keep the two apart it would read nothing there.)
 layout(push_constant) uniform Constants {
-    uvec2 size;       // of the picture
+    layout(offset = 40) uvec2 size;  // of the picture
     uint picture;     // in the table, as is what follows
     uint smoothed;    // a sampler: linear, clamped
     uint gamma;       // 1025 steps of red, green, blue

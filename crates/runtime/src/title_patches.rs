@@ -920,7 +920,17 @@ pub fn symbol_name(id: u32) -> String {
     }
     // SAFETY: the symbol table's entry (guest memory checked).
     let s = unsafe { *(e as *const u64) };
-    if s == 0 { format!("#{id}") } else { unsafe { cstr(s, 128) } }
+    if s == 0 {
+        format!("#{id}")
+    } else if crate::mem::is_guest(s, 1) {
+        // SAFETY: a text of the game's (its memory is checked).
+        unsafe { cstr(s, 128) }
+    } else {
+        // (The port keeps the names now, their texts in memory of its own that never goes away: `native::names`. Read as the game's only, each was empty, and the mouse found no entry of the game's menus any
+        // more: 2026-12-28.)
+        // SAFETY: such a text, which ends in a zero.
+        unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }.to_string_lossy().chars().take(128).collect()
+    }
 }
 
 /// Debug (control `symfind <name>`): the ids whose name is `name` in the

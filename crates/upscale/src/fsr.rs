@@ -160,6 +160,8 @@ fn surface_format(f: vk::Format) -> u32 {
         vk::Format::R32_SFLOAT => 28,
         vk::Format::R32G32_SFLOAT => 6,
         vk::Format::R8G8B8A8_UNORM => 10,
+        // (What it is told of particles. Without its number the library made a view of no format at all, and nothing was told: 2026-12-28.)
+        vk::Format::R8_UNORM => 25,
         // (The finished picture's possible formats, upscaling.)
         vk::Format::R32G32B32A32_SFLOAT => 3,
         vk::Format::R8G8B8A8_SRGB => 12,
@@ -180,6 +182,39 @@ fn resource(i: &Img, usage: u32) -> Resource {
 }
 
 const NO_RESOURCE: Resource = Resource { resource: std::ptr::null_mut(), desc: ResourceDesc { ty: 0, format: 0, width: 0, height: 0, depth: 0, mips: 0, flags: 0, usage: 0 }, state: 0 };
+
+/// The library frees its views of a picture's images three pictures later, by count, not when the card is through with them (`FFX_MAX_QUEUED_FRAMES`, four, in its `ffx_vk.cpp`). With pictures between frames there
+/// are up to twelve under way. So it gets a function of ours for that, which keeps them until nothing uses them any more.
+static DESTROY_VIEW: OnceLock<vk::PFN_vkDestroyImageView> = OnceLock::new();
+struct View(vk::Device, vk::ImageView);
+impl Drop for View {
+    fn drop(&mut self) {
+        if let Some(f) = DESTROY_VIEW.get() {
+            // SAFETY: a view of the library's own, which it has let go; the card is through with it.
+            unsafe { f(self.0, self.1, std::ptr::null()) };
+        }
+    }
+}
+unsafe extern "system" fn destroy_view(d: vk::Device, v: vk::ImageView, _: *const vk::AllocationCallbacks<'_>) {
+    if v == vk::ImageView::null() {
+        return;
+    }
+    match crate::gpu() {
+        Some(g) => g.let_go(View(d, v)),
+        None => drop(View(d, v)),
+    }
+}
+unsafe extern "system" fn function(d: vk::Device, name: *const std::ffi::c_char) -> vk::PFN_vkVoidFunction {
+    // SAFETY: the loader's own function with the library's arguments; what it finds has the type of the function it stands for.
+    unsafe {
+        let f = (ctx().instance.fp_v1_0().get_device_proc_addr)(d, name)?;
+        if std::ffi::CStr::from_ptr(name) != c"vkDestroyImageView" {
+            return Some(f);
+        }
+        let _ = DESTROY_VIEW.set(std::mem::transmute::<unsafe extern "system" fn(), vk::PFN_vkDestroyImageView>(f));
+        Some(std::mem::transmute::<vk::PFN_vkDestroyImageView, unsafe extern "system" fn()>(destroy_view))
+    }
+}
 
 unsafe extern "C" fn message(ty: u32, text: *const u16) {
     if text.is_null() {
@@ -229,7 +264,7 @@ impl Fsr {
         let c = ctx();
         let mut backend = CreateBackendVk {
             header: Header { ty: TYPE_BACKEND_VK, next: std::ptr::null_mut() },
-            device: VkDeviceContext { device: c.device.handle(), pdev: c.pdev, get_device_proc_addr: c.instance.fp_v1_0().get_device_proc_addr },
+            device: VkDeviceContext { device: c.device.handle(), pdev: c.pdev, get_device_proc_addr: function },
         };
         let mut desc = CreateUpscale {
             header: Header { ty: TYPE_CREATE_UPSCALE, next: &mut backend.header },

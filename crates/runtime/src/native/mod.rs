@@ -235,6 +235,9 @@ pub fn store_folder() -> Option<std::path::PathBuf> {
 /// Opens the device. `prepares`: only to have the driver make programs (`prepare`), by more helpers, and behind everything else on this PC.
 pub fn open_device(prepares: bool) -> Result<(), String> {
     gpu::set_log(log);
+    if let Some(d) = crate::run_dir() {
+        gpu::dumps_to(d.to_path_buf());
+    }
     let validate = std::env::var("TLG_NATIVE_VALIDATE").is_ok_and(|v| v == "1");
     crate::layers::prepare(crate::config::settings().overlays);
     upscaling::find_libraries();

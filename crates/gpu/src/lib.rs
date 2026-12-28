@@ -395,6 +395,12 @@ pub struct Region {
     pub size: [u32; 3],
 }
 
+/// Where the driver's own dump of a lost device goes, if it gives one.
+pub(crate) static DUMPS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+pub fn dumps_to(folder: std::path::PathBuf) {
+    DUMPS.set(folder).ok();
+}
+
 /// Where messages of this crate go.
 pub type Log = fn(level: u8, text: &str);
 static LOG: std::sync::OnceLock<Log> = std::sync::OnceLock::new();

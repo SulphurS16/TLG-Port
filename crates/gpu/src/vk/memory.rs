@@ -47,6 +47,13 @@ fn class(size: u64, linear: bool, read: bool) -> u8 {
 /// until 2026-12-25 whoever needed memory waited meanwhile. (After other ports.)
 const REST: [std::time::Duration; 3] = [std::time::Duration::from_secs(20), std::time::Duration::from_secs(10), std::time::Duration::from_secs(3)];
 
+/// `GPU_REST=now`, for tests: nothing rests, each block goes back the moment nothing lies in it. Whatever still used something let go then reaches for memory that isn't there, and the card says so (`fault`); otherwise
+/// that shows only when a block happens to go seconds later, or never.
+pub(super) fn nothing_rests() -> bool {
+    static NOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NOW.get_or_init(|| std::env::var("GPU_REST").is_ok_and(|v| v.trim() == "now"))
+}
+
 /// What a piece of memory is for. (Only ever printed.)
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
@@ -585,10 +592,10 @@ impl Allocator {
                 let long = |x: &Block| {
                     let card = self.on_card(x.ty);
                     let direct = self.props.memory_types[x.ty as usize].property_flags.contains(vk::MemoryPropertyFlags::HOST_VISIBLE);
-                    let rest = if card && tight { std::time::Duration::ZERO } else { REST[if !card { 0 } else if direct { 2 } else { 1 }] };
+                    let rest = if card && tight || nothing_rests() { std::time::Duration::ZERO } else { REST[if !card { 0 } else if direct { 2 } else { 1 }] };
                     x.empty.is_some_and(|t| t.elapsed() >= rest)
                 };
-                let spare = |x: &Block| !x.whole && blocks.iter().flatten().filter(|y| (y.ty, y.linear, y.class) == (x.ty, x.linear, x.class) && !y.whole && y.empty.is_some()).count() <= self.stay((x.ty, x.linear, x.class));
+                let spare = |x: &Block| !nothing_rests() && !x.whole && blocks.iter().flatten().filter(|y| (y.ty, y.linear, y.class) == (x.ty, x.linear, x.class) && !y.whole && y.empty.is_some()).count() <= self.stay((x.ty, x.linear, x.class));
                 let found = blocks.iter().position(|b| b.as_ref().is_some_and(|x| long(x) && !spare(x)));
                 found.and_then(|i| blocks[i].take())
             };

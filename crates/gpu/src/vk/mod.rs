@@ -666,8 +666,13 @@ impl Gpu {
             }
             // (Why it was lost, should it be.)
             let faults = dhas(ash::ext::device_fault::NAME);
-            let mut w_fault = vk::PhysicalDeviceFaultFeaturesEXT::default().device_fault(true);
+            let mut w_fault = vk::PhysicalDeviceFaultFeaturesEXT::default();
             if faults {
+                let mut f = vk::PhysicalDeviceFeatures2::default().push_next(&mut w_fault);
+                instance.get_physical_device_features2(pdev, &mut f);
+                w_fault.p_next = std::ptr::null_mut();
+            }
+            if faults && w_fault.device_fault != 0 {
                 names.push(ash::ext::device_fault::NAME.as_ptr());
                 info = info.push_next(&mut w_fault);
             }
@@ -921,7 +926,7 @@ impl Gpu {
             }
             self.make_ready();
             self.free_garbage();
-            if tidied.elapsed().as_millis() >= 500 {
+            if tidied.elapsed().as_millis() >= 500 || memory::nothing_rests() {
                 tidied = std::time::Instant::now();
                 self.memory.tidy(&self.dev);
             }

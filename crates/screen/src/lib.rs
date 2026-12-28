@@ -126,7 +126,7 @@ impl Screen {
         }
         let f = f32::to_bits;
         let (badge, b) = look.badge.unwrap_or((0, Rect { x: 0, y: 0, width: 0, height: 0 }));
-        c.words(false, 0, &[size.0, size.1, picture, self.smoothed, look.gamma.unwrap_or(0), look.over.unwrap_or(0), look.before.unwrap_or(0), flags, f(look.sharpen), f(paper), f(ratio), f(KNEE), badge, b.x as u32, b.y as u32, b.width, b.height]);
+        c.words(false, gpu::VERTEX_WORDS, &[size.0, size.1, picture, self.smoothed, look.gamma.unwrap_or(0), look.over.unwrap_or(0), look.before.unwrap_or(0), flags, f(look.sharpen), f(paper), f(ratio), f(KNEE), badge, b.x as u32, b.y as u32, b.width, b.height]);
         c.draw(3, 1, 0, 0);
         c.end();
         Ok(())
