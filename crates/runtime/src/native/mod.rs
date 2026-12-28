@@ -27,6 +27,7 @@ pub mod latency;
 pub mod layer;
 pub mod leaves;
 pub mod lens;
+mod loading;
 pub mod locks;
 pub mod look;
 mod makers;
@@ -334,6 +335,9 @@ pub fn install(p: &mut crate::patch::Patcher) {
     }
     if let Err(e) = cloths::patch(p) {
         log(1, &format!("pieces of cloth are run as the engine has it: {e}"));
+    }
+    if let Err(e) = loading::patch(p) {
+        log(1, &format!("the paintings after Continue stay as long as the game has them: {e}"));
     }
     if let Err(e) = lens::patch(p) {
         log(1, &format!("the field of view stays the game's: {e}"));

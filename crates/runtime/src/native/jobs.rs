@@ -36,7 +36,11 @@ pub fn patch(p: &mut crate::patch::Patcher) -> Result<(), String> {
 /// Here the answer or a free thread may be milliseconds late, most of all in the first second of a place: the new questions were then on the list the old answers are filed by, and got what was
 /// found for others. The game crashed over bodies its question didn't name (0x28c193, with Trico in the place, 2026-12-26).
 /// What is held up by it: a tenth of the frames, by a third of a millisecond, on a PC with much else to do.
-const RULES: [(u64, u64); 9] = [
+///
+/// The last one is about the flat pictures over everything. What is over the whole screen (the paintings while the game loads, the credits: 0x27a200) and the menus put them on one list without a lock, and
+/// both of their tasks begin with the frame. The game ended in the credits by it, after minutes at 400 frames a second (0xd3026b, 2026-12-28). Everybody else who puts something there comes after both.
+/// The first takes 2 microseconds as a rule, so it goes first.
+const RULES: [(u64, u64); 10] = [
     // What is around the boy and all others; the animations, which ask for everyone. (Whom the engine finishes a frame late, it lets go on by itself.)
     (0x256850, 0xd0ded0),
     // Those about Trico's body, and those about what follows him.
@@ -49,6 +53,7 @@ const RULES: [(u64, u64); 9] = [
     (0x252330, 0x249ed0),
     (0x24c1a0, 0x251a70),
     (0x252330, 0x251a70),
+    (0x25e500, 0x915320),
 ];
 /// The engine's own function that makes a task come after another. (It leaves out what is there already. The next frame goes by it.)
 const COMES_AFTER: u64 = 0xe473b0;

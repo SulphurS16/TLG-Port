@@ -164,13 +164,7 @@ pub fn run(paths: &Paths, values: &Values) -> u32 {
     let mut made: HashMap<Name, &'static Arc<Program>> = HashMap::new();
     for i in order {
         let (n, file) = &all[i];
-        let numbers = told::numbers(&told::blocks(file));
-        let stage = match shaders::Program::parse(file).map(|p| p.stage) {
-            Ok(Stage::Vertex) => "vs",
-            Ok(Stage::Pixel) => "ps",
-            _ => "cs",
-        };
-        made.insert(*n, d.program(&format!("{stage}_{n:016x}"), file, shaders::Options { numbers, ..d.options() }));
+        made.insert(*n, as_loaded(*n, file));
     }
     // Their other forms: those met, and those the rules say; compute programs also so that many small jobs go as one. Then those drawn with together.
     let mut forms: Vec<Option<&'static Arc<Program>>> = known.forms.iter().map(|f| made.get(&f.0).map(|p| f.of(p))).collect();
@@ -250,6 +244,17 @@ pub fn run(paths: &Paths, values: &Values) -> u32 {
 fn by_rule(p: &'static Arc<Program>) -> &'static Arc<Program> {
     let f = p.usable().then(|| shaders::Program::parse(p.file()).ok().map(|x| rules::form(&x, &p.shader().table))).flatten().unwrap_or_default();
     if f == (0, 0) { p } else { device().program_as(p, |o| (o.texels, o.rw_texels) = f) }
+}
+
+/// A program of the player's copy as the game's own loading makes it (`things`).
+fn as_loaded(n: Name, file: &[u8]) -> &'static Arc<Program> {
+    let numbers = told::numbers(&told::blocks(file));
+    let stage = match shaders::Program::parse(file).map(|p| p.stage) {
+        Ok(Stage::Vertex) => "vs",
+        Ok(Stage::Pixel) => "ps",
+        _ => "cs",
+    };
+    device().program(&format!("{stage}_{n:016x}"), file, shaders::Options { numbers, ..device().options() })
 }
 
 /// What play was seen to draw with together, waiting for its programs to be loaded (`loaded`).

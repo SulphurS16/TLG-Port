@@ -34,6 +34,7 @@ struct Uploads {
     buffers: bool,
     /// The buffers written so far, by their serials: who writes one again comes after that.
     written: HashSet<u64>,
+    bytes: u64,
 }
 
 type Copying = Box<dyn Fn(&mut Commands) + Send>;
@@ -185,7 +186,7 @@ impl Device {
             free_chunks: Mutex::new(Vec::new()),
             free_big: Mutex::new(Vec::new()),
             busy: Mutex::new(Vec::new()),
-            uploads: Mutex::new(Uploads { cmd: None, again: Vec::new(), staging: None, images: Vec::new(), buffers: false, written: HashSet::new() }),
+            uploads: Mutex::new(Uploads { cmd: None, again: Vec::new(), staging: None, images: Vec::new(), buffers: false, written: HashSet::new(), bytes: 0 }),
             programs: Programs::new(),
             graveyard: Rest::default(),
             frame: AtomicU64::new(1),
@@ -387,7 +388,10 @@ impl Device {
     }
     /// What was written there goes where `f` has the next batch of uploads copy it.
     fn copy_from(&self, p: Place, f: impl FnOnce(&mut Uploads, &Arc<Buffer>, u64)) -> Result<(), String> {
-        self.clean(|u| f(u, &p.buffer, p.at))
+        self.clean(|u| {
+            u.bytes += p.bytes;
+            f(u, &p.buffer, p.at)
+        })
     }
 
     /// Contents for a buffer no tape has used yet: its first `bytes` bytes, which `f` writes.
@@ -418,7 +422,11 @@ impl Device {
         u.written.clear();
         let buffers = std::mem::take(&mut u.buffers);
         let again = std::mem::take(&mut u.again);
+        let bytes = std::mem::take(&mut u.bytes);
         drop(u);
+        if bytes > 64 << 20 {
+            crate::say(0, &format!("contents of {} MiB in {} pieces go to the card at once", bytes >> 20, again.len()));
+        }
         let end = |c: &mut Commands| {
             for r in &images {
                 c.image(r.image().unwrap(), Access::CopyTo, r.read_access());
@@ -440,6 +448,28 @@ impl Device {
         }
         // (They need nothing of what is sent with them.)
         Some((s.apart(), buffers))
+    }
+
+    /// The contents that came since the last submission, in front of what is submitted now: whether buffers are among them, and where the card notes its time for them, while somebody looks.
+    fn with_uploads(&'static self, subs: &mut Vec<Submission>) -> Result<(bool, Option<(u32, u32)>), String> {
+        let Some((s, buffers)) = self.take_uploads() else { return Ok((false, None)) };
+        let mut came = None;
+        if TIME_ALL.load(Relaxed)
+            && let (Some(a), Some(b)) = (self.gpu.query(gpu::Query::Time), self.gpu.query(gpu::Query::Time))
+        {
+            subs.push(self.note_time(a)?);
+            subs.push(s);
+            subs.push(self.note_time(b)?);
+            came = Some((a, b));
+        } else {
+            subs.push(s);
+        }
+        Ok((buffers, came))
+    }
+    fn contents_asked(&self, came: Option<(u32, u32)>, n: u64) {
+        if let Some((a, b)) = came {
+            self.times.lock().push_back(Asked(a, b, n, Timed { kind: CONTENTS, frame: 0, lay: Default::default(), handed: std::time::Instant::now(), begun: 0, over: 0 }));
+        }
     }
 
     /// A recording that only notes the time.
@@ -626,12 +656,8 @@ impl Device {
     pub fn run_made(&'static self, m: &mut Made, mut before: impl FnMut(&mut Commands)) -> Result<u64, String> {
         let _one = self.running.lock();
         let t0 = std::time::Instant::now();
-        let mut subs = Vec::with_capacity(m.pieces.len() + 3);
-        let mut first = false;
-        if let Some((s, buffers)) = self.take_uploads() {
-            subs.push(s);
-            first = buffers;
-        }
+        let mut subs = Vec::with_capacity(m.pieces.len() + 5);
+        let (first, came) = self.with_uploads(&mut subs)?;
         let begun = self.gpu.query(gpu::Query::Time);
         if let Some(q) = begun {
             subs.push(self.note_time(q)?);
@@ -661,6 +687,7 @@ impl Device {
         if first {
             self.handed_over(n);
         }
+        self.contents_asked(came, n);
         m.last = n;
         self.stats.submit_ns.fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
         Ok(n)
@@ -728,11 +755,7 @@ impl Device {
     pub fn run_for(&'static self, wait: &[gpu::Semaphore], signal: Option<gpu::Semaphore>, mut f: impl FnMut(&mut Commands)) -> Result<u64, String> {
         let _one = self.running.lock();
         let mut subs = Vec::new();
-        let mut first = false;
-        if let Some((s, buffers)) = self.take_uploads() {
-            subs.push(s);
-            first = buffers;
-        }
+        let (first, came) = self.with_uploads(&mut subs)?;
         subs.push(self.gpu.patiently(|| {
             let mut c = self.gpu.commands()?;
             f(&mut c);
@@ -742,6 +765,7 @@ impl Device {
         if first {
             self.handed_over(n);
         }
+        self.contents_asked(came, n);
         Ok(n)
     }
 
