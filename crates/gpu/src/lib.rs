@@ -396,9 +396,10 @@ pub struct Region {
 }
 
 /// Where the driver's own dump of a lost device goes, if it gives one.
-pub(crate) static DUMPS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-pub fn dumps_to(folder: std::path::PathBuf) {
-    DUMPS.set(folder).ok();
+pub(crate) static DUMPS: std::sync::OnceLock<(std::path::PathBuf, fn(&mut [u8]))> = std::sync::OnceLock::new();
+/// `clean`: takes out of it what is nobody's business, before it is written.
+pub fn dumps_to(folder: std::path::PathBuf, clean: fn(&mut [u8])) {
+    DUMPS.set((folder, clean)).ok();
 }
 
 /// Where messages of this crate go.

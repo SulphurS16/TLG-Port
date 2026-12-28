@@ -236,7 +236,7 @@ pub fn store_folder() -> Option<std::path::PathBuf> {
 pub fn open_device(prepares: bool) -> Result<(), String> {
     gpu::set_log(log);
     if let Some(d) = crate::run_dir() {
-        gpu::dumps_to(d.to_path_buf());
+        gpu::dumps_to(d.to_path_buf(), crate::log::redact_bytes);
     }
     let validate = std::env::var("TLG_NATIVE_VALIDATE").is_ok_and(|v| v == "1");
     crate::layers::prepare(crate::config::settings().overlays);

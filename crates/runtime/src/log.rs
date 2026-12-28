@@ -122,6 +122,34 @@ pub fn redact(s: &str) -> std::borrow::Cow<'_, str> {
     out
 }
 
+/// The same for a file of somebody else's making that isn't text all through (the graphics driver's dump of a lost card): letters are written over one by one, in either width, so that nothing in it moves.
+pub fn redact_bytes(b: &mut [u8]) {
+    for (pat, _, words) in redactions() {
+        for wide in [false, true] {
+            hide(b, pat.as_bytes(), *words, wide);
+        }
+    }
+}
+/// `what` out of `b`, whatever its case; `wide`: each letter with a zero behind it; `words`: only where no letter or digit stands on either side.
+fn hide(b: &mut [u8], what: &[u8], words: bool, wide: bool) {
+    let step = 1 + wide as usize;
+    let n = what.len() * step;
+    if !what.is_ascii() || what.is_empty() {
+        return;
+    }
+    let letter = |b: &[u8], i: usize| b.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') && (!wide || b.get(i + 1) == Some(&0));
+    let mut i = 0;
+    while i + n <= b.len() {
+        let here = (0..what.len()).all(|k| b[i + k * step].eq_ignore_ascii_case(&what[k]) && (!wide || b[i + k * step + 1] == 0));
+        if here && !(words && (i >= step && letter(b, i - step) || letter(b, i + n))) {
+            (0..what.len()).for_each(|k| b[i + k * step] = b'x');
+            i += n;
+        } else {
+            i += 1;
+        }
+    }
+}
+
 pub fn write(level: Level, args: fmt::Arguments) {
     let tag = match level {
         Level::Error => "E",
@@ -174,6 +202,21 @@ pub fn try_flush() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn names_go_out_of_a_file_that_is_no_text() {
+        use super::hide;
+        let wide = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        let mut b = b"\0\x01D:\\Games\\Anna\\Games\\tlg.exe\0annabel Anna\0\xff".to_vec();
+        hide(&mut b, b"D:\\Games\\anna", false, false);
+        assert_eq!(b, b"\0\x01xxxxxxxxxxxxx\\Games\\tlg.exe\0annabel Anna\0\xff");
+        // (A name only as a word of its own.)
+        hide(&mut b, b"anna", true, false);
+        assert_eq!(b, b"\0\x01xxxxxxxxxxxxx\\Games\\tlg.exe\0annabel xxxx\0\xff");
+        let mut b = [&[7u8][..], &wide("D:\\Games\\Anna\\x Anna Annabel")].concat();
+        hide(&mut b, b"Anna", true, true);
+        let is = wide("D:\\Games\\xxxx\\x xxxx Annabel");
+        assert_eq!(b[1..], is[..]);
+    }
     #[test]
     fn redaction() {
         let user = std::env::var("USERNAME").unwrap_or_default();

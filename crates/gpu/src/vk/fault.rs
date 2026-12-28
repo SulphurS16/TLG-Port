@@ -99,7 +99,7 @@ impl Gpu {
     /// moment, one of them had written to an address below everything there is, and nothing said by which command: 2026-12-28.)
     fn dump(&self, get: vk::PFN_vkGetDeviceFaultInfoEXT) {
         const MOST: u64 = 64 << 20;
-        let Some(folder) = crate::DUMPS.get() else { return };
+        let Some((folder, clean)) = crate::DUMPS.get() else { return };
         let mut n = vk::DeviceFaultCountsEXT::default();
         // SAFETY: the same question once more, with room for the dump alone.
         unsafe {
@@ -112,6 +112,7 @@ impl Gpu {
             let mut info = vk::DeviceFaultInfoEXT { p_vendor_binary_data: d.as_mut_ptr() as *mut _, ..Default::default() };
             let _ = get(self.dev.handle(), &mut n, &mut info);
             d.truncate(n.vendor_binary_size as usize);
+            clean(&mut d);
             let nvidia = self.instance.get_physical_device_properties(self.pdev).vendor_id == 0x10DE;
             let file = folder.join(if nvidia { "lost-card.nv-gpudmp" } else { "lost-card.bin" });
             match std::fs::write(&file, &d) {
