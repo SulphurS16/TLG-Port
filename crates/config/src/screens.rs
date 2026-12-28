@@ -15,6 +15,8 @@ pub struct Screen {
     pub work: (u32, u32),
     /// Width, height and rate it can show, the largest and fastest first.
     pub modes: Vec<(u32, u32, u32)>,
+    /// Whether the system shows it in HDR now. (None: not known.)
+    pub hdr: Option<bool>,
 }
 
 /// Screens of one name are told apart.
@@ -68,7 +70,8 @@ pub fn list() -> Vec<Screen> {
             let whole = |r: RECT| ((r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32);
             let now = mode(ENUM_CURRENT_SETTINGS);
             let name = names.iter().find(|n| n.0 == key).map(|n| n.1.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| key.trim_start_matches(r"\\.\").to_string());
-            out.push(Screen { name, primary: m.monitorInfo.dwFlags & 1 != 0, size: now.map_or(whole(all), |d| (d.0, d.1)), hz: now.map_or(0, |d| d.2), work: whole(work), modes, key });
+            let hdr = names.iter().find(|n| n.0 == key).map(|n| n.2);
+            out.push(Screen { name, primary: m.monitorInfo.dwFlags & 1 != 0, size: now.map_or(whole(all), |d| (d.0, d.1)), hz: now.map_or(0, |d| d.2), work: whole(work), modes, key, hdr });
         }
     }
     out.sort_by_key(|s| !s.primary);
@@ -115,9 +118,9 @@ fn text(w: &[u16]) -> String {
     String::from_utf16_lossy(&w[..w.iter().position(|c| *c == 0).unwrap_or(w.len())])
 }
 
-/// Device names with the names the screens' makers gave them.
+/// Device names with the names the screens' makers gave them, and whether each is shown in HDR.
 #[cfg(windows)]
-fn names() -> Vec<(String, String)> {
+fn names() -> Vec<(String, String, bool)> {
     use windows_sys::Win32::Devices::Display::*;
     let (mut n, mut k) = (0u32, 0u32);
     let mut out = Vec::new();
@@ -136,11 +139,50 @@ fn names() -> Vec<(String, String)> {
             let mut to = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
             to.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, size: std::mem::size_of_val(&to) as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
             if DisplayConfigGetDeviceInfo(&mut from.header) == 0 && DisplayConfigGetDeviceInfo(&mut to.header) == 0 {
-                out.push((text(&from.viewGdiDeviceName), text(&to.monitorFriendlyDeviceName)));
+                out.push((text(&from.viewGdiDeviceName), text(&to.monitorFriendlyDeviceName), hdr_of(p).1));
             }
         }
     }
     out
+}
+
+/// Whether a display can show HDR, and whether Windows shows it in HDR now. An ordinary display whose colours Windows manages by itself
+/// (Windows 11's automatic colours) has "advanced colour" on as well and is none: the older question can't tell them apart but by its bit for
+/// that, the newer one says it outright. (From another port, `crates/dsconfig/src/display.rs`.)
+///
+/// # Safety
+/// `p` is one of the system's own, as it gave them (`QueryDisplayConfig`).
+#[cfg(windows)]
+pub unsafe fn hdr_of(p: &windows_sys::Win32::Devices::Display::DISPLAYCONFIG_PATH_INFO) -> (bool, bool) {
+    use windows_sys::Win32::Devices::Display::*;
+    /// Windows 11 24H2's answer (`DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2`, kind 15).
+    #[repr(C)]
+    struct Newer {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        bits: u32,
+        encoding: i32,
+        per_channel: u32,
+        /// 0 ordinary, 1 wide colours, 2 HDR.
+        mode: i32,
+    }
+    unsafe {
+        let mut n: Newer = std::mem::zeroed();
+        (n.header.r#type, n.header.size) = (15, std::mem::size_of::<Newer>() as u32);
+        (n.header.adapterId, n.header.id) = (p.targetInfo.adapterId, p.targetInfo.id);
+        if DisplayConfigGetDeviceInfo(&mut n.header) == 0 {
+            return (n.bits & 1 << 4 != 0, n.mode == 2);
+        }
+        let mut o: DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO = std::mem::zeroed();
+        (o.header.r#type, o.header.size) = (DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, std::mem::size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32);
+        (o.header.adapterId, o.header.id) = (p.targetInfo.adapterId, p.targetInfo.id);
+        if DisplayConfigGetDeviceInfo(&mut o.header) == 0 { hdr_by(o.Anonymous.value) } else { (false, false) }
+    }
+}
+
+/// The older answer's bits: 0 the display takes it, 1 on, 2 wide colours only, 3 switched off by force.
+#[cfg(windows)]
+pub fn hdr_by(v: u32) -> (bool, bool) {
+    (v & 1 != 0, v & 0b1110 == 0b0010)
 }
 
 #[cfg(test)]

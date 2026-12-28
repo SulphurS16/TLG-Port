@@ -1,230 +1,322 @@
-# The port's own texts, as the word lists of the other languages have them on their left side (words.rs; a test holds them against this list, and tools/texts.py looks for texts that aren't in it).
-# Short, and without colons and semicolons, in every language. {} stands for what changes: a number, a name, a time, a folder.
+# Every text the port shows, a line each. The other files have the English one, a tab, and theirs (words.rs; a test holds them against this list, and tools/texts.py looks for texts that aren't in it).
+# Short, without colons and semicolons, and like any PC game's, in every language (docs/native/WORDS.md). {} stands for what changes: a number, a name, a time, a folder.
+# Names, help and translations are those of another port wherever that says the same (2026-12-28), Arabic is their another port's. What only this port has is under "This port's own".
+
 # Pages
+PC Settings
 Game
 Display
 Graphics
-Image
 Effects
+Audio
+Interface
 Controls
-General
-Keys and Buttons
-Rebind Keys
-Choose an action, then press its new key or mouse button.
-Rebind Controller
-Choose an action, then press its new controller button.
+Key Bindings
 Saves
 Extras
-PC Settings
-Frame rate, resolution, screen and window.
-Quality, ray tracing and the camera.
-Anti-aliasing, upscaling, HUD and menus.
-Blur, glow and other effects.
-Mouse, button prompts, keys and buttons.
-Sound, language and more.
+Trophies
+Window, resolution, frame rate and HDR.
+Upscaling, quality, ray tracing and the camera.
+Sharpening, blur, glow and other effects.
+Volume and speakers.
+HUD, menus, overlay and language.
+Mouse and button prompts.
+Every key, mouse button and controller button.
 Save folder, backups and PS4 saves.
-Where saves are kept.
-Cut content still in the game's files.
-# Settings and what they are for
-Frame Rate Limit
-The most frames per second.
-Enter a number from {} to {}.
-Stops tearing. Off has the least delay.
-Low Latency
-Starts each frame as late as possible for faster response.
-Frames In Between
-Draws more frames for smoother motion when the card has time.
-Resolution
-The size of the picture.
-Aspect Ratio
-A wider picture shows more to the sides.
+{} of {} trophies earned.
+
+# Display
 Window Mode
 Alt+Enter switches between a window and the whole screen.
 Monitor
 The screen the game is on.
-Fullscreen Resolution
-The screen's size in fullscreen.
+You have only one screen.
+Resolution
+Automatic matches your screen.
 Refresh Rate
-The screen's rate in fullscreen.
-Window Size
-The size of the window.
-Image Shape
-How the picture fits a window of another shape.
-Window Scaling
-How the picture is enlarged to the window.
-Needs HDR turned on in the system.
+How often your screen shows a new picture.
+Only used in Fullscreen.
+Frame Rate Limit
+The highest FPS the game may reach, frames in between included.
+V-Sync
+Stops screen tearing. Off reacts fastest.
+Frames In Between
+Extra real frames drawn by the graphics card. Automatic adds them when it has power to spare.
+Low Latency
+Makes the game react faster to what you press.
+HDR
+Brighter lights and richer colors on an HDR screen.
+Turn on HDR in your system's display settings first.
 HDR Brightness
-How bright white is in HDR.
-Graphics Card
-The card that draws the game.
-Quality Preset
-Sets filtering, shadows and detail together.
-Anti-Aliasing
-Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.
-Download DLSS
+The brightness of white in HDR.
+Only used with HDR.
+
+# Graphics
+Upscaling
+Raises the FPS by rendering fewer pixels and filling in the rest. Also smooths edges.
+Upscaling Quality
+Native AA renders at full resolution and looks best. Ultra Performance is fastest.
+Only used with Upscaling.
 Render Scale
-Lower is faster. Higher is smoother.
-Sharpening
-Makes the picture crisper.
-Shadow Quality
-How sharp shadows are.
+Higher is sharper, lower is faster.
+Only used without Upscaling.
+Quality Preset
+Sets textures, shadows and detail together.
 Texture Filtering
 Keeps textures sharp at an angle.
-Ambient Occlusion
-Soft shading in corners.
-Ray-Traced AO
-Truer shading in corners.
+Shadow Quality
+How sharp shadows are.
+Detail Distance
+How far away objects keep their detail.
 Ray-Traced Shadows
-Truer shadows of the sun.
+More realistic shadows from the sun. Needs a fast graphics card.
+Ray-Traced AO
+More realistic shading in corners. Needs a fast graphics card.
 This graphics card has no ray tracing.
 Field of View
 How much you see at once.
 Camera Distance
 How far the camera stays behind you.
-Detail Distance
-How far away models keep their detail.
+
+# Effects
+Sharpening
+Makes the picture crisper.
 Motion Blur
 Blurs fast movement.
 Depth of Field
 Blurs what is out of focus.
 Bloom
 A glow around bright lights.
-Chromatic Aberration
-Colour fringes in light shafts.
 Vignette
 Darker corners of the picture.
-Reflections
-Reflections on water and wet surfaces.
-Volumetric Fog
-Fog that light shines through.
-Light Shafts
-Rays of light through mist and gaps.
+
+# Audio
 Volume
 How loud the game is.
-Speaker Setup
-Headphones needs Windows Sonic or Dolby Atmos.
 Audio Device
-The device that plays the sound.
+Where the sound comes out.
+Speaker Setup
+Automatic matches your audio device.
 Mute in Background
 Mutes the game while another window is in front.
+The game already pauses in the background.
+
+# Interface
+HUD Size
+The size of the HUD.
+HUD Width
+How far the HUD spreads out on an ultrawide screen.
+Only used on an ultrawide screen.
+HUD Edge Distance
+How far the HUD stays from the edges of the screen.
+Menu Size
+The size of the menus.
+Performance Overlay
+Shows the FPS and more in the corner.
+Language
+The language of voices, subtitles and menus.
+Skip Intro Logos
+Starts at the title screen.
 Pause in Background
 Pauses the game while another window is in front.
-Mouse Look
-The mouse turns the camera.
+Needs a game restart.
+
+# Controls
 Mouse Sensitivity
 How fast the mouse turns the camera.
 Vertical Sensitivity
-How fast the mouse turns the camera up and down.
+How fast the mouse looks up and down.
 Invert Mouse X
 Moving the mouse right looks left.
 Invert Mouse Y
 Moving the mouse forward looks down.
 Button Prompts
-Controller Layout
-What the controller's buttons do.
-Modern
-The buttons the game shows. Automatic follows the last device used.
-Vibration
-How strongly the controller vibrates.
-Language
-The language of voices and texts.
-Menu Size
-The size of the menus.
-HUD Size
-The size of the HUD.
-HUD Width
-Where the HUD sits on wide screens.
-HUD Edge Distance
-How far the HUD stays from the screen's edges.
-Skip Intro Logos
-Starts at the title screen.
-Performance Overlay
-Shows the frame rate and more in the corner.
-Save Folder
-Save Backups
-How many backups to keep.
-Trico's Drool
-Trico drools over the smell pots. Cut before release.
-Cut Narration
-Hints cut before release. They don't count for the hints trophy.
-E3 Slow Motion
-The jump at the collapsing bridge slows down as in the E3 demo.
-Trico Plays
-Trico now and then sniffs and paws the boy. Cut before release.
-Game Folder
-The folder of the game, version 01.00.
-Update Folder
-The folder of update 01.03. Empty if the game folder holds it.
-Overlays
-Other programs draw over the game. Off helps if one crashes it.
-Check for Updates
-Looks for a new version at every start.
-Free the Mouse
-The key that lets go of the mouse.
-# Values
-On
-Off
-Low
-High
-Max
-Small
-Full
-Fast
-Smooth
-Sharp
-Custom
-Custom...
-{} (Custom)
-Automatic
-Automatic ({})
-Default
-Documents
-Unlimited
-Display ({})
-Windowed
-Borderless
-Fullscreen
-Black Bars
-Stretch
-Same as Desktop
-Centred
-Full Width
-{} (Ultrawide)
-{} (Super Ultrawide)
-{} % (Supersampling)
-{} % (Native)
-{} % (Ultra Quality)
-{} % (Quality)
-{} % (Balanced)
-{} % (Performance)
-{} % (Ultra Performance)
-Game's Filter
-Half Resolution
-Full Resolution
+The buttons the game shows. Automatic follows what you play with.
 Keyboard & Mouse
-Stereo
-Headphones
-# Keys and buttons
+Controller
+Choose an action, then press its new key or mouse button.
+Choose an action, then press its new controller button.
+Change Key...
+Change Button...
+Reset Bindings
+Press the new key for {}. Esc keeps {}.
+Press the new button for {}. Esc keeps {}.
+All keys and buttons are back to default.
 Move Forward
 Move Back
 Move Left
 Move Right
-Walk (Hold)
-Jump (Triangle)
-Grab (Circle)
-Crouch (Cross)
-Throw (Square)
-D-pad Up
-D-pad Down
-D-pad Left
-D-pad Right
 Camera Up
 Camera Down
 Camera Left
 Camera Right
-Pause / Back
 Options
-Touchpad
+D-pad Up
+D-pad Down
+D-pad Left
+D-pad Right
+
+# Saves
+Save Folder
+Where your saves are kept.
+Backups to Keep
+How many backups to keep.
+Backups
+No Backup
+Backup of {}
+Restore
+Restored the backup of {}.
+The backup can't be restored. Nothing was changed. {}
+Import PS4 Save
+There is no PS4 save in that folder.
+The save can't be imported. {}
+
+# Trophies, leaving the game, answers
+Trophy Earned
+Hidden Trophy
+Platinum
+Gold
+Silver
+Bronze
+Quit Game
+Back to the desktop. Unsaved progress is lost.
+Yes
+No
+OK
+Back
+
+# What a setting is at
+On
+Off
+Fast
+Low
+High
+Max
+FPS Only
+Detailed
+Custom
+Custom...
+Enter a number from {} to {}.
+{} (Custom)
+Automatic
+Automatic ({})
+Default
+Unlimited
+Match Screen
+Match Screen ({})
+Match Desktop
+Windowed
+Borderless
+Fullscreen
+Centered
+Full Width
+Original (PS4)
+{} (Original)
+{} % (Original)
+{} (Ultrawide)
+{} (Super Ultrawide)
+{} % (Supersampling)
+{} % (Native)
+Native AA
+Quality
+Balanced
+Performance
+Ultra Performance
+Stereo
+{} Surround
+Documents
+
+# The launcher
+Play
+Open Logs
+Join the Discord
+Uninstall
+Uninstall...
+Update
+Undo Update
+Reset
+Reset Settings...
+Game Folder
+Choose...
+Open
+Stop
+Cancel
+Close
+Game found, version {}
+Choose the folder that holds the game and its update.
+The game isn't in this folder.
+Update {} is missing. Put it in the game's folder or beside it.
+{} is missing.
+{} is still encrypted. The port needs decrypted files.
+{} is damaged.
+{} is untested but should work.
+The update is version {}. The port needs {}.
+Shaders
+Not prepared yet, takes a few minutes
+Preparing shaders, {} %
+Ready
+Ready, except for some shaders
+Prepare Shaders
+The shaders are ready.
+The shaders aren't prepared yet. The game may stutter without them.
+Play Anyway
+Safe Mode
+Starts once in a window with default settings.
+Check for Updates
+Looks for a new version when the launcher starts.
+Desktop Shortcut
+Start Menu Shortcut
+App Menu Shortcut
+The shortcut can't be changed. {}
+Settings chosen for your {}.
+Choosing settings for this PC...
+Settings and saves were carried over from {}.
+Some settings or saves weren't carried over. {}
+Put all settings back to default?
+All settings are back to default.
+The settings can't be read.
+The settings can't be saved. {}
+Remove the port from this PC? The game's files stay.
+Delete saves too
+The port is removed.
+The port is removed. Delete the rest by hand. {}
+There are no logs yet.
+Download
+License
+Not Now
+DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.
+Downloading DLSS, {} %
+DLSS is ready.
+The file can't be saved. {}
+
+# Updates
+Version {} is out.
+Downloading version {}, {} %
+Installing...
+Version {} is installed.
+The update was interrupted. The old version is back.
+The new version didn't start. The old one is back.
+Close the game first.
+The download stopped. {}
+The download is damaged. Nothing was changed.
+The update can't be installed. {}
+
+# How the game ended
+The game is running.
+The game can't be started. {}
+The game didn't close properly last time. Safe Mode may help.
+The game was started the wrong way. Use the launcher.
+The graphics driver stopped responding. Updating it may help.
+The game is already running.
+The game's files are incomplete or damaged.
+The game needs Vulkan 1.3. Updating your graphics driver may help.
+The port can't write to its folder. The disk may be full.
+Another program is blocking the game. Close overlays and try again.
+Your processor is too old for the game.
+Your PC ran out of memory. Close other programs and try again.
+The game crashed. The logs show what happened.
+
+# Keys, mouse buttons and buttons
 Cross
 Circle
 Square
@@ -235,12 +327,12 @@ Middle Mouse
 Mouse {}
 Wheel Up
 Wheel Down
+Space
+Enter
 Up Arrow
 Down Arrow
 Left Arrow
 Right Arrow
-Space
-Enter
 Left Shift
 Right Shift
 Left Ctrl
@@ -249,71 +341,79 @@ Left Alt
 Right Alt
 Page Up
 Page Down
+
+# This port's own. Settings
+Graphics Card
+The card that draws the game.
+Ambient Occlusion
+Soft shading in corners.
+Half Resolution
+Full Resolution
+Chromatic Aberration
+Color fringes in light shafts.
+Reflections
+Reflections on water and wet surfaces.
+Volumetric Fog
+Fog that light shines through.
+Light Shafts
+Rays of light through mist and gaps.
+Mouse Look
+The mouse turns the camera.
+Controller Layout
+What the controller's buttons do.
+Modern
+Vibration
+How strongly the controller vibrates.
+Cut content still in the game's files.
+Trico's Drool
+Trico drools over the smell pots. Cut before release.
+Cut Narration
+Hints cut before release. They don't count for the hints trophy.
+E3 Slow Motion
+The jump at the collapsing bridge slows down as in the E3 demo.
+Trico Plays
+Trico now and then sniffs and paws the boy. Cut before release.
+Allow Overlays (Discord, Steam)
+Other programs may draw over the game. Turn it off if the game crashes.
+
+# This port's own. Keys and buttons
+Walk (Hold)
+Jump (Triangle)
+Grab (Circle)
+Crouch (Cross)
+Throw (Square)
+Pause / Back
+Touchpad
+Free the Mouse
+The key that lets go of the mouse.
 Second Key
-Controller
 Clear
-Reset
-nothing
-Press the new key for {}. Escape keeps {}.
-Press the new button for {}. Escape keeps {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.
-Press the new button for {}. Escape keeps it.
-Select, then press a key or mouse button.
-Select, then press a button of the controller.
 {} is now {}.
 {} is now {}. {} has it no longer.
 {} can't be used. {} stays {}.
-All keys and buttons are back to default.
-# In the game's menu
-Back
-Yes
-No
-Trophies
-{} of {} trophies earned.
-Quit Game
+
+# This port's own. The game's pages
 Quit the game?
-Ends the game. The last moments may not be saved.
 Put this page back to default?
-Counts from the next start.
 That can't be changed right now.
 Choose Folder
 Another folder for saves. An empty one gets a copy of them.
 Open Folder
 Shows the save folder.
-Trophy Key
+PS4 Trophy Key (optional)
 Saved
 Paste
 Copy your PS4 trophy key and select this. With it the game names its trophies.
 Your PS4 trophy key names the trophies. Copy another one and select this to change it.
 The clipboard is empty. Copy the trophy key first.
 Trophy {}
-Trophy Earned
-Hidden Trophy
 Its name needs your PS4 trophy key.
 Earned
 Not Earned
-Platinum
-Gold
-Silver
-Bronze
-# The launcher
-Play
-Reset Settings
-Open Logs
-Join the Discord
-Choosing settings for this PC...
-Settings are chosen for {}.
-Preparing for your graphics card, {} %
-Play now? The game may stutter until your graphics card is prepared.
-Play Now
-Wait
-The game starts when your graphics card is prepared, {} %
-Uninstall
-Update
-Undo Update
-Choose...
-Open
-The game's files are fine.
+
+# This port's own. The launcher
+Update Folder
 And {} more.
 Move Here
 The game lies in the folder of another version, {}. Deleting that deletes the game too.
@@ -326,91 +426,16 @@ The trophy key doesn't open this game's trophies.
 The game's files hold no trophies.
 The trophy key is saved.
 The trophy key can't be written. {}
-Safe Mode
-Starts once with default graphics and without overlays.
-Desktop Shortcut
-Start Menu Shortcut
-Menu Entry
-Cancel
-OK
-Close
-Restore
-No Backup
-Backup of {}
 Replaced {}
-Restored the backup of {}.
-Import PS4 Save
 The save is imported.
-There is no PS4 save in that folder.
-The save can't be copied. {}
-That backup is gone.
-The backup can't be read. {}
-The save is in use. Nothing was changed. {}
-The backup can't be put back. Nothing was changed. {}
 The saves can't be copied there. {}
-Settings and saves are taken over from {}.
-The version before can't be taken over. {}
-The settings can't be read. {}
-The settings can't be read now.
-The settings can't be written. {}
-Put all settings back to default?
-All settings are back to default.
-Remove the port from this PC? The game's files stay.
-Delete saves too
-The port is removed.
-The port is removed. Delete what is left by hand. {}
-There are no logs yet.
-# The game's files
-Choose your game folder.
-There are no game files in {}.
-{} is missing.
-{} is missing or damaged.
-{} is damaged.
+This is {}. The port needs The Last Guardian.
 {} is incomplete. Copy it again.
-{} is still encrypted. The port needs decrypted files.
-{} holds another game.
-The port hasn't been tested with this release of the game.
-{} is version {}. The port needs {}.
 There is no language file in {}, such as {}.
 The game folder holds only the update. Choose version {} there.
-The game folder holds the update already. Leave the update folder empty.
-The update {} is missing. Choose its folder too.
 The update folder holds the game. Choose the update {} there.
 The update is for {}. The game is {}.
-# How the game ended
-The game is running.
-The game can't be started. {}
-The game didn't end properly last time. Safe Mode may help.
-The game couldn't start. A current graphics driver may help.
-No graphics card here can draw the game. A current driver may help.
-The game was started in a way it doesn't know.
-The game's files aren't right.
-Another program is in the way of the game. Close overlays and try again.
 The game doesn't run under Wine or Proton yet.
-The game is already running.
-The game can't write to its folder. Move it to another one.
 Another program is using your save. Close it and start the game again.
-The PC ran out of memory. Close other programs and try again.
-This PC's processor is too old for the game.
-The graphics card stopped answering. A current driver may help.
-The game stopped because of a fault.
-The logs show what happened.
 Another program was drawing over it. Start the game without such overlays from now on?
 Turn Off Overlays
-# Updates and downloads
-Version {} is out.
-Downloading version {}, {} %
-Installing...
-Version {} is installed.
-The update was interrupted. The old version is back.
-The new version didn't start. The old one is back.
-Close the game first.
-The download stopped. {}
-The download isn't right. Nothing was changed.
-The folder can't be written to. {}
-The disk can't take the update. {}
-Download
-Download DLSS from NVIDIA? By doing so you accept NVIDIA's license.
-License
-Downloading DLSS, {} %
-DLSS is ready.

@@ -1,229 +1,320 @@
-# The port's own texts in the language of trico_*.psarc this file is for (words.rs): the English text of en.txt, a tab, this language's. Short, without colons and semicolons.
+# The port's own texts in one of the game's languages, as en.txt has them (tools/words.py checks them).
+
 # Pages
+PC Settings	Configuración de PC
 Game	Juego
 Display	Pantalla
 Graphics	Gráficos
-Image	Imagen
 Effects	Efectos
+Audio	Audio
+Interface	Interfaz
 Controls	Controles
-General	General
-Keys and Buttons	Teclas y botones
-Rebind Keys	Reasignar teclas
-Choose an action, then press its new key or mouse button.	Elige una acción y presiona su nueva tecla o botón del mouse.
-Rebind Controller	Reasignar control
-Choose an action, then press its new controller button.	Elige una acción y presiona su nuevo botón del control.
+Key Bindings	Asignación de teclas
 Saves	Partidas guardadas
 Extras	Extras
-PC Settings	Configuración de PC
-Frame rate, resolution, screen and window.	Cuadros, resolución, pantalla y ventana.
-Quality, ray tracing and the camera.	Calidad, trazado de rayos y cámara.
-Anti-aliasing, upscaling, HUD and menus.	Antialiasing, reescalado, interfaz y menús.
-Blur, glow and other effects.	Desenfoque, resplandor y otros efectos.
-Mouse, button prompts, keys and buttons.	Mouse, iconos de botones, teclas y botones.
-Sound, language and more.	Sonido, idioma y más.
-Save folder, backups and PS4 saves.	Carpeta, copias y partidas de PS4.
-Where saves are kept.	Dónde se guardan las partidas.
-Cut content still in the game's files.	Contenido eliminado que sigue en los archivos del juego.
-# Settings and what they are for
-Frame Rate Limit	Límite de cuadros
-The most frames per second.	El máximo de cuadros por segundo.
-Enter a number from {} to {}.	Ingresa un número de {} a {}.
-Stops tearing. Off has the least delay.	Evita los cortes. No tiene el menor retardo.
-Low Latency	Baja latencia
-Starts each frame as late as possible for faster response.	Empieza cada cuadro lo más tarde posible para responder antes.
-Frames In Between	Cuadros intermedios
-Draws more frames for smoother motion when the card has time.	Dibuja más cuadros para mayor fluidez cuando la tarjeta tiene tiempo.
-Resolution	Resolución
-The size of the picture.	El tamaño de la imagen.
-Aspect Ratio	Relación de aspecto
-A wider picture shows more to the sides.	Una imagen más ancha muestra más a los lados.
-Window Mode	Modo de ventana
+Trophies	Trofeos
+Window, resolution, frame rate and HDR.	Ventana, resolución, FPS y HDR.
+Upscaling, quality, ray tracing and the camera.	Upscaling, calidad, ray tracing y cámara.
+Sharpening, blur, glow and other effects.	Nitidez, desenfoque, bloom y otros efectos.
+Volume and speakers.	Volumen y salida de audio.
+HUD, menus, overlay and language.	HUD, menús, overlay e idioma.
+Mouse and button prompts.	Mouse e íconos de botones.
+Every key, mouse button and controller button.	Todas las teclas y los botones del mouse y del control.
+Save folder, backups and PS4 saves.	Carpeta, respaldos y partidas de PS4.
+{} of {} trophies earned.	{} de {} trofeos obtenidos.
+
+# Display
+Window Mode	Modo de pantalla
 Alt+Enter switches between a window and the whole screen.	Alt+Enter cambia entre ventana y pantalla completa.
 Monitor	Monitor
-The screen the game is on.	La pantalla en la que está el juego.
-Fullscreen Resolution	Resolución a pantalla completa
-The screen's size in fullscreen.	La resolución de la pantalla completa.
-Refresh Rate	Frecuencia de actualización
-The screen's rate in fullscreen.	La frecuencia de la pantalla en pantalla completa.
-Window Size	Tamaño de la ventana
-The size of the window.	El tamaño de la ventana.
-Image Shape	Forma de la imagen
-How the picture fits a window of another shape.	Cómo encaja la imagen en una ventana de otra forma.
-Window Scaling	Escalado de ventana
-How the picture is enlarged to the window.	Cómo se amplía la imagen a la ventana.
-Needs HDR turned on in the system.	Requiere activar el HDR en el sistema.
+The screen the game is on.	El monitor donde se muestra el juego.
+You have only one screen.	Solo tienes un monitor.
+Resolution	Resolución
+Automatic matches your screen.	En automático se adapta a tu monitor.
+Refresh Rate	Tasa de refresco
+How often your screen shows a new picture.	Cuántas veces por segundo se actualiza el monitor.
+Only used in Fullscreen.	Solo disponible en pantalla completa.
+Frame Rate Limit	Límite de FPS
+The highest FPS the game may reach, frames in between included.	FPS máximos, incluidos los de Frames In Between.
+V-Sync	V-Sync
+Stops screen tearing. Off reacts fastest.	Evita el tearing. Sin V-Sync, el juego responde más rápido.
+Frames In Between	Frames In Between
+Extra real frames drawn by the graphics card. Automatic adds them when it has power to spare.	Cuadros reales extra, renderizados por la tarjeta de video. En automático, solo si hay margen.
+Low Latency	Low Latency
+Makes the game react faster to what you press.	Reduce el input lag. El juego responde más rápido a los controles.
+HDR	HDR
+Brighter lights and richer colors on an HDR screen.	Luces más intensas y colores más vivos en una pantalla HDR.
+Turn on HDR in your system's display settings first.	Primero activa el HDR en la configuración de pantalla del sistema.
 HDR Brightness	Brillo HDR
-How bright white is in HDR.	Cuánto brilla el blanco en HDR.
-Graphics Card	Tarjeta gráfica
-The card that draws the game.	La tarjeta que dibuja el juego.
-Quality Preset	Ajuste de calidad
-Sets filtering, shadows and detail together.	Ajusta a la vez filtrado, sombras y detalle.
-Anti-Aliasing	Antialiasing
-Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	Suaviza bordes. DLSS, FSR y XeSS también reescalan con una escala de renderizado menor.
-Download DLSS	Descargar DLSS
-Render Scale	Escala de renderizado
-Lower is faster. Higher is smoother.	Más bajo es más rápido. Más alto es más suave.
-Sharpening	Nitidez
-Makes the picture crisper.	Hace la imagen más nítida.
-Shadow Quality	Calidad de las sombras
-How sharp shadows are.	Lo nítidas que son las sombras.
+The brightness of white in HDR.	Brillo del blanco en HDR.
+Only used with HDR.	Solo disponible con el HDR activado.
+
+# Graphics
+Upscaling	Upscaling
+Raises the FPS by rendering fewer pixels and filling in the rest. Also smooths edges.	Aumenta los FPS calculando menos píxeles y reconstruyendo el resto. También suaviza los bordes.
+Upscaling Quality	Calidad del upscaling
+Native AA renders at full resolution and looks best. Ultra Performance is fastest.	Native AA usa la resolución completa y se ve mejor. Ultra Performance es el que más FPS da.
+Only used with Upscaling.	Solo disponible con el upscaling activado.
+Render Scale	Render Scale
+Higher is sharper, lower is faster.	Auméntala para más nitidez, redúcela para más FPS.
+Only used without Upscaling.	Solo disponible sin upscaling.
+Quality Preset	Calidad gráfica
+Sets textures, shadows and detail together.	Ajusta a la vez texturas, sombras y detalles.
 Texture Filtering	Filtrado de texturas
 Keeps textures sharp at an angle.	Mantiene nítidas las texturas vistas en ángulo.
-Ambient Occlusion	Oclusión ambiental
-Soft shading in corners.	Sombreado suave en los rincones.
-Ray-Traced AO	Oclusión ambiental RT
-Truer shading in corners.	Sombreado más fiel en rincones.
-Ray-Traced Shadows	Sombras con trazado de rayos
-Truer shadows of the sun.	Sombras del sol más fieles.
-This graphics card has no ray tracing.	Esta tarjeta gráfica no tiene trazado de rayos.
+Shadow Quality	Calidad de sombras
+How sharp shadows are.	Nitidez de las sombras.
+Detail Distance	Nivel de detalle
+How far away objects keep their detail.	Distancia hasta la que los objetos conservan los detalles.
+Ray-Traced Shadows	Sombras con ray tracing
+More realistic shadows from the sun. Needs a fast graphics card.	Sombras del sol más realistas. Requiere una tarjeta de video potente.
+Ray-Traced AO	AO con ray tracing
+More realistic shading in corners. Needs a fast graphics card.	Oclusión ambiental más realista. Requiere una tarjeta de video potente.
+This graphics card has no ray tracing.	Tu tarjeta de video no es compatible con ray tracing.
 Field of View	Campo de visión
-How much you see at once.	Cuánto se ve a la vez.
-Camera Distance	Distancia de la cámara
-How far the camera stays behind you.	A qué distancia te sigue la cámara.
-Detail Distance	Distancia de detalle
-How far away models keep their detail.	Hasta qué distancia conservan detalle los modelos.
+How much you see at once.	Amplía o reduce lo que ves en pantalla.
+Camera Distance	Distancia de cámara
+How far the camera stays behind you.	Distancia entre la cámara y tu personaje.
+
+# Effects
+Sharpening	Nitidez
+Makes the picture crisper.	Hace que la imagen se vea más nítida.
 Motion Blur	Desenfoque de movimiento
-Blurs fast movement.	Desenfoca el movimiento rápido.
+Blurs fast movement.	Desenfoca los movimientos rápidos.
 Depth of Field	Profundidad de campo
-Blurs what is out of focus.	Desenfoca lo que no está enfocado.
-Bloom	Resplandor (bloom)
-A glow around bright lights.	Un halo en las luces intensas.
-Chromatic Aberration	Aberración cromática
-Colour fringes in light shafts.	Franjas de color en los rayos de luz.
+Blurs what is out of focus.	Desenfoca lo que está fuera de foco.
+Bloom	Bloom
+A glow around bright lights.	Resplandor alrededor de las luces intensas.
 Vignette	Viñeteado
-Darker corners of the picture.	Esquinas de la imagen más oscuras.
-Reflections	Reflejos
-Reflections on water and wet surfaces.	Reflejos en el agua y en superficies mojadas.
-Volumetric Fog	Niebla volumétrica
-Fog that light shines through.	Niebla que atraviesa la luz.
-Light Shafts	Rayos de luz
-Rays of light through mist and gaps.	Haces de luz entre niebla y huecos.
+Darker corners of the picture.	Oscurece las esquinas de la imagen.
+
+# Audio
 Volume	Volumen
-How loud the game is.	El volumen del juego.
-Speaker Setup	Configuración de bocinas
-Headphones needs Windows Sonic or Dolby Atmos.	Audífonos necesita Windows Sonic o Dolby Atmos.
+How loud the game is.	Volumen general del juego.
 Audio Device	Dispositivo de audio
-The device that plays the sound.	Dispositivo que emite el sonido.
-Mute in Background	Silencio en segundo plano
+Where the sound comes out.	Auriculares, parlantes u otra salida de audio.
+Speaker Setup	Configuración de audio
+Automatic matches your audio device.	En automático se adapta a tu dispositivo de audio.
+Mute in Background	Silenciar en segundo plano
 Mutes the game while another window is in front.	Silencia el juego cuando otra ventana está en primer plano.
-Pause in Background	Pausa en segundo plano
-Pauses the game while another window is in front.	Pausa el juego cuando otra ventana está en primer plano.
-Mouse Look	Mirar con el mouse
-The mouse turns the camera.	El mouse gira la cámara.
-Mouse Sensitivity	Sensibilidad del mouse
-How fast the mouse turns the camera.	Lo rápido que el mouse gira la cámara.
-Vertical Sensitivity	Sensibilidad vertical
-How fast the mouse turns the camera up and down.	Velocidad vertical con el mouse.
-Invert Mouse X	Invertir mouse X
-Moving the mouse right looks left.	Al mover el mouse a la derecha se mira a la izquierda.
-Invert Mouse Y	Invertir mouse Y
-Moving the mouse forward looks down.	Al mover el mouse adelante se mira abajo.
-Button Prompts	Iconos de botones
-Controller Layout	Disposición del control
-What the controller's buttons do.	Qué hacen los botones del control.
-Modern	Moderno
-The buttons the game shows. Automatic follows the last device used.	Los botones que muestra el juego. Automático sigue al último dispositivo usado.
-Vibration	Vibración
-How strongly the controller vibrates.	Con qué fuerza vibra el control.
-Language	Idioma
-The language of voices and texts.	El idioma de las voces y los textos.
-Menu Size	Tamaño de los menús
-The size of the menus.	El tamaño de los menús.
+The game already pauses in the background.	En segundo plano el juego ya está en pausa.
+
+# Interface
 HUD Size	Tamaño del HUD
-The size of the HUD.	El tamaño de la interfaz.
-HUD Width	Ancho de la interfaz
-Where the HUD sits on wide screens.	Dónde va la interfaz en pantallas anchas.
-HUD Edge Distance	Margen de la interfaz
-How far the HUD stays from the screen's edges.	Distancia de la interfaz a los bordes de la pantalla.
-Skip Intro Logos	Saltar logos iniciales
-Starts at the title screen.	Empieza en la pantalla de título.
-Performance Overlay	Datos de rendimiento
-Shows the frame rate and more in the corner.	Muestra los cuadros y más en la esquina.
-Save Folder	Carpeta de guardado
-Save Backups	Copias de datos guardados
-How many backups to keep.	Cuántas copias se guardan.
-Trico's Drool	Baba de Trico
-Trico drools over the smell pots. Cut before release.	Trico babea sobre las vasijas aromáticas. Eliminado antes del lanzamiento.
-Cut Narration	Narración eliminada
-Hints cut before release. They don't count for the hints trophy.	Pistas eliminadas antes del lanzamiento. No cuentan para el trofeo de las pistas.
-E3 Slow Motion	Cámara lenta del E3
-The jump at the collapsing bridge slows down as in the E3 demo.	El salto en el puente que se derrumba se ralentiza como en la demo del E3.
-Trico Plays	Trico juega
-Trico now and then sniffs and paws the boy. Cut before release.	A veces Trico olfatea y toca al niño. Eliminado antes del lanzamiento.
-Game Folder	Carpeta del juego
-The folder of the game, version 01.00.	La carpeta del juego, versión 01.00.
-Update Folder	Carpeta de actualización
-The folder of update 01.03. Empty if the game folder holds it.	La carpeta de la actualización 01.03. Vacía si está en la carpeta del juego.
-Overlays	Superposiciones
-Other programs draw over the game. Off helps if one crashes it.	Otros programas dibujan sobre el juego. No ayuda si alguno lo bloquea.
-Check for Updates	Buscar actualizaciones
-Looks for a new version at every start.	Busca una versión nueva en cada inicio.
-Free the Mouse	Liberar el mouse
-The key that lets go of the mouse.	La tecla que suelta el mouse.
-# Values
-On	Sí
-Off	No
-Low	Bajo
-High	Alto
-Max	Máx.
-Small	Pequeño
-Full	Completo
-Fast	Rápida
-Smooth	Suave
-Sharp	Nítido
-Custom	Personalizado
-Custom...	Personalizado...
-{} (Custom)	{} (personalizado)
-Automatic	Automático
-Automatic ({})	Automático ({})
-Default	Predeterminado
-Documents	Documentos
-Unlimited	Sin límite
-Display ({})	Pantalla ({})
-Windowed	En ventana
-Borderless	Sin bordes
-Fullscreen	Pantalla completa
-Black Bars	Franjas negras
-Stretch	Estirar
-Same as Desktop	Como el escritorio
-Centred	Centrado
-Full Width	Ancho completo
-{} (Ultrawide)	{} (ultrapanorámica)
-{} (Super Ultrawide)	{} (superultrapanorámica)
-{} % (Supersampling)	{} % (supermuestreo)
-{} % (Native)	{} % (nativa)
-{} % (Ultra Quality)	{} % (ultracalidad)
-{} % (Quality)	{} % (calidad)
-{} % (Balanced)	{} % (equilibrado)
-{} % (Performance)	{} % (rendimiento)
-{} % (Ultra Performance)	{} % (ultrarrendimiento)
-Game's Filter	Filtro del juego
-Half Resolution	Media resolución
-Full Resolution	Resolución completa
+The size of the HUD.	Tamaño del HUD en pantalla.
+HUD Width	Ancho del HUD
+How far the HUD spreads out on an ultrawide screen.	Cuánto se extiende el HUD en una pantalla ultrawide.
+Only used on an ultrawide screen.	Solo disponible en pantallas ultrawide.
+HUD Edge Distance	Margen del HUD
+How far the HUD stays from the edges of the screen.	Distancia entre el HUD y los bordes de la pantalla.
+Menu Size	Tamaño de los menús
+The size of the menus.	Tamaño de los menús en pantalla.
+Performance Overlay	Overlay de rendimiento
+Shows the FPS and more in the corner.	Muestra los FPS y otros datos en una esquina.
+Language	Idioma
+The language of voices, subtitles and menus.	Idioma de las voces, los subtítulos y los menús.
+Skip Intro Logos	Omitir logos iniciales
+Starts at the title screen.	Inicia directamente en la pantalla de título.
+Pause in Background	Pausar en segundo plano
+Pauses the game while another window is in front.	Pausa el juego cuando otra ventana está en primer plano.
+Needs a game restart.	Requiere reiniciar el juego.
+
+# Controls
+Mouse Sensitivity	Sensibilidad del mouse
+How fast the mouse turns the camera.	Velocidad de la cámara con el mouse.
+Vertical Sensitivity	Sensibilidad vertical
+How fast the mouse looks up and down.	Velocidad de la cámara hacia arriba y hacia abajo.
+Invert Mouse X	Invertir eje X del mouse
+Moving the mouse right looks left.	Mueve el mouse a la derecha para mirar a la izquierda.
+Invert Mouse Y	Invertir eje Y del mouse
+Moving the mouse forward looks down.	Mueve el mouse hacia adelante para mirar hacia abajo.
+Button Prompts	Íconos de botones
+The buttons the game shows. Automatic follows what you play with.	Botones que muestra el juego. En automático se adaptan a lo que uses.
 Keyboard & Mouse	Teclado y mouse
-Stereo	Estéreo
-Headphones	Audífonos
-# Keys and buttons
+Controller	Control
+Choose an action, then press its new key or mouse button.	Elige una acción y presiona la nueva tecla o botón del mouse.
+Choose an action, then press its new controller button.	Elige una acción y presiona el nuevo botón del control.
+Change Key...	Cambiar tecla...
+Change Button...	Cambiar botón...
+Reset Bindings	Restablecer controles
+Press the new key for {}. Esc keeps {}.	Presiona la nueva tecla para {}. Esc para mantener {}.
+Press the new button for {}. Esc keeps {}.	Presiona el nuevo botón para {}. Esc para mantener {}.
+All keys and buttons are back to default.	Se restablecieron todos los controles.
 Move Forward	Avanzar
 Move Back	Retroceder
-Move Left	Ir a la izquierda
-Move Right	Ir a la derecha
-Walk (Hold)	Caminar (mantener)
-Jump (Triangle)	Saltar (Triángulo)
-Grab (Circle)	Agarrar (Círculo)
-Crouch (Cross)	Agacharse (Equis)
-Throw (Square)	Lanzar (Cuadrado)
-D-pad Up	Cruceta arriba
-D-pad Down	Cruceta abajo
-D-pad Left	Cruceta izquierda
-D-pad Right	Cruceta derecha
+Move Left	Moverse a la izquierda
+Move Right	Moverse a la derecha
 Camera Up	Cámara arriba
 Camera Down	Cámara abajo
 Camera Left	Cámara a la izquierda
 Camera Right	Cámara a la derecha
-Pause / Back	Pausa / Atrás
-Options	Opciones
-Touchpad	Panel táctil
+Options	Options
+D-pad Up	Cruceta arriba
+D-pad Down	Cruceta abajo
+D-pad Left	Cruceta izquierda
+D-pad Right	Cruceta derecha
+
+# Saves
+Save Folder	Carpeta de guardado
+Where your saves are kept.	Dónde se guardan tus partidas.
+Backups to Keep	Respaldos de partidas
+How many backups to keep.	Cuántos respaldos quieres conservar.
+Backups	Respaldos de partidas
+No Backup	No hay respaldos
+Backup of {}	Respaldo del {}
+Restore	Restaurar
+Restored the backup of {}.	Respaldo del {} restaurado.
+The backup can't be restored. Nothing was changed. {}	No se pudo restaurar el respaldo. No se cambió nada. {}
+Import PS4 Save	Importar partida de PS4
+There is no PS4 save in that folder.	No hay partidas de PS4 en esa carpeta.
+The save can't be imported. {}	No se pudo importar la partida. {}
+
+# Trophies, leaving the game, answers
+Trophy Earned	Trofeo obtenido
+Hidden Trophy	Trofeo oculto
+Platinum	Platino
+Gold	Oro
+Silver	Plata
+Bronze	Bronce
+Quit Game	Salir del juego
+Back to the desktop. Unsaved progress is lost.	Vuelve al escritorio. Se perderá el progreso no guardado.
+Yes	Sí
+No	No
+OK	Aceptar
+Back	Volver
+
+# What a setting is at
+On	Sí
+Off	No
+Fast	Rápido
+Low	Baja
+High	Alta
+Max	Máxima
+FPS Only	Solo FPS
+Detailed	Detallado
+Custom	Personalizada
+Custom...	Personalizado...
+Enter a number from {} to {}.	Ingresa un número de {} a {}.
+{} (Custom)	{} (personalizado)
+Automatic	Automático
+Automatic ({})	Automático ({})
+Default	Predeterminado
+Unlimited	Ilimitado
+Match Screen	Según el monitor
+Match Screen ({})	Según el monitor ({})
+Match Desktop	Como el escritorio
+Windowed	Ventana
+Borderless	Sin bordes
+Fullscreen	Pantalla completa
+Centered	Centrado
+Full Width	Todo el ancho
+Original (PS4)	Original (PS4)
+{} (Original)	{} (original)
+{} % (Original)	{} % (original)
+{} (Ultrawide)	{} (ultrawide)
+{} (Super Ultrawide)	{} (super ultrawide)
+{} % (Supersampling)	{} % (supersampling)
+{} % (Native)	{} % (nativa)
+Native AA	Native AA
+Quality	Quality
+Balanced	Balanced
+Performance	Performance
+Ultra Performance	Ultra Performance
+Stereo	Estéreo
+{} Surround	Envolvente {}
+Documents	Documentos
+
+# The launcher
+Play	Jugar
+Open Logs	Abrir registros
+Join the Discord	Unirse al Discord
+Uninstall	Desinstalar
+Uninstall...	Desinstalar...
+Update	Actualizar
+Undo Update	Deshacer actualización
+Reset	Restablecer
+Reset Settings...	Restablecer configuración...
+Game Folder	Carpeta del juego
+Choose...	Examinar...
+Open	Abrir
+Stop	Detener
+Cancel	Cancelar
+Close	Cerrar
+Game found, version {}	Juego encontrado, versión {}
+Choose the folder that holds the game and its update.	Elige la carpeta con el juego y su actualización.
+The game isn't in this folder.	El juego no está en esta carpeta.
+Update {} is missing. Put it in the game's folder or beside it.	Falta la actualización {}. Colócala en la carpeta del juego o al lado.
+{} is missing.	Falta {}.
+{} is still encrypted. The port needs decrypted files.	{} sigue encriptado. El port necesita archivos desencriptados.
+{} is damaged.	{} está dañado.
+{} is untested but should work.	{} no se probó, pero debería funcionar.
+The update is version {}. The port needs {}.	La actualización es la versión {}. El port necesita la {}.
+Shaders	Shaders
+Not prepared yet, takes a few minutes	Sin preparar, tarda unos minutos
+Preparing shaders, {} %	Preparando shaders, {} %
+Ready	Listos
+Ready, except for some shaders	No se pueden preparar algunos shaders
+Prepare Shaders	Preparar shaders
+The shaders are ready.	Los shaders están listos.
+The shaders aren't prepared yet. The game may stutter without them.	Los shaders todavía no están listos. El juego puede trabarse.
+Play Anyway	Jugar de todos modos
+Safe Mode	Modo seguro
+Starts once in a window with default settings.	Inicia el juego una vez en ventana, con la configuración predeterminada.
+Check for Updates	Buscar actualizaciones
+Looks for a new version when the launcher starts.	Busca una versión nueva al abrir el launcher.
+Desktop Shortcut	Acceso directo en el escritorio
+Start Menu Shortcut	Acceso directo en el menú Inicio
+App Menu Shortcut	Acceso directo en el menú
+The shortcut can't be changed. {}	No se pudo cambiar el acceso directo. {}
+Settings chosen for your {}.	Configuración elegida para tu {}.
+Choosing settings for this PC...	Eligiendo la configuración para esta PC...
+Settings and saves were carried over from {}.	Configuración y partidas recuperadas de {}.
+Some settings or saves weren't carried over. {}	No se pudo recuperar parte de la configuración o de las partidas. {}
+Put all settings back to default?	¿Restablecer toda la configuración?
+All settings are back to default.	Se restableció toda la configuración.
+The settings can't be read.	No se pudo leer la configuración.
+The settings can't be saved. {}	No se pudo guardar la configuración. {}
+Remove the port from this PC? The game's files stay.	¿Desinstalar el port de esta PC? Los archivos del juego se conservan.
+Delete saves too	Eliminar también las partidas guardadas
+The port is removed.	El port se desinstaló.
+The port is removed. Delete the rest by hand. {}	El port se desinstaló. Elimina el resto manualmente. {}
+There are no logs yet.	Todavía no hay registros.
+Download	Descargar
+License	Licencia
+Not Now	Ahora no
+DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	DLSS necesita un archivo de NVIDIA. ¿Descargarlo ahora? Al hacerlo aceptas la licencia de NVIDIA.
+Downloading DLSS, {} %	Descargando DLSS, {} %
+DLSS is ready.	DLSS está listo.
+The file can't be saved. {}	No se pudo guardar el archivo. {}
+
+# Updates
+Version {} is out.	Ya está disponible la versión {}.
+Downloading version {}, {} %	Descargando la versión {}, {} %
+Installing...	Instalando...
+Version {} is installed.	La versión {} está instalada.
+The update was interrupted. The old version is back.	La actualización se interrumpió. Se restauró la versión anterior.
+The new version didn't start. The old one is back.	La versión nueva no arrancó. Se restauró la anterior.
+Close the game first.	Primero cierra el juego.
+The download stopped. {}	La descarga se interrumpió. {}
+The download is damaged. Nothing was changed.	La descarga está dañada. No se cambió nada.
+The update can't be installed. {}	No se pudo instalar la actualización. {}
+
+# How the game ended
+The game is running.	El juego se está ejecutando.
+The game can't be started. {}	No se pudo iniciar el juego. {}
+The game didn't close properly last time. Safe Mode may help.	El juego no se cerró bien la última vez. Prueba el modo seguro.
+The game was started the wrong way. Use the launcher.	El juego no se inició correctamente. Usa el launcher.
+The graphics driver stopped responding. Updating it may help.	El driver de video dejó de responder. Intenta actualizarlo.
+The game is already running.	El juego ya se está ejecutando.
+The game's files are incomplete or damaged.	Los archivos del juego están incompletos o dañados.
+The game needs Vulkan 1.3. Updating your graphics driver may help.	El juego necesita Vulkan 1.3. Intenta actualizar el driver de video.
+The port can't write to its folder. The disk may be full.	El port no puede escribir en su carpeta. Puede que el disco esté lleno.
+Another program is blocking the game. Close overlays and try again.	Otro programa está bloqueando el juego. Cierra los overlays e intenta de nuevo.
+Your processor is too old for the game.	Tu procesador es demasiado antiguo para el juego.
+Your PC ran out of memory. Close other programs and try again.	Tu PC se quedó sin memoria. Cierra otros programas e intenta de nuevo.
+The game crashed. The logs show what happened.	El juego se cerró inesperadamente. Consulta los registros para saber más.
+
+# Keys, mouse buttons and buttons
 Cross	Equis
 Circle	Círculo
 Square	Cuadrado
@@ -234,85 +325,93 @@ Middle Mouse	Clic central
 Mouse {}	Mouse {}
 Wheel Up	Rueda arriba
 Wheel Down	Rueda abajo
+Space	Espacio
+Enter	Enter
 Up Arrow	Flecha arriba
 Down Arrow	Flecha abajo
 Left Arrow	Flecha izquierda
 Right Arrow	Flecha derecha
-Space	Espacio
-Enter	Enter
 Left Shift	Shift izquierdo
 Right Shift	Shift derecho
 Left Ctrl	Ctrl izquierdo
 Right Ctrl	Ctrl derecho
 Left Alt	Alt izquierdo
-Right Alt	Alt derecho
+Right Alt	Alt Gr
 Page Up	Re Pág
 Page Down	Av Pág
+
+# This port's own. Settings
+Graphics Card	Tarjeta gráfica
+The card that draws the game.	La tarjeta que dibuja el juego.
+Ambient Occlusion	Oclusión ambiental
+Soft shading in corners.	Sombreado suave en los rincones.
+Half Resolution	Media resolución
+Full Resolution	Resolución completa
+Chromatic Aberration	Aberración cromática
+Color fringes in light shafts.	Franjas de color en los rayos de luz.
+Reflections	Reflejos
+Reflections on water and wet surfaces.	Reflejos en el agua y en superficies mojadas.
+Volumetric Fog	Niebla volumétrica
+Fog that light shines through.	Niebla que atraviesa la luz.
+Light Shafts	Rayos de luz
+Rays of light through mist and gaps.	Haces de luz entre niebla y huecos.
+Mouse Look	Mirar con el mouse
+The mouse turns the camera.	El mouse gira la cámara.
+Controller Layout	Disposición del control
+What the controller's buttons do.	Qué hacen los botones del control.
+Modern	Moderno
+Vibration	Vibración
+How strongly the controller vibrates.	Con qué fuerza vibra el control.
+Cut content still in the game's files.	Contenido eliminado que sigue en los archivos del juego.
+Trico's Drool	Baba de Trico
+Trico drools over the smell pots. Cut before release.	Trico babea sobre las vasijas aromáticas. Eliminado antes del lanzamiento.
+Cut Narration	Narración eliminada
+Hints cut before release. They don't count for the hints trophy.	Pistas eliminadas antes del lanzamiento. No cuentan para el trofeo de las pistas.
+E3 Slow Motion	Cámara lenta del E3
+The jump at the collapsing bridge slows down as in the E3 demo.	El salto en el puente que se derrumba se ralentiza como en la demo del E3.
+Trico Plays	Trico juega
+Trico now and then sniffs and paws the boy. Cut before release.	A veces Trico olfatea y toca al niño. Eliminado antes del lanzamiento.
+Allow Overlays (Discord, Steam)	Permitir overlays (Discord, Steam)
+Other programs may draw over the game. Turn it off if the game crashes.	Otros programas pueden dibujar sobre el juego. Desactívalo si el juego se cierra solo.
+
+# This port's own. Keys and buttons
+Walk (Hold)	Caminar (mantener)
+Jump (Triangle)	Saltar (Triángulo)
+Grab (Circle)	Agarrar (Círculo)
+Crouch (Cross)	Agacharse (Equis)
+Throw (Square)	Lanzar (Cuadrado)
+Pause / Back	Pausa / Atrás
+Touchpad	Panel táctil
+Free the Mouse	Liberar el mouse
+The key that lets go of the mouse.	La tecla que suelta el mouse.
 Second Key	Segunda tecla
-Controller	Control
 Clear	Borrar
-Reset	Restablecer
-nothing	nada
-Press the new key for {}. Escape keeps {}.	Presiona la nueva tecla para {}. Esc conserva {}.
-Press the new button for {}. Escape keeps {}.	Presiona el nuevo botón para {}. Esc conserva {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.	Presiona la nueva tecla para {}. Retroceso la borra, Esc la conserva.
-Press the new button for {}. Escape keeps it.	Presiona el nuevo botón para {}. Esc lo conserva.
-Select, then press a key or mouse button.	Selecciona y presiona una tecla o un botón del mouse.
-Select, then press a button of the controller.	Selecciona y presiona un botón del control.
 {} is now {}.	{} ahora es {}.
 {} is now {}. {} has it no longer.	{} ahora es {}. {} ya no la tiene.
 {} can't be used. {} stays {}.	{} no sirve. {} sigue en {}.
-All keys and buttons are back to default.	Todas las teclas y botones vuelven a ser los predeterminados.
-# In the game's menu
-Back	Atrás
-Yes	Sí
-No	No
-Trophies	Trofeos
-{} of {} trophies earned.	{} de {} trofeos obtenidos.
-Quit Game	Salir del juego
+
+# This port's own. The game's pages
 Quit the game?	¿Salir del juego?
-Ends the game. The last moments may not be saved.	Cierra el juego. Puede que no se guarden los últimos instantes.
 Put this page back to default?	¿Restablecer esta página?
-Counts from the next start.	Cuenta desde el próximo inicio.
 That can't be changed right now.	Ahora no se puede cambiar.
 Choose Folder	Elegir carpeta
 Another folder for saves. An empty one gets a copy of them.	Otra carpeta para las partidas. Si está vacía, recibe una copia.
 Open Folder	Abrir carpeta
 Shows the save folder.	Muestra la carpeta de guardado.
-Trophy Key	Clave de trofeos
+PS4 Trophy Key (optional)	Clave de trofeos PS4 (opcional)
 Saved	Guardada
 Paste	Pegar
 Copy your PS4 trophy key and select this. With it the game names its trophies.	Copia tu clave de trofeos de PS4 y elige esto. Con ella el juego da nombre a sus trofeos.
 Your PS4 trophy key names the trophies. Copy another one and select this to change it.	Tu clave de trofeos de PS4 da nombre a los trofeos. Copia otra y elige esto para cambiarla.
 The clipboard is empty. Copy the trophy key first.	El portapapeles está vacío. Copia primero la clave de trofeos.
 Trophy {}	Trofeo {}
-Trophy Earned	Trofeo obtenido
-Hidden Trophy	Trofeo oculto
 Its name needs your PS4 trophy key.	Su nombre necesita tu clave de trofeos de PS4.
 Earned	Obtenido
 Not Earned	No obtenido
-Platinum	Platino
-Gold	Oro
-Silver	Plata
-Bronze	Bronce
-# The launcher
-Play	Jugar
-Reset Settings	Restablecer opciones
-Open Logs	Abrir registros
-Join the Discord	Unirse al Discord
-Choosing settings for this PC...	Eligiendo ajustes para este PC...
-Settings are chosen for {}.	Los ajustes son para {}.
-Preparing for your graphics card, {} %	Preparando para tu tarjeta gráfica, {} %
-Play now? The game may stutter until your graphics card is prepared.	¿Jugar ahora? Puede haber tirones hasta que la tarjeta gráfica esté lista.
-Play Now	Jugar ahora
-Wait	Esperar
-The game starts when your graphics card is prepared, {} %	El juego inicia cuando la tarjeta gráfica esté lista, {} %
-Uninstall	Desinstalar
-Update	Actualizar
-Undo Update	Deshacer actualización
-Choose...	Elegir...
-Open	Abrir
-The game's files are fine.	Los archivos están bien.
+
+# This port's own. The launcher
+Update Folder	Carpeta de actualización
 And {} more.	Y {} más.
 Move Here	Mover aquí
 The game lies in the folder of another version, {}. Deleting that deletes the game too.	El juego está en la carpeta de otra versión, {}. Al borrarla también se borra el juego.
@@ -325,91 +424,16 @@ The trophy key doesn't open this game's trophies.	La clave no abre los trofeos d
 The game's files hold no trophies.	Los archivos del juego no contienen trofeos.
 The trophy key is saved.	La clave de trofeos está guardada.
 The trophy key can't be written. {}	No se guarda la clave de trofeos. {}
-Safe Mode	Modo seguro
-Starts once with default graphics and without overlays.	Inicia una vez con gráficos predeterminados y sin superposiciones.
-Desktop Shortcut	Acceso directo de escritorio
-Start Menu Shortcut	Acceso directo en Inicio
-Menu Entry	Entrada en el menú
-Cancel	Cancelar
-OK	Aceptar
-Close	Cerrar
-Restore	Restaurar
-No Backup	Sin copia
-Backup of {}	Copia del {}
 Replaced {}	Reemplazada {}
-Restored the backup of {}.	Restaurada la copia del {}.
-Import PS4 Save	Importar de PS4
 The save is imported.	La partida está importada.
-There is no PS4 save in that folder.	No hay partida de PS4 en esa carpeta.
-The save can't be copied. {}	No se puede copiar la partida. {}
-That backup is gone.	Esa copia ya no existe.
-The backup can't be read. {}	No se puede leer la copia. {}
-The save is in use. Nothing was changed. {}	Partida en uso, sin cambios. {}
-The backup can't be put back. Nothing was changed. {}	No se puede restaurar la copia. No se cambió nada. {}
 The saves can't be copied there. {}	No se pueden copiar allí las partidas. {}
-Settings and saves are taken over from {}.	Configuración y partidas tomadas de {}.
-The version before can't be taken over. {}	No se puede tomar la versión anterior. {}
-The settings can't be read. {}	No se lee la configuración. {}
-The settings can't be read now.	Ahora no se puede leer la configuración.
-The settings can't be written. {}	No se guarda la configuración. {}
-Put all settings back to default?	¿Restablecer toda la configuración?
-All settings are back to default.	Toda la configuración vuelve a ser la predeterminada.
-Remove the port from this PC? The game's files stay.	¿Quitar el port de este PC? Los archivos del juego se quedan.
-Delete saves too	Borrar también las partidas
-The port is removed.	Se quitó el port.
-The port is removed. Delete what is left by hand. {}	Se quitó el port. Borra a mano lo que queda. {}
-There are no logs yet.	Todavía no hay registros.
-# The game's files
-Choose your game folder.	Elige la carpeta del juego.
-There are no game files in {}.	No hay archivos del juego en {}.
-{} is missing.	Falta {}.
-{} is missing or damaged.	{} falta o está dañado.
-{} is damaged.	{} está dañado.
+This is {}. The port needs The Last Guardian.	Esta carpeta contiene {}. El port necesita The Last Guardian.
 {} is incomplete. Copy it again.	{} está incompleto. Cópialo de nuevo.
-{} is still encrypted. The port needs decrypted files.	{} sigue cifrado. El port necesita archivos descifrados.
-{} holds another game.	{} contiene otro juego.
-The port hasn't been tested with this release of the game.	El port no se ha probado con esta versión del juego.
-{} is version {}. The port needs {}.	{} es la versión {}. El port necesita la {}.
 There is no language file in {}, such as {}.	En {} falta un archivo de idioma, como {}.
 The game folder holds only the update. Choose version {} there.	La carpeta del juego solo tiene la actualización. Elige ahí la versión {}.
-The game folder holds the update already. Leave the update folder empty.	La carpeta del juego ya tiene la actualización. Deja vacía la de actualización.
-The update {} is missing. Choose its folder too.	Falta la actualización {}. Elige también su carpeta.
 The update folder holds the game. Choose the update {} there.	La carpeta de actualización tiene el juego. Elige ahí la actualización {}.
 The update is for {}. The game is {}.	La actualización es para {}. El juego es {}.
-# How the game ended
-The game is running.	El juego está en marcha.
-The game can't be started. {}	No se puede iniciar el juego. {}
-The game didn't end properly last time. Safe Mode may help.	El juego no se cerró bien la última vez. El modo seguro puede ayudar.
-The game couldn't start. A current graphics driver may help.	El juego no pudo iniciarse. Un controlador gráfico reciente puede ayudar.
-No graphics card here can draw the game. A current driver may help.	Ninguna tarjeta gráfica puede dibujar el juego. Un controlador reciente puede ayudar.
-The game was started in a way it doesn't know.	El juego se inició de una forma que no conoce.
-The game's files aren't right.	Los archivos del juego no son correctos.
-Another program is in the way of the game. Close overlays and try again.	Otro programa estorba al juego. Cierra las superposiciones e inténtalo de nuevo.
 The game doesn't run under Wine or Proton yet.	El juego aún no funciona con Wine o Proton.
-The game is already running.	El juego ya está en marcha.
-The game can't write to its folder. Move it to another one.	El juego no puede escribir en su carpeta. Muévelo a otra.
 Another program is using your save. Close it and start the game again.	Otro programa está usando tu partida. Ciérralo y vuelve a iniciar el juego.
-The PC ran out of memory. Close other programs and try again.	El PC se quedó sin memoria. Cierra otros programas e inténtalo de nuevo.
-This PC's processor is too old for the game.	El procesador de este PC es demasiado antiguo para el juego.
-The graphics card stopped answering. A current driver may help.	La tarjeta gráfica dejó de responder. Un controlador reciente puede ayudar.
-The game stopped because of a fault.	El juego se detuvo por un fallo.
-The logs show what happened.	Los registros muestran qué pasó.
-Another program was drawing over it. Start the game without such overlays from now on?	Otro programa dibujaba encima. ¿Iniciar el juego sin esas superposiciones a partir de ahora?
-Turn Off Overlays	Quitar superposiciones
-# Updates and downloads
-Version {} is out.	Ya salió la versión {}.
-Downloading version {}, {} %	Descargando versión {}, {} %
-Installing...	Instalando...
-Version {} is installed.	Versión {} instalada.
-The update was interrupted. The old version is back.	Se interrumpió la actualización. Vuelve la versión anterior.
-The new version didn't start. The old one is back.	La versión nueva no arrancó. Vuelve la anterior.
-Close the game first.	Cierra antes el juego.
-The download stopped. {}	La descarga se detuvo. {}
-The download isn't right. Nothing was changed.	La descarga no es correcta. No se cambió nada.
-The folder can't be written to. {}	No se puede escribir en la carpeta. {}
-The disk can't take the update. {}	El disco no deja actualizar. {}
-Download	Descargar
-Download DLSS from NVIDIA? By doing so you accept NVIDIA's license.	¿Descargar DLSS de NVIDIA? Al hacerlo, aceptas la licencia de NVIDIA.
-License	Licencia
-Downloading DLSS, {} %	Descargando DLSS, {} %
-DLSS is ready.	DLSS está listo.
+Another program was drawing over it. Start the game without such overlays from now on?	Otro programa dibujaba encima. ¿Iniciar el juego sin esos overlays a partir de ahora?
+Turn Off Overlays	Desactivar overlays

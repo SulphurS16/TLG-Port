@@ -1,229 +1,320 @@
-# The port's own texts in the language of trico_*.psarc this file is for (words.rs): the English text of en.txt, a tab, this language's. Short, without colons and semicolons.
+# The port's own texts in one of the game's languages, as en.txt has them (tools/words.py checks them).
+
 # Pages
-Game	Spil
-Display	Visning
-Graphics	Grafik
-Image	Billede
-Effects	Effekter
-Controls	Styring
-General	Generelt
-Keys and Buttons	Taster og knapper
-Rebind Keys	Skift taster
-Choose an action, then press its new key or mouse button.	Vælg en handling, og tryk på ny tast eller museknap.
-Rebind Controller	Skift controllerknapper
-Choose an action, then press its new controller button.	Vælg en handling, og tryk på ny controllerknap.
-Saves	Gemte data
-Extras	Ekstra
 PC Settings	Pc-indstillinger
-Frame rate, resolution, screen and window.	Billedhastighed, opløsning, skærm og vindue.
-Quality, ray tracing and the camera.	Kvalitet, raytracing og kamera.
-Anti-aliasing, upscaling, HUD and menus.	Kantudjævning, opskalering, HUD og menuer.
-Blur, glow and other effects.	Sløring, glød og andre effekter.
-Mouse, button prompts, keys and buttons.	Mus, knapsymboler, taster og knapper.
-Sound, language and more.	Lyd, sprog og mere.
-Save folder, backups and PS4 saves.	Gemmemappe, sikkerhedskopier og PS4-gemmer.
-Where saves are kept.	Hvor de gemte data ligger.
-Cut content still in the game's files.	Fjernet indhold, der stadig er i spillets filer.
-# Settings and what they are for
-Frame Rate Limit	Grænse for billedhastighed
-The most frames per second.	Højeste antal billeder i sekundet.
-Enter a number from {} to {}.	Indtast et tal fra {} til {}.
-Stops tearing. Off has the least delay.	Stopper tearing. Fra giver mindst forsinkelse.
-Low Latency	Lav latenstid
-Starts each frame as late as possible for faster response.	Starter hvert billede så sent som muligt for hurtigere respons.
-Frames In Between	Mellembilleder
-Draws more frames for smoother motion when the card has time.	Tegner flere billeder for blødere bevægelser, når kortet har tid.
-Resolution	Opløsning
-The size of the picture.	Billedets størrelse.
-Aspect Ratio	Billedformat
-A wider picture shows more to the sides.	Et bredere billede viser mere i siderne.
-Window Mode	Vinduestilstand
+Game	Spil
+Display	Skærm
+Graphics	Grafik
+Effects	Effekter
+Audio	Lyd
+Interface	Brugerflade
+Controls	Styring
+Key Bindings	Taster og knapper
+Saves	Gemte spil
+Extras	Ekstra
+Trophies	Trofæer
+Window, resolution, frame rate and HDR.	Vindue, opløsning, FPS og HDR.
+Upscaling, quality, ray tracing and the camera.	Upscaling, kvalitet, ray tracing og kamera.
+Sharpening, blur, glow and other effects.	Skarphed, sløring, bloom og andre effekter.
+Volume and speakers.	Lydstyrke og højttalere.
+HUD, menus, overlay and language.	HUD, menuer, overlay og sprog.
+Mouse and button prompts.	Mus og knapikoner.
+Every key, mouse button and controller button.	Alle taster, museknapper og controllerknapper.
+Save folder, backups and PS4 saves.	Mappe til gemte spil, backups og import fra PS4.
+{} of {} trophies earned.	{} af {} trofæer optjent.
+
+# Display
+Window Mode	Skærmtilstand
 Alt+Enter switches between a window and the whole screen.	Alt+Enter skifter mellem vindue og fuld skærm.
 Monitor	Skærm
-The screen the game is on.	Skærmen, spillet vises på.
-Fullscreen Resolution	Opløsning i fuld skærm
-The screen's size in fullscreen.	Skærmens opløsning i fuld skærm.
+The screen the game is on.	Den skærm, spillet vises på.
+You have only one screen.	Du har kun én skærm.
+Resolution	Opløsning
+Automatic matches your screen.	Automatisk følger din skærm.
 Refresh Rate	Opdateringshastighed
-The screen's rate in fullscreen.	Skærmens frekvens i fuld skærm.
-Window Size	Vinduesstørrelse
-The size of the window.	Vinduets størrelse.
-Image Shape	Billedformat
-How the picture fits a window of another shape.	Hvordan billedet passer i et vindue med anden form.
-Window Scaling	Vinduesskalering
-How the picture is enlarged to the window.	Hvordan billedet forstørres til vinduet.
-Needs HDR turned on in the system.	Kræver, at HDR er slået til i systemet.
+How often your screen shows a new picture.	Hvor mange gange i sekundet skærmen opdateres.
+Only used in Fullscreen.	Virker kun i fuld skærm.
+Frame Rate Limit	FPS-grænse
+The highest FPS the game may reach, frames in between included.	Højeste FPS i spillet, inklusive Frames In Between.
+V-Sync	V-Sync
+Stops screen tearing. Off reacts fastest.	Forhindrer screen tearing. Uden V-Sync reagerer spillet hurtigst.
+Frames In Between	Frames In Between
+Extra real frames drawn by the graphics card. Automatic adds them when it has power to spare.	Ekstra, ægte frames. Automatisk tilføjer dem, når grafikkortet har overskud til det.
+Low Latency	Low Latency
+Makes the game react faster to what you press.	Spillet reagerer hurtigere på dine tryk.
+HDR	HDR
+Brighter lights and richer colors on an HDR screen.	Klarere lys og dybere farver på en HDR-skærm.
+Turn on HDR in your system's display settings first.	Slå først HDR til i systemets skærmindstillinger.
 HDR Brightness	HDR-lysstyrke
-How bright white is in HDR.	Hvor lys hvid er i HDR.
-Graphics Card	Grafikkort
-The card that draws the game.	Kortet, der tegner spillet.
-Quality Preset	Kvalitetsforvalg
-Sets filtering, shadows and detail together.	Indstiller filtrering, skygger og detaljer samlet.
-Anti-Aliasing	Kantudjævning
-Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	Glatter kanter. DLSS, FSR og XeSS opskalerer også ved lavere renderingsskala.
-Download DLSS	Hent DLSS
-Render Scale	Renderingsskala
-Lower is faster. Higher is smoother.	Lavere er hurtigere. Højere er blødere.
-Sharpening	Skarphed
-Makes the picture crisper.	Gør billedet skarpere.
-Shadow Quality	Skyggekvalitet
-How sharp shadows are.	Hvor skarpe skygger er.
+The brightness of white in HDR.	Lysstyrken på hvid i HDR.
+Only used with HDR.	Virker kun med HDR.
+
+# Graphics
+Upscaling	Upscaling
+Raises the FPS by rendering fewer pixels and filling in the rest. Also smooths edges.	Giver højere FPS ved at rendere færre pixels og udfylde resten. Udjævner også kanter.
+Upscaling Quality	Upscaling-kvalitet
+Native AA renders at full resolution and looks best. Ultra Performance is fastest.	Native AA renderer i fuld opløsning og er flottest. Ultra Performance er hurtigst.
+Only used with Upscaling.	Virker kun med Upscaling.
+Render Scale	Render Scale
+Higher is sharper, lower is faster.	Højere er skarpere, lavere er hurtigere.
+Only used without Upscaling.	Virker kun uden Upscaling.
+Quality Preset	Grafikkvalitet
+Sets textures, shadows and detail together.	Indstiller teksturer, skygger og detaljer på én gang.
 Texture Filtering	Teksturfiltrering
 Keeps textures sharp at an angle.	Holder teksturer skarpe set skråt.
-Ambient Occlusion	Omgivende skygge
-Soft shading in corners.	Blød skygge i hjørner.
-Ray-Traced AO	Raytracet AO
-Truer shading in corners.	Mere ægte skygge i hjørner.
-Ray-Traced Shadows	Raytracede skygger
-Truer shadows of the sun.	Mere ægte skygger fra solen.
-This graphics card has no ray tracing.	Dette grafikkort har ikke raytracing.
+Shadow Quality	Skyggekvalitet
+How sharp shadows are.	Hvor skarpe skyggerne er.
+Detail Distance	Detaljeafstand
+How far away objects keep their detail.	Hvor langt væk ting bevarer deres detaljer.
+Ray-Traced Shadows	Ray-traced skygger
+More realistic shadows from the sun. Needs a fast graphics card.	Mere realistiske skygger fra solen. Kræver et hurtigt grafikkort.
+Ray-Traced AO	Ray-traced AO
+More realistic shading in corners. Needs a fast graphics card.	Mere realistiske skygger i hjørner. Kræver et hurtigt grafikkort.
+This graphics card has no ray tracing.	Dit grafikkort understøtter ikke ray tracing.
 Field of View	Synsfelt
 How much you see at once.	Hvor meget du kan se på én gang.
 Camera Distance	Kameraafstand
-How far the camera stays behind you.	Hvor langt kameraet holder sig bag dig.
-Detail Distance	Detaljeafstand
-How far away models keep their detail.	Hvor langt væk modeller beholder detaljer.
-Motion Blur	Bevægelsessløring
+How far the camera stays behind you.	Hvor langt bag dig kameraet er.
+
+# Effects
+Sharpening	Skarphed
+Makes the picture crisper.	Gør billedet skarpere.
+Motion Blur	Motion Blur
 Blurs fast movement.	Slører hurtige bevægelser.
 Depth of Field	Dybdeskarphed
-Blurs what is out of focus.	Slører det, der er uden for fokus.
+Blurs what is out of focus.	Slører alt, der er ude af fokus.
 Bloom	Bloom
-A glow around bright lights.	En glød omkring stærke lys.
-Chromatic Aberration	Kromatisk aberration
-Colour fringes in light shafts.	Farvekanter i lysstråler.
-Vignette	Vignettering
-Darker corners of the picture.	Mørkere hjørner i billedet.
-Reflections	Spejlinger
-Reflections on water and wet surfaces.	Spejlinger i vand og våde flader.
-Volumetric Fog	Volumetrisk tåge
-Fog that light shines through.	Tåge, som lyset skinner igennem.
-Light Shafts	Lysstråler
-Rays of light through mist and gaps.	Lysstråler gennem tåge og sprækker.
+A glow around bright lights.	En glød omkring kraftigt lys.
+Vignette	Vignette
+Darker corners of the picture.	Gør billedets hjørner mørkere.
+
+# Audio
 Volume	Lydstyrke
-How loud the game is.	Hvor højt spillet lyder.
-Speaker Setup	Højttaleropsætning
-Headphones needs Windows Sonic or Dolby Atmos.	Hovedtelefoner kræver Windows Sonic eller Dolby Atmos.
+How loud the game is.	Hvor høj lyden er.
 Audio Device	Lydenhed
-The device that plays the sound.	Enheden, der afspiller lyden.
+Where the sound comes out.	Hvor lyden kommer ud.
+Speaker Setup	Højttalere
+Automatic matches your audio device.	Automatisk følger din lydenhed.
 Mute in Background	Lydløs i baggrunden
-Mutes the game while another window is in front.	Lydløs, når et andet vindue er forrest.
+Mutes the game while another window is in front.	Ingen lyd, når et andet vindue er forrest.
+The game already pauses in the background.	Spillet er alligevel på pause i baggrunden.
+
+# Interface
+HUD Size	HUD-størrelse
+The size of the HUD.	Størrelsen på spillets HUD.
+HUD Width	HUD-bredde
+How far the HUD spreads out on an ultrawide screen.	Hvor bredt spillets HUD fylder på en ultrawide-skærm.
+Only used on an ultrawide screen.	Virker kun på en ultrawide-skærm.
+HUD Edge Distance	HUD-margen
+How far the HUD stays from the edges of the screen.	Afstanden mellem HUD og skærmens kanter.
+Menu Size	Menustørrelse
+The size of the menus.	Hvor store menuerne er.
+Performance Overlay	Performance-overlay
+Shows the FPS and more in the corner.	Viser FPS og mere i hjørnet.
+Language	Sprog
+The language of voices, subtitles and menus.	Sproget i tale, undertekster og menuer.
+Skip Intro Logos	Spring intrologoer over
+Starts at the title screen.	Starter direkte på titelskærmen.
 Pause in Background	Pause i baggrunden
-Pauses the game while another window is in front.	Holder pause, når et andet vindue er forrest.
-Mouse Look	Se med musen
-The mouse turns the camera.	Musen drejer kameraet.
+Pauses the game while another window is in front.	Sætter spillet på pause, når et andet vindue er forrest.
+Needs a game restart.	Kræver genstart.
+
+# Controls
 Mouse Sensitivity	Musefølsomhed
 How fast the mouse turns the camera.	Hvor hurtigt musen drejer kameraet.
 Vertical Sensitivity	Lodret følsomhed
-How fast the mouse turns the camera up and down.	Hvor hurtigt musen drejer kameraet op og ned.
-Invert Mouse X	Omvendt mus X
-Moving the mouse right looks left.	Mus mod højre kigger til venstre.
-Invert Mouse Y	Omvendt mus Y
-Moving the mouse forward looks down.	Mus fremad kigger nedad.
-Button Prompts	Knapsymboler
-Controller Layout	Controllerlayout
-What the controller's buttons do.	Hvad controllerens knapper gør.
-Modern	Moderne
-The buttons the game shows. Automatic follows the last device used.	Knapperne, spillet viser. Automatisk følger den senest brugte enhed.
-Vibration	Vibration
-How strongly the controller vibrates.	Hvor kraftigt controlleren vibrerer.
-Language	Sprog
-The language of voices and texts.	Sproget for stemmer og tekster.
-Menu Size	Menustørrelse
-The size of the menus.	Menuernes størrelse.
-HUD Size	HUD-størrelse
-The size of the HUD.	HUD'ens størrelse.
-HUD Width	HUD-bredde
-Where the HUD sits on wide screens.	Hvor HUD'en sidder på brede skærme.
-HUD Edge Distance	HUD-kantafstand
-How far the HUD stays from the screen's edges.	Hvor langt HUD'en holdes fra skærmens kanter.
-Skip Intro Logos	Spring intrologoer over
-Starts at the title screen.	Starter ved titelskærmen.
-Performance Overlay	Ydelsesoverlay
-Shows the frame rate and more in the corner.	Viser billedhastighed med mere i hjørnet.
-Save Folder	Mappe til gemte data
-Save Backups	Sikkerhedskopier af gemte data
-How many backups to keep.	Hvor mange sikkerhedskopier der gemmes.
-Trico's Drool	Tricos savl
-Trico drools over the smell pots. Cut before release.	Trico savler over duftkrukkerne. Fjernet før udgivelsen.
-Cut Narration	Fjernet fortælling
-Hints cut before release. They don't count for the hints trophy.	Tip, der blev fjernet før udgivelsen. De tæller ikke med til tiptrofæet.
-E3 Slow Motion	E3-slowmotion
-The jump at the collapsing bridge slows down as in the E3 demo.	Springet ved den kollapsende bro går langsommere som i E3-demoen.
-Trico Plays	Trico leger
-Trico now and then sniffs and paws the boy. Cut before release.	Trico snuser af og til til drengen og puffer til ham. Fjernet før udgivelsen.
-Game Folder	Spilmappe
-The folder of the game, version 01.00.	Spillets mappe, version 01.00.
-Update Folder	Opdateringsmappe
-The folder of update 01.03. Empty if the game folder holds it.	Mappen med opdatering 01.03. Tom, hvis den ligger i spilmappen.
-Overlays	Overlays
-Other programs draw over the game. Off helps if one crashes it.	Andre programmer tegner oven på spillet. Fra hjælper, hvis et får det til at gå ned.
-Check for Updates	Søg efter opdateringer
-Looks for a new version at every start.	Leder efter en ny version ved hver start.
-Free the Mouse	Frigør musen
-The key that lets go of the mouse.	Tasten, der slipper musen.
-# Values
-On	Til
-Off	Fra
-Low	Lav
-High	Høj
-Max	Maks.
-Small	Lille
-Full	Fuld
-Fast	Hurtig
-Smooth	Blød
-Sharp	Skarp
-Custom	Brugerdefineret
-Custom...	Brugerdefineret ...
-{} (Custom)	{} (brugerdefineret)
-Automatic	Automatisk
-Automatic ({})	Automatisk ({})
-Default	Standard
-Documents	Dokumenter
-Unlimited	Ubegrænset
-Display ({})	Skærmens ({})
-Windowed	I vindue
-Borderless	Uden ramme
-Fullscreen	Fuld skærm
-Black Bars	Sorte bjælker
-Stretch	Stræk ud
-Same as Desktop	Som skrivebordet
-Centred	Centreret
-Full Width	Fuld bredde
-{} (Ultrawide)	{} (ultrabred)
-{} (Super Ultrawide)	{} (superultrabred)
-{} % (Supersampling)	{} % (supersampling)
-{} % (Native)	{} % (indbygget)
-{} % (Ultra Quality)	{} % (ultrakvalitet)
-{} % (Quality)	{} % (kvalitet)
-{} % (Balanced)	{} % (balanceret)
-{} % (Performance)	{} % (ydeevne)
-{} % (Ultra Performance)	{} % (ultraydeevne)
-Game's Filter	Spillets filter
-Half Resolution	Halv opløsning
-Full Resolution	Fuld opløsning
-Keyboard & Mouse	Tastatur og mus
-Stereo	Stereo
-Headphones	Hovedtelefoner
-# Keys and buttons
-Move Forward	Gå frem
-Move Back	Gå tilbage
+How fast the mouse looks up and down.	Hvor hurtigt du kigger op og ned med musen.
+Invert Mouse X	Inverter musens X-akse
+Moving the mouse right looks left.	Når du flytter musen til højre, kigger du til venstre.
+Invert Mouse Y	Inverter musens Y-akse
+Moving the mouse forward looks down.	Når du flytter musen frem, kigger du ned.
+Button Prompts	Knapikoner
+The buttons the game shows. Automatic follows what you play with.	De knapper, spillet viser. Automatisk følger det, du spiller med.
+Keyboard & Mouse	Tastatur & mus
+Controller	Controller
+Choose an action, then press its new key or mouse button.	Vælg en handling, og tryk på den nye tast eller museknap.
+Choose an action, then press its new controller button.	Vælg en handling, og tryk på den nye controllerknap.
+Change Key...	Skift tast...
+Change Button...	Skift knap...
+Reset Bindings	Nulstil til standard
+Press the new key for {}. Esc keeps {}.	Tryk på den nye tast til {}. Esc beholder {}.
+Press the new button for {}. Esc keeps {}.	Tryk på den nye knap til {}. Esc beholder {}.
+All keys and buttons are back to default.	Alle taster og knapper er nulstillet.
+Move Forward	Gå fremad
+Move Back	Gå baglæns
 Move Left	Gå til venstre
 Move Right	Gå til højre
-Walk (Hold)	Gå langsomt (hold)
-Jump (Triangle)	Hop (Trekant)
-Grab (Circle)	Grib (Cirkel)
-Crouch (Cross)	Duk (Kryds)
-Throw (Square)	Kast (Firkant)
-D-pad Up	Retningsknap op
-D-pad Down	Retningsknap ned
-D-pad Left	Retningsknap venstre
-D-pad Right	Retningsknap højre
 Camera Up	Kamera op
 Camera Down	Kamera ned
 Camera Left	Kamera til venstre
 Camera Right	Kamera til højre
-Pause / Back	Pause / Tilbage
 Options	Options
-Touchpad	Pegefelt
+D-pad Up	D-pad op
+D-pad Down	D-pad ned
+D-pad Left	D-pad venstre
+D-pad Right	D-pad højre
+
+# Saves
+Save Folder	Mappe til gemte spil
+Where your saves are kept.	Her ligger dine gemte spil.
+Backups to Keep	Backups af gemte spil
+How many backups to keep.	Hvor mange backups der gemmes.
+Backups	Backups af gemte spil
+No Backup	Ingen backup
+Backup of {}	Backup fra {}
+Restore	Gendan
+Restored the backup of {}.	Backuppen fra {} er gendannet.
+The backup can't be restored. Nothing was changed. {}	Backuppen kan ikke gendannes. Intet er ændret. {}
+Import PS4 Save	Importer gemt PS4-spil
+There is no PS4 save in that folder.	Der er ingen gemte PS4-spil i den mappe.
+The save can't be imported. {}	Det gemte spil kan ikke importeres. {}
+
+# Trophies, leaving the game, answers
+Trophy Earned	Trofæ optjent
+Hidden Trophy	Skjult trofæ
+Platinum	Platin
+Gold	Guld
+Silver	Sølv
+Bronze	Bronze
+Quit Game	Afslut spillet
+Back to the desktop. Unsaved progress is lost.	Tilbage til skrivebordet. Fremskridt, du ikke har gemt, går tabt.
+Yes	Ja
+No	Nej
+OK	OK
+Back	Tilbage
+
+# What a setting is at
+On	Til
+Off	Fra
+Fast	Hurtig
+Low	Lav
+High	Høj
+Max	Maks.
+FPS Only	Kun FPS
+Detailed	Detaljeret
+Custom	Tilpasset
+Custom...	Tilpasset...
+Enter a number from {} to {}.	Indtast et tal fra {} til {}.
+{} (Custom)	{} (tilpasset)
+Automatic	Automatisk
+Automatic ({})	Automatisk ({})
+Default	Standard
+Unlimited	Ubegrænset
+Match Screen	Som skærmen
+Match Screen ({})	Som skærmen ({})
+Match Desktop	Som skrivebordet
+Windowed	Vindue
+Borderless	Kantløst vindue
+Fullscreen	Fuld skærm
+Centered	Centreret
+Full Width	Fuld bredde
+Original (PS4)	Original (PS4)
+{} (Original)	{} (original)
+{} % (Original)	{} % (original)
+{} (Ultrawide)	{} (ultrawide)
+{} (Super Ultrawide)	{} (super ultrawide)
+{} % (Supersampling)	{} % (supersampling)
+{} % (Native)	{} % (native)
+Native AA	Native AA
+Quality	Quality
+Balanced	Balanced
+Performance	Performance
+Ultra Performance	Ultra Performance
+Stereo	Stereo
+{} Surround	{} surround
+Documents	Dokumenter
+
+# The launcher
+Play	Spil
+Open Logs	Åbn logfiler
+Join the Discord	Kom med på Discord
+Uninstall	Afinstaller
+Uninstall...	Afinstaller...
+Update	Opdater
+Undo Update	Fortryd opdatering
+Reset	Nulstil
+Reset Settings...	Nulstil indstillinger...
+Game Folder	Spilmappe
+Choose...	Gennemse...
+Open	Åbn
+Stop	Stop
+Cancel	Annuller
+Close	Luk
+Game found, version {}	Spillet er fundet, version {}
+Choose the folder that holds the game and its update.	Vælg mappen med spillet og opdateringen.
+The game isn't in this folder.	Spillet ligger ikke i denne mappe.
+Update {} is missing. Put it in the game's folder or beside it.	Opdatering {} mangler. Læg den i spillets mappe eller ved siden af.
+{} is missing.	{} mangler.
+{} is still encrypted. The port needs decrypted files.	{} er stadig krypteret. Pc-porten kræver dekrypterede filer.
+{} is damaged.	{} er beskadiget.
+{} is untested but should work.	{} er ikke testet, men burde virke.
+The update is version {}. The port needs {}.	Opdateringen er version {}. Pc-porten kræver {}.
+Shaders	Shaders
+Not prepared yet, takes a few minutes	Ikke klar endnu, tager et par minutter
+Preparing shaders, {} %	Klargører shaders, {} %
+Ready	Klar
+Ready, except for some shaders	Klar, på nær enkelte shaders
+Prepare Shaders	Klargør shaders
+The shaders are ready.	Alle shaders er klar.
+The shaders aren't prepared yet. The game may stutter without them.	Shaders er ikke klargjort endnu. Uden dem kan spillet hakke.
+Play Anyway	Spil alligevel
+Safe Mode	Fejlsikret tilstand
+Starts once in a window with default settings.	Starter én gang i et vindue med standardindstillinger.
+Check for Updates	Søg efter opdateringer
+Looks for a new version when the launcher starts.	Søger efter en ny version, når launcheren starter.
+Desktop Shortcut	Genvej på skrivebordet
+Start Menu Shortcut	Genvej i menuen Start
+App Menu Shortcut	Menupunkt
+The shortcut can't be changed. {}	Genvejen kan ikke ændres. {}
+Settings chosen for your {}.	Indstillinger valgt til dit {}.
+Choosing settings for this PC...	Vælger indstillinger til denne pc...
+Settings and saves were carried over from {}.	Indstillinger og gemte spil er overført fra {}.
+Some settings or saves weren't carried over. {}	Nogle indstillinger eller gemte spil blev ikke overført. {}
+Put all settings back to default?	Nulstil alle indstillinger til standard?
+All settings are back to default.	Alle indstillinger er nulstillet.
+The settings can't be read.	Indstillingerne kan ikke læses.
+The settings can't be saved. {}	Indstillingerne kan ikke gemmes. {}
+Remove the port from this PC? The game's files stay.	Vil du fjerne pc-porten? Spillets filer bliver liggende.
+Delete saves too	Slet også gemte spil
+The port is removed.	Pc-porten er fjernet.
+The port is removed. Delete the rest by hand. {}	Pc-porten er fjernet. Slet selv resten. {}
+There are no logs yet.	Der er ingen logfiler endnu.
+Download	Hent
+License	Licens
+Not Now	Ikke nu
+DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	DLSS kræver en fil fra NVIDIA. Vil du hente den nu? Dermed accepterer du NVIDIAs licens.
+Downloading DLSS, {} %	Henter DLSS, {} %
+DLSS is ready.	DLSS er klar.
+The file can't be saved. {}	Filen kan ikke gemmes. {}
+
+# Updates
+Version {} is out.	Version {} er ude.
+Downloading version {}, {} %	Henter version {}, {} %
+Installing...	Installerer...
+Version {} is installed.	Version {} er installeret.
+The update was interrupted. The old version is back.	Opdateringen blev afbrudt. Den gamle version er gendannet.
+The new version didn't start. The old one is back.	Den nye version startede ikke. Den gamle er gendannet.
+Close the game first.	Luk spillet først.
+The download stopped. {}	Downloadet blev afbrudt. {}
+The download is damaged. Nothing was changed.	Downloadet er beskadiget. Intet er ændret.
+The update can't be installed. {}	Opdateringen kan ikke installeres. {}
+
+# How the game ended
+The game is running.	Spillet kører.
+The game can't be started. {}	Spillet kan ikke startes. {}
+The game didn't close properly last time. Safe Mode may help.	Spillet blev ikke lukket rigtigt sidst. Fejlsikret tilstand kan måske hjælpe.
+The game was started the wrong way. Use the launcher.	Spillet blev startet forkert. Brug launcheren.
+The graphics driver stopped responding. Updating it may help.	Grafikdriveren holdt op med at svare. En opdatering kan måske hjælpe.
+The game is already running.	Spillet kører allerede.
+The game's files are incomplete or damaged.	Spillets filer er ufuldstændige eller beskadigede.
+The game needs Vulkan 1.3. Updating your graphics driver may help.	Spillet kræver Vulkan 1.3. En nyere grafikdriver kan måske hjælpe.
+The port can't write to its folder. The disk may be full.	Pc-porten kan ikke skrive til sin egen mappe. Disken er måske fuld.
+Another program is blocking the game. Close overlays and try again.	Et andet program blokerer spillet. Luk overlays, og prøv igen.
+Your processor is too old for the game.	Din processor er for gammel til spillet.
+Your PC ran out of memory. Close other programs and try again.	Din pc løb tør for hukommelse. Luk andre programmer, og prøv igen.
+The game crashed. The logs show what happened.	Spillet crashede. Logfilerne viser, hvad der skete.
+
+# Keys, mouse buttons and buttons
 Cross	Kryds
 Circle	Cirkel
 Square	Firkant
@@ -232,87 +323,95 @@ Left Mouse	Venstre museknap
 Right Mouse	Højre museknap
 Middle Mouse	Midterste museknap
 Mouse {}	Museknap {}
-Wheel Up	Hjul op
-Wheel Down	Hjul ned
+Wheel Up	Musehjul op
+Wheel Down	Musehjul ned
+Space	Mellemrum
+Enter	Enter
 Up Arrow	Pil op
 Down Arrow	Pil ned
 Left Arrow	Pil venstre
 Right Arrow	Pil højre
-Space	Mellemrum
-Enter	Enter
 Left Shift	Venstre Shift
 Right Shift	Højre Shift
 Left Ctrl	Venstre Ctrl
 Right Ctrl	Højre Ctrl
 Left Alt	Venstre Alt
-Right Alt	Højre Alt
+Right Alt	Alt Gr
 Page Up	Page Up
 Page Down	Page Down
+
+# This port's own. Settings
+Graphics Card	Grafikkort
+The card that draws the game.	Kortet, der tegner spillet.
+Ambient Occlusion	Omgivende skygge
+Soft shading in corners.	Blød skygge i hjørner.
+Half Resolution	Halv opløsning
+Full Resolution	Fuld opløsning
+Chromatic Aberration	Kromatisk aberration
+Color fringes in light shafts.	Farvekanter i lysstråler.
+Reflections	Spejlinger
+Reflections on water and wet surfaces.	Spejlinger i vand og våde flader.
+Volumetric Fog	Volumetrisk tåge
+Fog that light shines through.	Tåge, som lyset skinner igennem.
+Light Shafts	Lysstråler
+Rays of light through mist and gaps.	Lysstråler gennem tåge og sprækker.
+Mouse Look	Se med musen
+The mouse turns the camera.	Musen drejer kameraet.
+Controller Layout	Controllerlayout
+What the controller's buttons do.	Hvad controllerens knapper gør.
+Modern	Moderne
+Vibration	Vibration
+How strongly the controller vibrates.	Hvor kraftigt controlleren vibrerer.
+Cut content still in the game's files.	Fjernet indhold, der stadig er i spillets filer.
+Trico's Drool	Tricos savl
+Trico drools over the smell pots. Cut before release.	Trico savler over duftkrukkerne. Fjernet før udgivelsen.
+Cut Narration	Fjernet fortælling
+Hints cut before release. They don't count for the hints trophy.	Tip, der blev fjernet før udgivelsen. De tæller ikke med til tiptrofæet.
+E3 Slow Motion	E3-slowmotion
+The jump at the collapsing bridge slows down as in the E3 demo.	Springet ved den kollapsende bro går langsommere som i E3-demoen.
+Trico Plays	Trico leger
+Trico now and then sniffs and paws the boy. Cut before release.	Trico snuser af og til til drengen og puffer til ham. Fjernet før udgivelsen.
+Allow Overlays (Discord, Steam)	Tillad overlays (Discord, Steam)
+Other programs may draw over the game. Turn it off if the game crashes.	Andre programmer må tegne oven på spillet. Slå det fra, hvis spillet crasher.
+
+# This port's own. Keys and buttons
+Walk (Hold)	Gå langsomt (hold)
+Jump (Triangle)	Hop (Trekant)
+Grab (Circle)	Grib (Cirkel)
+Crouch (Cross)	Duk (Kryds)
+Throw (Square)	Kast (Firkant)
+Pause / Back	Pause / Tilbage
+Touchpad	Pegefelt
+Free the Mouse	Frigør musen
+The key that lets go of the mouse.	Tasten, der slipper musen.
 Second Key	Anden tast
-Controller	Controller
 Clear	Ryd
-Reset	Nulstil
-nothing	intet
-Press the new key for {}. Escape keeps {}.	Tryk på ny tast for {}. Escape beholder {}.
-Press the new button for {}. Escape keeps {}.	Tryk på ny knap for {}. Escape beholder {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.	Tryk på ny tast for {}. Backspace rydder, Escape beholder.
-Press the new button for {}. Escape keeps it.	Tryk på ny knap for {}. Escape beholder.
-Select, then press a key or mouse button.	Vælg, og tryk på en tast eller museknap.
-Select, then press a button of the controller.	Vælg, og tryk på en knap på controlleren.
 {} is now {}.	{} er nu {}.
 {} is now {}. {} has it no longer.	{} er nu {}. {} har den ikke længere.
 {} can't be used. {} stays {}.	{} kan ikke bruges. {} forbliver {}.
-All keys and buttons are back to default.	Alle taster og knapper er sat til standard.
-# In the game's menu
-Back	Tilbage
-Yes	Ja
-No	Nej
-Trophies	Trofæer
-{} of {} trophies earned.	{} af {} trofæer opnået.
-Quit Game	Afslut spillet
+
+# This port's own. The game's pages
 Quit the game?	Afslut spillet?
-Ends the game. The last moments may not be saved.	Afslutter spillet. De sidste øjeblikke bliver måske ikke gemt.
 Put this page back to default?	Nulstil denne side?
-Counts from the next start.	Gælder fra næste start.
 That can't be changed right now.	Det kan ikke ændres lige nu.
 Choose Folder	Vælg mappe
-Another folder for saves. An empty one gets a copy of them.	En anden mappe til gemte data. En tom får en kopi af dem.
+Another folder for saves. An empty one gets a copy of them.	En anden mappe til gemte spil. En tom får en kopi af dem.
 Open Folder	Åbn mappe
-Shows the save folder.	Viser mappen med gemte data.
-Trophy Key	Trofænøgle
+Shows the save folder.	Viser mappen til gemte spil.
+PS4 Trophy Key (optional)	PS4-trofænøgle (valgfri)
 Saved	Gemt
 Paste	Indsæt
 Copy your PS4 trophy key and select this. With it the game names its trophies.	Kopiér din PS4-trofænøgle, og vælg dette. Med den giver spillet sine trofæer navne.
 Your PS4 trophy key names the trophies. Copy another one and select this to change it.	Din PS4-trofænøgle giver trofæerne navne. Kopiér en anden, og vælg dette for at skifte den.
 The clipboard is empty. Copy the trophy key first.	Udklipsholderen er tom. Kopiér trofænøglen først.
 Trophy {}	Trofæ {}
-Trophy Earned	Trofæ opnået
-Hidden Trophy	Skjult trofæ
 Its name needs your PS4 trophy key.	Navnet kræver din PS4-trofænøgle.
 Earned	Opnået
 Not Earned	Ikke opnået
-Platinum	Platin
-Gold	Guld
-Silver	Sølv
-Bronze	Bronze
-# The launcher
-Play	Spil
-Reset Settings	Nulstil indstillinger
-Open Logs	Åbn logfiler
-Join the Discord	Gå ind på Discord
-Choosing settings for this PC...	Vælger indstillinger til denne pc...
-Settings are chosen for {}.	Indstillingerne er valgt til {}.
-Preparing for your graphics card, {} %	Forbereder dit grafikkort, {} %
-Play now? The game may stutter until your graphics card is prepared.	Spil nu? Spillet kan hakke, indtil dit grafikkort er forberedt.
-Play Now	Spil nu
-Wait	Vent
-The game starts when your graphics card is prepared, {} %	Spillet starter, når dit grafikkort er forberedt, {} %
-Uninstall	Afinstallér
-Update	Opdatér
-Undo Update	Fortryd opdatering
-Choose...	Vælg ...
-Open	Åbn
-The game's files are fine.	Spillets filer er i orden.
+
+# This port's own. The launcher
+Update Folder	Opdateringsmappe
 And {} more.	Og {} mere.
 Move Here	Flyt hertil
 The game lies in the folder of another version, {}. Deleting that deletes the game too.	Spillet ligger i en anden versions mappe, {}. Sletter du den, slettes spillet også.
@@ -325,91 +424,16 @@ The trophy key doesn't open this game's trophies.	Nøglen åbner ikke dette spil
 The game's files hold no trophies.	Spillets filer har ingen trofæer.
 The trophy key is saved.	Trofænøglen er gemt.
 The trophy key can't be written. {}	Trofænøglen blev ikke gemt. {}
-Safe Mode	Fejlsikret tilstand
-Starts once with default graphics and without overlays.	Starter én gang med standardgrafik og uden overlays.
-Desktop Shortcut	Genvej på skrivebordet
-Start Menu Shortcut	Genvej i menuen Start
-Menu Entry	Menupunkt
-Cancel	Annuller
-OK	OK
-Close	Luk
-Restore	Gendan
-No Backup	Ingen sikkerhedskopi
-Backup of {}	Sikkerhedskopi fra {}
 Replaced {}	Erstattet {}
-Restored the backup of {}.	Sikkerhedskopien fra {} er gendannet.
-Import PS4 Save	Importér PS4-data
-The save is imported.	De gemte data er importeret.
-There is no PS4 save in that folder.	Der er ingen PS4-data i den mappe.
-The save can't be copied. {}	De gemte data kan ikke kopieres. {}
-That backup is gone.	Den sikkerhedskopi er væk.
-The backup can't be read. {}	Kopien kan ikke læses. {}
-The save is in use. Nothing was changed. {}	Data er i brug. Intet ændret. {}
-The backup can't be put back. Nothing was changed. {}	Sikkerhedskopien kan ikke gendannes. Intet blev ændret. {}
-The saves can't be copied there. {}	De gemte data kan ikke kopieres dertil. {}
-Settings and saves are taken over from {}.	Indstillinger og gemte data er overtaget fra {}.
-The version before can't be taken over. {}	Den forrige version kan ikke overtages. {}
-The settings can't be read. {}	Indstillingerne kan ikke læses. {}
-The settings can't be read now.	Indstillingerne kan ikke læses lige nu.
-The settings can't be written. {}	Indstillingerne blev ikke gemt. {}
-Put all settings back to default?	Sæt alle indstillinger til standard?
-All settings are back to default.	Alle indstillinger er sat til standard.
-Remove the port from this PC? The game's files stay.	Fjern porten fra denne pc? Spillets filer bliver.
-Delete saves too	Slet også gemte data
-The port is removed.	Porten er fjernet.
-The port is removed. Delete what is left by hand. {}	Porten er fjernet. Slet resten i hånden. {}
-There are no logs yet.	Der er ingen logfiler endnu.
-# The game's files
-Choose your game folder.	Vælg din spilmappe.
-There are no game files in {}.	Der er ingen spilfiler i {}.
-{} is missing.	{} mangler.
-{} is missing or damaged.	{} mangler eller er beskadiget.
-{} is damaged.	{} er beskadiget.
+The save is imported.	Det gemte spil er importeret.
+The saves can't be copied there. {}	De gemte spil kan ikke kopieres dertil. {}
+This is {}. The port needs The Last Guardian.	Dette er {}. Pc-porten kræver The Last Guardian.
 {} is incomplete. Copy it again.	{} er ufuldstændig. Kopiér den igen.
-{} is still encrypted. The port needs decrypted files.	{} er stadig krypteret. Porten kræver dekrypterede filer.
-{} holds another game.	{} indeholder et andet spil.
-The port hasn't been tested with this release of the game.	Porten er ikke testet med denne udgave af spillet.
-{} is version {}. The port needs {}.	{} er version {}. Porten kræver {}.
 There is no language file in {}, such as {}.	I {} mangler en sprogfil som {}.
 The game folder holds only the update. Choose version {} there.	Spilmappen har kun opdateringen. Vælg version {} der.
-The game folder holds the update already. Leave the update folder empty.	Spilmappen har allerede opdateringen. Lad opdateringsmappen være tom.
-The update {} is missing. Choose its folder too.	Opdateringen {} mangler. Vælg også dens mappe.
 The update folder holds the game. Choose the update {} there.	Opdateringsmappen har spillet. Vælg opdateringen {} der.
 The update is for {}. The game is {}.	Opdateringen er til {}. Spillet er {}.
-# How the game ended
-The game is running.	Spillet kører.
-The game can't be started. {}	Spillet kan ikke startes. {}
-The game didn't end properly last time. Safe Mode may help.	Spillet sluttede ikke rigtigt sidst. Fejlsikret tilstand kan hjælpe.
-The game couldn't start. A current graphics driver may help.	Spillet kunne ikke starte. En ny grafikdriver kan hjælpe.
-No graphics card here can draw the game. A current driver may help.	Intet grafikkort her kan tegne spillet. En ny driver kan hjælpe.
-The game was started in a way it doesn't know.	Spillet blev startet på en ukendt måde.
-The game's files aren't right.	Spillets filer er ikke rigtige.
-Another program is in the way of the game. Close overlays and try again.	Et andet program står i vejen for spillet. Luk overlays og prøv igen.
 The game doesn't run under Wine or Proton yet.	Spillet kører endnu ikke under Wine eller Proton.
-The game is already running.	Spillet kører allerede.
-The game can't write to its folder. Move it to another one.	Spillet kan ikke skrive i sin mappe. Flyt det til en anden.
-Another program is using your save. Close it and start the game again.	Et andet program bruger dine gemte data. Luk det, og start spillet igen.
-The PC ran out of memory. Close other programs and try again.	Pc'en løb tør for hukommelse. Luk andre programmer og prøv igen.
-This PC's processor is too old for the game.	Pc'ens processor er for gammel til spillet.
-The graphics card stopped answering. A current driver may help.	Grafikkortet holdt op med at svare. En ny driver kan hjælpe.
-The game stopped because of a fault.	Spillet stoppede på grund af en fejl.
-The logs show what happened.	Logfilerne viser, hvad der skete.
+Another program is using your save. Close it and start the game again.	Et andet program bruger dit gemte spil. Luk det, og start spillet igen.
 Another program was drawing over it. Start the game without such overlays from now on?	Et andet program tegnede oven på. Start spillet uden sådanne overlays fra nu af?
 Turn Off Overlays	Slå overlays fra
-# Updates and downloads
-Version {} is out.	Version {} er udkommet.
-Downloading version {}, {} %	Henter version {}, {} %
-Installing...	Installerer ...
-Version {} is installed.	Version {} er installeret.
-The update was interrupted. The old version is back.	Opdateringen blev afbrudt. Den gamle version er tilbage.
-The new version didn't start. The old one is back.	Den nye version startede ikke. Den gamle er tilbage.
-Close the game first.	Luk spillet først.
-The download stopped. {}	Download stoppede. {}
-The download isn't right. Nothing was changed.	Download er ikke rigtig. Intet blev ændret.
-The folder can't be written to. {}	Der kan ikke skrives i mappen. {}
-The disk can't take the update. {}	Disken afviser opdateringen. {}
-Download	Hent
-Download DLSS from NVIDIA? By doing so you accept NVIDIA's license.	Hent DLSS fra NVIDIA? Dermed accepterer du NVIDIAs licens.
-License	Licens
-Downloading DLSS, {} %	Henter DLSS, {} %
-DLSS is ready.	DLSS er klar.

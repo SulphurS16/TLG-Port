@@ -39,7 +39,7 @@ pub enum Filter {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hdr {
     /// The game's own HDR where Windows HDR is on for its monitor.
-    Auto,
+    On,
     /// SDR always.
     Off,
 }
@@ -245,7 +245,7 @@ pub fn variant_label(code: &str) -> &'static str {
     }
 }
 
-/// Render resolutions accepted (the tested range): sizes up to these sides
+/// Sizes of the picture accepted (the tested range): up to these sides
 /// and at most 3840x2160's pixels (so 32:9 reaches 5120x1440).
 pub const RENDER_MIN: (u32, u32) = (640, 360);
 pub const RENDER_MAX: (u32, u32) = (7680, 2160);
@@ -259,9 +259,9 @@ pub fn render_size_ok((w, h): (u32, u32)) -> bool {
 const SHAPE_MIN: f64 = 4.0 / 3.0;
 const SHAPE_MAX: f64 = 32.0 / 9.0;
 
-/// The picture's shape for the setting `aspect_ratio` (width, height):
-/// None for `auto`, the display area's own. (21:9 is the 2560x1080 kind,
-/// 64:27.)
+/// The picture's shape for `aspect_ratio` (width, height), which files from
+/// before 2026-12-28 may have: None for `auto`, the display area's own.
+/// (21:9 is the 2560x1080 kind, 64:27.)
 pub fn shape_of(setting: &str) -> Option<(u32, u32)> {
     match setting {
         "16:9" => Some((16, 9)),
@@ -303,17 +303,17 @@ fn sized(w: f64, h: f64, a: f64) -> (u32, u32) {
     (w, (h & !1).clamp(RENDER_MIN.1, RENDER_MAX.1))
 }
 
-/// The render size for a display area (`render_resolution = display`): the
+/// The picture's size for a display area (Resolution on Automatic): the
 /// largest size of the picture's shape (`aspect_of`; None: the area's own)
 /// inside it.
 pub fn render_size_for(w: u32, h: u32, shape: Option<(u32, u32)>) -> (u32, u32) {
     sized(w.max(1) as f64, h.max(1) as f64, shape_ratio(shape, (w, h)))
 }
 
-/// The render size for a fixed `render_resolution`: the 16:9 sizes the
-/// settings offer (1280x720 ... 3840x2160) name a height, the width
+/// The size that a file from before 2026-12-28 means by `render_resolution`:
+/// the 16:9 sizes (1280x720 ... 3840x2160) named a height, the width
 /// following the picture's shape (`aspect_of`; None: the display area's);
-/// other sizes stay as written.
+/// other sizes were as written.
 pub fn render_size_fixed((w, h): (u32, u32), shape: Option<(u32, u32)>, area: (u32, u32)) -> (u32, u32) {
     let a = shape_ratio(shape, area);
     if w * 9 != h * 16 || (a - 16.0 / 9.0).abs() < 1e-9 {
@@ -325,12 +325,18 @@ pub fn render_size_fixed((w, h): (u32, u32), shape: Option<(u32, u32)>, area: (u
 }
 
 /// The windowed client size on a monitor with work area `work`: the
-/// configured size (within the work area), else the largest size of the
-/// picture's shape (16:9 unless `aspect_ratio` names one) within 3/4 of the
-/// work area (exactly 16:9, width a multiple of 32: the display render size
-/// is then the window's).
+/// picture's, or as much of it in its shape as there is room for with a
+/// frame round it. Where that is automatic: as large as the player left the
+/// window, else the largest size of the picture's shape (16:9 unless
+/// `aspect_ratio` names one) within 3/4 of the work area (exactly 16:9,
+/// width a multiple of 32: the picture's size is then the window's).
 pub fn window_size(s: &Settings, work: (u32, u32)) -> (u32, u32) {
     let (ww, wh) = work;
+    if let Some((w, h)) = s.resolution {
+        let room = (ww.saturating_sub(16).max(320) as f64, wh.saturating_sub(40).max(180) as f64);
+        let k = (room.0 / w.max(1) as f64).min(room.1 / h.max(1) as f64).min(1.0);
+        return ((w as f64 * k) as u32 & !1, (h as f64 * k) as u32 & !1);
+    }
     if s.window_width >= 320 && s.window_height >= 180 {
         return (s.window_width.min(ww), s.window_height.min(wh));
     }
@@ -347,16 +353,14 @@ pub struct Settings {
     pub display_mode: DisplayMode,
     /// "primary" or a monitor's device name (`\\.\DISPLAY2`).
     pub monitor: String,
-    /// Windowed client size; 0 = automatic.
+    /// As large the player left the window; 0 = automatic.
     pub window_width: u32,
     pub window_height: u32,
-    /// Exclusive fullscreen mode; None = the monitor's current mode.
+    /// How large the picture is, a window with it, and the screen in fullscreen
+    /// where it can be set to that. None: as the screen is, or the window.
     pub resolution: Option<(u32, u32)>,
     /// Exclusive fullscreen refresh rate in Hz; 0 = the current one.
     pub refresh_rate: u32,
-    /// The size the game renders at; None = the display's (16:9 inside the
-    /// fullscreen mode, the monitor, or the window's client area).
-    pub render_resolution: Option<(u32, u32)>,
     pub vsync: VSync,
     pub scaling: Scaling,
     pub filter: Filter,
@@ -393,7 +397,6 @@ impl Settings {
             window_height,
             resolution: crate::table::size(&v.get("resolution")),
             refresh_rate: v.get("refresh_rate").parse().unwrap_or(0),
-            render_resolution: crate::table::size(&v.get("render_resolution")),
             vsync: match v.get("vsync").as_str() {
                 "off" => VSync::Off,
                 "fast" => VSync::Fast,
@@ -401,7 +404,7 @@ impl Settings {
             },
             scaling: if v.get("scaling") == "stretch" { Scaling::Stretch } else { Scaling::Fit },
             filter: if v.get("filter") == "sharp" { Filter::Sharp } else { Filter::Smooth },
-            hdr: if v.get("hdr") == "off" { Hdr::Off } else { Hdr::Auto },
+            hdr: if v.on("hdr") { Hdr::On } else { Hdr::Off },
             frame_cap: FrameCap::of(&v.get("frame_cap")),
             gpu: v.get("gpu"),
             volume: v.get("volume").parse().unwrap_or(100),
@@ -454,7 +457,7 @@ mod tests {
         assert_eq!(s.vsync, VSync::Fast);
         assert_eq!(s.volume, 70);
         assert_eq!(s.game_dir, Some(PathBuf::from("D:\\Games #1\\TLG")));
-        assert_eq!(s.frame_cap, FrameCap::Game);
+        assert_eq!(s.frame_cap, FrameCap::Display);
         assert_eq!(errs.len(), 3, "{errs:?}");
         for (v, want) in [("60 # experimental", FrameCap::Fps(60)), ("display", FrameCap::Display), ("120", FrameCap::Fps(120)), ("off", FrameCap::Off), ("0", FrameCap::Off), ("30", FrameCap::Game), ("165", FrameCap::Fps(165))] {
             let (s, errs) = parse(&format!("frame_cap = {v}\n"));
@@ -468,7 +471,7 @@ mod tests {
         // (Values and lines of older versions.)
         for text in ["hdr = on\nhdr_white = 0\n", "hdr = game\nnew_shaders = skip\n"] {
             let (s, errs) = parse(text);
-            assert!(errs.is_empty() && s.hdr == Hdr::Auto, "{errs:?}");
+            assert!(errs.is_empty() && s.hdr == Hdr::On, "{errs:?}");
         }
         assert_eq!(parse("hdr = maybe\n").1.len(), 1);
     }
@@ -501,16 +504,16 @@ mod tests {
 
     #[test]
     fn render_resolution() {
-        let (s, errs) = parse("render_resolution = 2560x1440\n");
+        let (s, errs) = parse("resolution = 2560x1440\n");
         assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(s.render_resolution, Some((2560, 1440)));
-        let (s, errs) = parse("render_resolution = 8000x5000\n");
-        assert_eq!((s.render_resolution, errs.len()), (None, 1));
-        let (s, errs) = parse("render_resolution = 5120x1440\n");
+        assert_eq!(s.resolution, Some((2560, 1440)));
+        let (s, errs) = parse("resolution = 8000x5000\n");
+        assert_eq!((s.resolution, errs.len()), (None, 1));
+        let (s, errs) = parse("resolution = 5120x1440\n");
         assert!(errs.is_empty(), "{errs:?}");
-        assert_eq!(s.render_resolution, Some((5120, 1440)));
-        let (s, errs) = parse("render_resolution = 7680x2160\n");
-        assert_eq!((s.render_resolution, errs.len()), (None, 1));
+        assert_eq!(s.resolution, Some((5120, 1440)));
+        let (s, errs) = parse("resolution = 7680x2160\n");
+        assert_eq!((s.resolution, errs.len()), (None, 1));
         // The display's own shape (`aspect_ratio = auto`).
         assert_eq!(render_size_for(1920, 1080, None), (1920, 1080));
         assert_eq!(render_size_for(1440, 810, None), (1440, 810));
@@ -548,6 +551,12 @@ mod tests {
         let (w, h) = window_size(&s, (2560, 1392));
         assert_eq!((w, h), (1920, 810));
         assert_eq!(render_size_for(w, h, aspect_of(&s)), (1920, 810));
+        // A window as large as the picture, or in its shape as large as the screen has room for.
+        s.resolution = Some((1600, 900));
+        assert_eq!(window_size(&s, (2560, 1392)), (1600, 900));
+        s.resolution = Some((2560, 1440));
+        let (w, h) = window_size(&s, (2560, 1392));
+        assert!(w < 2560 && h <= 1352 && (w as f32 / h as f32 - 16.0 / 9.0).abs() < 0.01, "{w}x{h}");
     }
 
     #[test]

@@ -789,40 +789,6 @@ pub struct DisplayHdr {
     pub device: String,
 }
 
-/// Whether a display can show HDR, and whether Windows shows it in HDR now. An ordinary display whose colours Windows manages by itself
-/// (Windows 11's automatic colours) has "advanced colour" on as well and is none: the older question can't tell them apart but by its bit for
-/// that, the newer one says it outright. (From another port, `crates/dsconfig/src/display.rs`.)
-unsafe fn hdr_of(p: &windows_sys::Win32::Devices::Display::DISPLAYCONFIG_PATH_INFO) -> (bool, bool) {
-    use windows_sys::Win32::Devices::Display::*;
-    /// Windows 11 24H2's answer (`DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2`, kind 15).
-    #[repr(C)]
-    struct Newer {
-        header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
-        bits: u32,
-        encoding: i32,
-        per_channel: u32,
-        /// 0 ordinary, 1 wide colours, 2 HDR.
-        mode: i32,
-    }
-    unsafe {
-        let mut n: Newer = std::mem::zeroed();
-        (n.header.r#type, n.header.size) = (15, std::mem::size_of::<Newer>() as u32);
-        (n.header.adapterId, n.header.id) = (p.targetInfo.adapterId, p.targetInfo.id);
-        if DisplayConfigGetDeviceInfo(&mut n.header) == 0 {
-            return (n.bits & 1 << 4 != 0, n.mode == 2);
-        }
-        let mut o: DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO = std::mem::zeroed();
-        (o.header.r#type, o.header.size) = (DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, std::mem::size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32);
-        (o.header.adapterId, o.header.id) = (p.targetInfo.adapterId, p.targetInfo.id);
-        if DisplayConfigGetDeviceInfo(&mut o.header) == 0 { hdr_by(o.Anonymous.value) } else { (false, false) }
-    }
-}
-
-/// The older answer's bits: 0 the display takes it, 1 on, 2 wide colours only, 3 switched off by force.
-fn hdr_by(v: u32) -> (bool, bool) {
-    (v & 1 != 0, v & 0b1110 == 0b0010)
-}
-
 pub fn display_hdr() -> Option<DisplayHdr> {
     use std::mem::{size_of, zeroed};
     use windows_sys::Win32::Devices::Display::*;
@@ -852,7 +818,7 @@ pub fn display_hdr() -> Option<DisplayHdr> {
             if String::from_utf16_lossy(&src.viewGdiDeviceName[..n]).to_ascii_lowercase() != String::from_utf16_lossy(device).to_ascii_lowercase() {
                 continue;
             }
-            let (supported, enabled) = hdr_of(p);
+            let (supported, enabled) = tlg_config::screens::hdr_of(p);
             // (SDRWhiteLevel: 1000 = 80 nits.)
             let mut wl: DISPLAYCONFIG_SDR_WHITE_LEVEL = zeroed();
             wl.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
@@ -877,8 +843,8 @@ unsafe fn frame_for_client(hwnd: HWND, w: i32, h: i32) -> (i32, i32) {
     (r.right - r.left, r.bottom - r.top)
 }
 
-/// The default windowed client size on a monitor: settings, else the
-/// largest 16:9 area within 3/4 of its work area.
+/// The windowed client size on a monitor: the picture's, or by itself
+/// (`settings::window_size`).
 fn windowed_client(m: &Monitor) -> (i32, i32) {
     let work = ((m.work.right - m.work.left).max(0) as u32, (m.work.bottom - m.work.top).max(0) as u32);
     let (w, h) = tlg_config::settings::window_size(crate::config::settings(), work);
@@ -886,13 +852,11 @@ fn windowed_client(m: &Monitor) -> (i32, i32) {
 }
 
 /// The size the game renders at (fixed when its executable loads; asked
-/// once): the setting `render_resolution` (development override
-/// TLG_RENDER_SIZE) in the picture's shape (`aspect_ratio`; automatic: the
-/// display's), or that shape's largest size within the display - the
-/// exclusive mode, the monitor (borderless) or the window's client area
-/// (windowed).
+/// once): the setting `resolution` (development override TLG_RENDER_SIZE),
+/// or the largest there is room for on the monitor, or in the window's client
+/// area (windowed), in that one's own shape.
 pub fn render_size() -> (u32, u32) {
-    use tlg_config::settings::{aspect_of, render_size_fixed, render_size_for, render_size_ok};
+    use tlg_config::settings::{aspect_of, render_size_for, render_size_ok};
     let dev = std::env::var("TLG_RENDER_SIZE").ok().and_then(|v| {
         let (w, h) = v.split_once('x')?;
         Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
@@ -901,13 +865,14 @@ pub fn render_size() -> (u32, u32) {
         return r;
     }
     let s = crate::config::settings();
-    let shape = aspect_of(s);
+    if let Some(r) = s.resolution.filter(|&r| render_size_ok(r)) {
+        return r;
+    }
     let area = match unsafe { find_monitor(&s.monitor) } {
         Some(m) => {
             let full = ((m.rect.right - m.rect.left).max(0) as u32, (m.rect.bottom - m.rect.top).max(0) as u32);
             match s.display_mode {
-                DisplayMode::Fullscreen => s.resolution.unwrap_or(full),
-                DisplayMode::Borderless => full,
+                DisplayMode::Fullscreen | DisplayMode::Borderless => full,
                 DisplayMode::Windowed => {
                     let (w, h) = windowed_client(&m);
                     (w as u32, h as u32)
@@ -916,10 +881,20 @@ pub fn render_size() -> (u32, u32) {
         }
         None => (1920, 1080),
     };
-    match s.render_resolution {
-        Some(r) => render_size_fixed(r, shape, area),
-        None => render_size_for(area.0, area.1, shape),
-    }
+    render_size_for(area.0, area.1, aspect_of(s))
+}
+
+/// What a monitor is to be set to in fullscreen (0: as it is): the picture's size, where it can show that, at the rate that is wished for, or its own, or in another size the quickest.
+fn exclusive_mode(size: Option<(u32, u32)>, rate: u32, desktop: (u32, u32), modes: &[(u32, u32, u32)]) -> (u32, u32, u32) {
+    let size = size.filter(|z| *z != desktop && modes.iter().any(|m| (m.0, m.1) == *z));
+    let rates = modes.iter().filter(|m| (m.0, m.1) == size.unwrap_or(desktop)).map(|m| m.2);
+    let hz = match (size, rate) {
+        (None, 0) => 0,
+        (_, 0) => rates.max().unwrap_or(0),
+        (_, r) => rates.min_by_key(|x| x.abs_diff(r)).unwrap_or(r),
+    };
+    let (w, h) = size.unwrap_or((0, 0));
+    (w, h, hz)
 }
 
 /// Switches the monitor to the exclusive mode (only what differs from its
@@ -1057,7 +1032,8 @@ unsafe fn remember_size(hwnd: HWND) {
     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     unsafe { GetClientRect(hwnd, &mut r) };
     let (w, h) = (r.right - r.left, r.bottom - r.top);
-    if w >= 320 && h >= 180 {
+    // (Where the picture has a size of the player's choice the window has it again the next time.)
+    if w >= 320 && h >= 180 && crate::pc_settings::get("resolution") == "display" {
         crate::config::persist("window_width", &w.to_string());
         crate::config::persist("window_height", &h.to_string());
     }
@@ -1295,7 +1271,9 @@ pub fn create(title: &str) -> Result<&'static Window, String> {
             {
                 let mut d = DISPLAY.lock();
                 d.full = if s.display_mode == DisplayMode::Fullscreen { DisplayMode::Fullscreen } else { DisplayMode::Borderless };
-                d.exclusive = (s.resolution.map_or(0, |r| r.0), s.resolution.map_or(0, |r| r.1), s.refresh_rate);
+                let l = tlg_config::screens::list();
+                let m = l.iter().find(|m| m.key.eq_ignore_ascii_case(&s.monitor)).or(l.first());
+                d.exclusive = m.map_or((0, 0, s.refresh_rate), |m| exclusive_mode(s.resolution, s.refresh_rate, m.size, &m.modes));
             }
             let hinst = GetModuleHandleW(std::ptr::null());
             let class = wide("tlg_window");
@@ -1383,4 +1361,17 @@ pub fn create(title: &str) -> Result<&'static Window, String> {
     let (hwnd, hinstance) = rx.recv().map_err(|e| format!("ui thread died: {e}"))??;
     WINDOW.set(Window { hwnd, hinstance }).ok();
     Ok(WINDOW.get().unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screen_is_set_to_the_pictures_size_where_it_can_be() {
+        let modes = [(2560, 1440, 165), (2560, 1440, 120), (2560, 1440, 60), (1920, 1080, 120), (1920, 1080, 60)];
+        let of = |size, rate| exclusive_mode(size, rate, (2560, 1440), &modes);
+        assert_eq!([of(None, 0), of(Some((2560, 1440)), 0), of(Some((1600, 900)), 0)], [(0, 0, 0); 3]);
+        assert_eq!([of(None, 144), of(Some((1920, 1080)), 0), of(Some((1920, 1080)), 60), of(Some((3440, 1440)), 60)], [(0, 0, 165), (1920, 1080, 120), (1920, 1080, 60), (0, 0, 60)]);
+    }
 }

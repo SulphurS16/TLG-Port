@@ -60,13 +60,25 @@ pub fn wanted() -> u32 {
         Ok(v) if v == "auto" => AUTO,
         Ok(v) => v.parse::<u32>().unwrap_or(0).min(MOST),
         Err(_) => match crate::pc_settings::get("frames_between").as_str() {
-            "off" => 0,
-            // (So many always, where the card can do them or not: the player's word.)
-            n => n.parse::<u32>().map_or(AUTO, |n| n.min(MOST)),
+            // (So many always, where the card can do them or not: the player's word. No more than a limit leaves room for: `allowed`.)
+            v => number(v).unwrap_or(AUTO),
         },
     };
     WANTED.store(n, Relaxed);
     n
+}
+/// How many a word means: `3x` so many times the game's own frames, two between; or their number itself.
+fn number(v: &str) -> Option<u32> {
+    match v {
+        "off" => Some(0),
+        "auto" => Some(AUTO),
+        _ => v.strip_suffix('x').map_or_else(|| v.parse::<u32>().ok(), |n| n.parse::<u32>().ok()?.checked_sub(1)).map(|n| n.min(MOST)),
+    }
+}
+/// How many a limit leaves room for: it holds all pictures together, and the game is to keep thirty frames a second of its own (the owner, 2026-12-28). With three behind each at 60 it had fifteen, and moved and
+/// answered like that. (After another port, `between::allowed` there.)
+pub fn allowed(limit: Option<f64>) -> u32 {
+    limit.map_or(MOST, |l| ((l / 29.5) as u32).saturating_sub(1).min(MOST))
 }
 /// The next frame gets so many (`flow` says, by what there is room for).
 pub fn next(n: u32) {
@@ -77,12 +89,7 @@ pub fn switch(s: &str) -> Result<(), String> {
         CHECK.store(true, Relaxed);
         return Ok(());
     }
-    let n = match s {
-        "off" => 0,
-        "auto" => AUTO,
-        "zero" => 1,
-        _ => s.parse::<u32>().map_err(|_| "native between <n>|auto|off|check|zero")?.min(MOST),
-    };
+    let n = if s == "zero" { 1 } else { number(s).ok_or("native between <n>|<n>x|auto|off|check|zero")? };
     ZERO.store(s == "zero", Relaxed);
     WANTED.store(n, Relaxed);
     crate::info!("native: {} between two frames", if n == AUTO { "as many pictures as there is room for".into() } else { format!("{n} pictures") });
@@ -2015,6 +2022,17 @@ pub fn status() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whatever the limit, the game keeps thirty frames of its own; the page's words are times its own frames.
+    #[test]
+    fn a_limit_leaves_the_game_thirty_frames() {
+        assert_eq!([30.0, 59.94, 60.0, 90.0, 120.0, 144.0, 165.0, 240.0].map(|l| allowed(Some(l))), [0, 1, 1, 2, 3, 3, 4, 7]);
+        assert_eq!(allowed(None), MOST);
+        for l in 30..=1000 {
+            assert!(l as f64 / (allowed(Some(l as f64)) + 1) as f64 >= 29.5, "{l}");
+        }
+        assert_eq!(["off", "auto", "2x", "3x", "4x", "3", "x"].map(number), [Some(0), Some(AUTO), Some(1), Some(2), Some(3), Some(3), None]);
+    }
 
     /// A camera at `at` turned by `yaw` degrees, 60 degrees wide: from the world to its screen, and its planes as the engine makes them.
     fn camera(yaw: f64, at: [f64; 3]) -> (M4, Planes) {

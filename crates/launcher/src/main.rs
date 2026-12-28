@@ -3,7 +3,8 @@
 //!
 //!   tlg-launcher                  the window
 //!   tlg-launcher --updated        the same, after an update (the launcher before waits for its window)
-//!   tlg-launcher --play           the same, and the game starts once it is prepared (it was started past the launcher)
+//!   tlg-launcher --play           the same, as if Play had been pressed (the game's program opens it so when it was started by itself and isn't prepared yet)
+//!   tlg-launcher --fetch-dlss     without a window: fetches NVIDIA's file for DLSS, for the game's own page (how far it is in percent, a line each, then `ready`, or what is wrong)
 //!   tlg-launcher --script FILE    for tests, without a window: see `script`
 //!
 //! For tests besides: `TLG_LAUNCHER_ROOT=<folder>` (the package's folder, instead of the program's own), `TLG_LAUNCHER_QUIET=1` (the window is made and never shown, nobody's controllers are read),
@@ -54,12 +55,37 @@ fn main() {
             unsafe { std::env::set_var(n, to.join(d)) };
         }
     }
-    if let ["--script", file] = args[..] {
-        return script(own, Path::new(file));
+    match args[..] {
+        ["--script", file] => return script(own, Path::new(file)),
+        ["--fetch-dlss"] => return fetch_dlss(&Paths::for_exe(&own)),
+        _ => {}
     }
     if let Err(e) = window(&own, args == ["--updated"], args == ["--play"]) {
         tell(&own, &format!("The launcher can't open its window. {e}"));
         std::process::exit(1);
+    }
+}
+
+/// For the game, which reaches no network itself.
+fn fetch_dlss(p: &Paths) {
+    use std::io::Write;
+    let tell = |t: &str| {
+        let mut o = std::io::stdout();
+        let _ = writeln!(o, "{t}").and_then(|()| o.flush());
+    };
+    let last = std::cell::Cell::new(u32::MAX);
+    let r = dlss::fetch(&p.upscalers(), |f| {
+        let n = (f * 100.0) as u32;
+        if last.replace(n) != n {
+            tell(&n.to_string());
+        }
+    });
+    match r {
+        Ok(()) => {
+            dlss::noted(p);
+            tell("ready");
+        }
+        Err(e) => tell(&e),
     }
 }
 
@@ -94,7 +120,7 @@ fn screens(s: &sdl::Sdl) -> Vec<Screen> {
         .map(|d| {
             let mut modes: Vec<(u32, u32, u32)> = d.modes.iter().map(|m| (m.size.0, m.size.1, whole(m.rate))).collect();
             modes.dedup();
-            Screen { key: String::new(), name: d.name, primary: d.primary, size: d.desktop.size, hz: whole(d.desktop.rate), work: d.size, modes }
+            Screen { key: String::new(), name: d.name, primary: d.primary, size: d.desktop.size, hz: whole(d.desktop.rate), work: d.size, modes, hdr: None }
         })
         .collect();
     l.sort_by_key(|s| !s.primary);
@@ -185,7 +211,6 @@ fn window(own: &Path, updated: bool, plays: bool) -> Result<(), String> {
     let s = sdl::load(&folders)?;
     let recovered = !updated && update::recover(&paths.exe_dir);
     let pc = s.languages().into_iter().next();
-    let language = pc.as_ref().and_then(|(l, c)| tlg_config::words::of_pc(l, c)).filter(|l| words::writes(l));
     s.hint("SDL_VIDEO_ALLOW_SCREENSAVER", "1");
     let w = Window::open(s, &Options { title: &format!("{NAME} {}", tlg_config::VERSION), size: (SIZE.0 as u32, SIZE.1 as u32), quiet, on_top: false, plain: true }, |_, _| {})?;
     let mut k = w.scale();
@@ -201,16 +226,18 @@ fn window(own: &Path, updated: bool, plays: bool) -> Result<(), String> {
     }
     light_frame(&w);
     let waker = w.waker();
-    let mut app = App::new(paths, own.to_path_buf(), language, pc, Work::new(Arc::new(move || waker.wake())));
+    let mut app = App::new(paths, own.to_path_buf(), None, pc, Work::new(Arc::new(move || waker.wake())));
     app.screens(screens(s));
     if recovered {
         app.recovered();
     }
     if plays {
-        app.wait_for_it();
+        app.play_soon();
     }
     let mut pads = if quiet { None } else { Pads::start(s, true, None).ok() };
-    let fonts = words::best(language);
+    // (Of the language its texts are in, which the player may change on the first page.)
+    let mut spoken = app.language();
+    let mut fonts = words::best(spoken);
     let mut paper = Paper::new(1, 1);
     let mut stay = Stay::default();
     let (mut pointer, mut held, mut shown, mut hidden, mut writing) = (None, false, false, false, false);
@@ -350,6 +377,10 @@ fn window(own: &Path, updated: bool, plays: bool) -> Result<(), String> {
         if inputs.is_empty() {
             inputs.push(Input::default());
         }
+        if app.language() != spoken {
+            spoken = app.language();
+            fonts = words::best(spoken);
+        }
         if !hidden {
             let (pw, ph) = w.pixels();
             for mut i in inputs {
@@ -440,7 +471,7 @@ fn picture(app: &mut App, paper: &mut Paper, fonts: &dyn Words, (w, h): (u32, u3
 }
 
 /// The same without a window, by a file's lines, for tests: `size W H SCALE`, `language CODE`, `pc LANGUAGE COUNTRY`, `at X Y`, `click X Y`, `wheel N`, `key NAME`, `text ...`, `page NAME`, `catch INPUT`
-/// (given to the control that waits; `none`: Escape), `picked game|update|saves|import PATH`, `wait MS [NAME...]` (what comes until then, or until one of these came), `ended CODE`, `value KEY`, `said`,
+/// (given to the control that waits; `none`: Escape), `choose KEY VALUE` (from its list), `picked game|update|saves|import PATH`, `wait MS [NAME...]` (what comes until then, or until one of these came), `ended CODE`, `value KEY`, `said`,
 /// `wrong`, `saves` (how many backups, and what the save is), `shot FILE`. What it finds goes to `FILE.out`. Only on a folder of the test's own: never on the settings and saves of whoever uses the PC.
 fn script(own: PathBuf, file: &Path) {
     let text = files::read(file).ok().flatten().unwrap_or_default();
@@ -458,12 +489,12 @@ fn script(own: PathBuf, file: &Path) {
     let recovered = update::recover(&paths.exe_dir);
     let mut app = App::new(paths, own, language, pc, Work::new(Arc::new(|| {})));
     // (Screens nobody has, so that the pictures are the same on every PC.)
-    let screen = |key: &str, name: &str, primary, size: (u32, u32), hz| Screen { key: key.into(), name: name.into(), primary, size, hz, work: (size.0, size.1 - 48), modes: [(size, hz), (size, 60), ((1920, 1080), 60)].map(|(z, r)| (z.0, z.1, r)).into() };
+    let screen = |key: &str, name: &str, primary, size: (u32, u32), hz| Screen { key: key.into(), name: name.into(), primary, size, hz, work: (size.0, size.1 - 48), modes: [(size, hz), (size, 60), ((1920, 1080), 60)].map(|(z, r)| (z.0, z.1, r)).into(), hdr: Some(true) };
     app.screens(vec![screen(r"\\.\DISPLAY1", "A Screen", true, (2560, 1440), 165), screen(r"\\.\DISPLAY2", "Another", false, (3440, 1440), 100)]);
     if recovered {
         app.recovered();
     }
-    let fonts = words::best(language);
+    let fonts = words::best(app.language());
     let (mut paper, mut stay) = (Paper::new(1, 1), Stay::default());
     let (mut size, mut k, mut pointer) = ((SIZE.0 as u32, SIZE.1 as u32), 1.0f32, None);
     let mut out = String::new();
@@ -490,6 +521,10 @@ fn script(own: PathBuf, file: &Path) {
                 app.told(Told::Picked(match w { "saves" => work::For::Saves, "import" => work::For::Import, "update" => work::For::Update, _ => work::For::Game }, Some(p.into())));
             }
             "preparing" => app.told(Told::Preparing(n.first().copied().unwrap_or(0.0))),
+            "choose" => {
+                let (k, v) = rest.split_once(' ').unwrap_or((rest, ""));
+                app.choose(k, v);
+            }
             "ended" => app.told(Told::Ended(rest.parse().or_else(|_| u32::from_str_radix(rest.trim_start_matches("0x"), 16)).unwrap_or(1))),
             "wait" => {
                 let (ms, names) = rest.split_once(' ').unwrap_or((rest, "-"));

@@ -1,229 +1,320 @@
-# The port's own texts in the language of trico_*.psarc this file is for (words.rs): the English text of en.txt, a tab, this language's. Short, without colons and semicolons.
+# The port's own texts in one of the game's languages, as en.txt has them (tools/words.py checks them).
+
 # Pages
+PC Settings	PC 设置
 Game	游戏
 Display	显示
-Graphics	图像
-Image	画面
+Graphics	画面
 Effects	特效
+Audio	声音
+Interface	界面
 Controls	操作
-General	一般
-Keys and Buttons	按键设置
-Rebind Keys	更改按键
-Choose an action, then press its new key or mouse button.	选择操作，然后按下新的按键或鼠标键
-Rebind Controller	更改控制器按键
-Choose an action, then press its new controller button.	选择一个动作，再按下新的控制器按钮
+Key Bindings	按键绑定
 Saves	存档
 Extras	附加内容
-PC Settings	PC 设置
-Frame rate, resolution, screen and window.	FPS、分辨率、屏幕和窗口
-Quality, ray tracing and the camera.	画质、光线追踪与摄影机
-Anti-aliasing, upscaling, HUD and menus.	抗锯齿、升频、HUD 和菜单
-Blur, glow and other effects.	模糊、光晕等特效
-Mouse, button prompts, keys and buttons.	鼠标、按键提示、按键设置
-Sound, language and more.	音效、语言等
-Save folder, backups and PS4 saves.	存档文件夹、备份和 PS4 存档
-Where saves are kept.	存档的保存位置
-Cut content still in the game's files.	仍留在游戏文件中的删减内容
-# Settings and what they are for
-Frame Rate Limit	FPS 上限
-The most frames per second.	每秒最多画面数（FPS）
-Enter a number from {} to {}.	请输入 {} 到 {} 之间的数字
-Stops tearing. Off has the least delay.	防止画面撕裂。关闭时延迟最低
-Low Latency	低延迟
-Starts each frame as late as possible for faster response.	尽量推迟每个画面开始，反应更快
-Frames In Between	中间画面
-Draws more frames for smoother motion when the card has time.	显卡有余力时补充画面，更流畅
-Resolution	分辨率
-The size of the picture.	画面大小
-Aspect Ratio	宽高比
-A wider picture shows more to the sides.	更宽的画面可看到更多两侧内容
-Window Mode	窗口模式
-Alt+Enter switches between a window and the whole screen.	Alt+Enter 切换窗口和全屏
+Trophies	奖杯
+Window, resolution, frame rate and HDR.	显示模式、分辨率、FPS 和 HDR。
+Upscaling, quality, ray tracing and the camera.	Upscaling、画质、Ray Tracing 和镜头。
+Sharpening, blur, glow and other effects.	锐化、模糊、泛光等特效。
+Volume and speakers.	音量和扬声器。
+HUD, menus, overlay and language.	HUD、菜单、Overlay 和语言。
+Mouse and button prompts.	鼠标和按键提示。
+Every key, mouse button and controller button.	键盘、鼠标和手柄的所有按键。
+Save folder, backups and PS4 saves.	存档文件夹、备份和 PS4 存档。
+{} of {} trophies earned.	已获得 {} / {} 个奖杯。
+
+# Display
+Window Mode	显示模式
+Alt+Enter switches between a window and the whole screen.	按 Alt+Enter 可在窗口和全屏之间切换。
 Monitor	显示器
-The screen the game is on.	显示游戏的屏幕
-Fullscreen Resolution	全屏分辨率
-The screen's size in fullscreen.	全屏时的屏幕分辨率
+The screen the game is on.	选择用哪台显示器玩游戏。
+You have only one screen.	当前只有一台显示器。
+Resolution	分辨率
+Automatic matches your screen.	设为“自动”时使用屏幕的分辨率。
 Refresh Rate	刷新率
-The screen's rate in fullscreen.	全屏时的屏幕刷新率
-Window Size	窗口大小
-The size of the window.	窗口的大小
-Image Shape	画面比例
-How the picture fits a window of another shape.	画面如何适应不同形状的窗口
-Window Scaling	窗口缩放方式
-How the picture is enlarged to the window.	画面放大到窗口的方式
-Needs HDR turned on in the system.	需在系统中开启 HDR
+How often your screen shows a new picture.	屏幕每秒刷新画面的次数。
+Only used in Fullscreen.	仅在全屏时可用。
+Frame Rate Limit	FPS 上限
+The highest FPS the game may reach, frames in between included.	限制游戏的最高 FPS，Frames In Between 也计算在内。
+V-Sync	V-Sync
+Stops screen tearing. Off reacts fastest.	防止画面撕裂。关闭时延迟最低。
+Frames In Between	Frames In Between
+Extra real frames drawn by the graphics card. Automatic adds them when it has power to spare.	由显卡额外渲染的真实帧。设为“自动”时，显卡有余力才会添加。
+Low Latency	Low Latency
+Makes the game react faster to what you press.	降低操作延迟，让游戏响应更快。
+HDR	HDR
+Brighter lights and richer colors on an HDR screen.	让 HDR 屏幕上的光线更明亮，色彩更丰富。
+Turn on HDR in your system's display settings first.	请先在系统的显示设置中开启 HDR。
 HDR Brightness	HDR 亮度
-How bright white is in HDR.	HDR 中白色的亮度
-Graphics Card	显卡
-The card that draws the game.	绘制游戏的显卡
+The brightness of white in HDR.	调整 HDR 画面中白色的亮度。
+Only used with HDR.	仅在开启 HDR 时可用。
+
+# Graphics
+Upscaling	Upscaling
+Raises the FPS by rendering fewer pixels and filling in the rest. Also smooths edges.	以较低分辨率渲染再放大画面，提升 FPS，同时减少锯齿。
+Upscaling Quality	Upscaling 质量
+Native AA renders at full resolution and looks best. Ultra Performance is fastest.	Native AA 以原生分辨率渲染，画质最好。Ultra Performance 最流畅。
+Only used with Upscaling.	仅在开启 Upscaling 时可用。
+Render Scale	Render Scale
+Higher is sharper, lower is faster.	越高越清晰，越低越流畅。
+Only used without Upscaling.	仅在关闭 Upscaling 时可用。
 Quality Preset	画质预设
-Sets filtering, shadows and detail together.	一起设置过滤、阴影和细节
-Anti-Aliasing	抗锯齿
-Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	平滑边缘。DLSS、FSR 和 XeSS 还可放大低绘制比例
-Download DLSS	下载 DLSS
-Render Scale	绘制比例
-Lower is faster. Higher is smoother.	越低越快，越高越平滑
-Sharpening	锐化
-Makes the picture crisper.	让画面更清晰
-Shadow Quality	阴影质量
-How sharp shadows are.	阴影的清晰度
+Sets textures, shadows and detail together.	一键调整纹理、阴影和细节。
 Texture Filtering	纹理过滤
-Keeps textures sharp at an angle.	让斜视角的纹理保持清晰
-Ambient Occlusion	环境光遮蔽
-Soft shading in corners.	角落的柔和阴影
-Ray-Traced AO	光线追踪环境光遮蔽
-Truer shading in corners.	角落的阴影更真实
-Ray-Traced Shadows	光线追踪阴影
-Truer shadows of the sun.	日光阴影更真实
-This graphics card has no ray tracing.	此显卡不支持光线追踪
-Field of View	视野角度
-How much you see at once.	一次可见的范围
-Camera Distance	摄影机距离
-How far the camera stays behind you.	镜头在你身后的距离
+Keeps textures sharp at an angle.	让斜视角的纹理保持清晰。
+Shadow Quality	阴影质量
+How sharp shadows are.	调整阴影的清晰度。
 Detail Distance	细节距离
-How far away models keep their detail.	模型保持细节的距离
+How far away objects keep their detail.	调整远处物体保留细节的距离。
+Ray-Traced Shadows	Ray Tracing 阴影
+More realistic shadows from the sun. Needs a fast graphics card.	让阳光投下的阴影更真实。需要高性能显卡。
+Ray-Traced AO	Ray Tracing AO
+More realistic shading in corners. Needs a fast graphics card.	让角落的阴影更真实。需要高性能显卡。
+This graphics card has no ray tracing.	这张显卡不支持 Ray Tracing。
+Field of View	视野
+How much you see at once.	数值越大，能看到的范围越广。
+Camera Distance	镜头距离
+How far the camera stays behind you.	调整镜头与角色的距离。
+
+# Effects
+Sharpening	锐化
+Makes the picture crisper.	让画面更清晰锐利。
 Motion Blur	动态模糊
-Blurs fast movement.	模糊快速移动的画面
+Blurs fast movement.	快速移动时产生模糊效果。
 Depth of Field	景深
-Blurs what is out of focus.	模糊焦点以外的事物
+Blurs what is out of focus.	模糊焦点以外的景物。
 Bloom	泛光
-A glow around bright lights.	明亮光源周围的光晕
-Chromatic Aberration	色差
-Colour fringes in light shafts.	光束中的色彩错位
+A glow around bright lights.	让强光周围产生光晕。
 Vignette	暗角
-Darker corners of the picture.	让画面四角变暗
-Reflections	反射
-Reflections on water and wet surfaces.	水面和湿润表面的反射
-Volumetric Fog	体积雾
-Fog that light shines through.	光线穿过的雾
-Light Shafts	光束
-Rays of light through mist and gaps.	穿过雾气和空隙的光束
+Darker corners of the picture.	让画面四角变暗。
+
+# Audio
 Volume	音量
-How loud the game is.	游戏的音量
-Speaker Setup	扬声器配置
-Headphones needs Windows Sonic or Dolby Atmos.	耳机需要 Windows Sonic 或 Dolby Atmos
+How loud the game is.	调整游戏的音量。
 Audio Device	音频设备
-The device that plays the sound.	播放声音的设备
-Mute in Background	后台时静音
-Mutes the game while another window is in front.	其他窗口在前台时静音
-Pause in Background	后台时暂停
-Pauses the game while another window is in front.	其他窗口在前台时暂停
-Mouse Look	鼠标视角
-The mouse turns the camera.	用鼠标转动视角
-Mouse Sensitivity	鼠标灵敏度
-How fast the mouse turns the camera.	鼠标转动视角的速度
-Vertical Sensitivity	垂直灵敏度
-How fast the mouse turns the camera up and down.	鼠标上下转动视角的速度
-Invert Mouse X	鼠标左右反转
-Moving the mouse right looks left.	鼠标右移时向左看
-Invert Mouse Y	鼠标上下反转
-Moving the mouse forward looks down.	鼠标前移时向下看
-Button Prompts	按键提示
-Controller Layout	控制器配置
-What the controller's buttons do.	控制器按键的功能
-Modern	现代
-The buttons the game shows. Automatic follows the last device used.	游戏显示的按键。自动跟随最后使用的设备
-Vibration	振动
-How strongly the controller vibrates.	手柄振动的强度
-Language	语言
-The language of voices and texts.	语音和文字的语言
-Menu Size	菜单大小
-The size of the menus.	菜单的大小
+Where the sound comes out.	选择播放声音的设备。
+Speaker Setup	扬声器设置
+Automatic matches your audio device.	设为“自动”时根据音频设备决定。
+Mute in Background	后台静音
+Mutes the game while another window is in front.	切换到其他窗口时将游戏静音。
+The game already pauses in the background.	游戏在后台时会自动暂停。
+
+# Interface
 HUD Size	HUD 大小
-The size of the HUD.	HUD 的大小
-HUD Width	抬头显示器宽度
-Where the HUD sits on wide screens.	宽屏上 HUD 的位置
-HUD Edge Distance	抬头显示器边距
-How far the HUD stays from the screen's edges.	HUD 与屏幕边缘的距离
-Skip Intro Logos	跳过开场标志
-Starts at the title screen.	从标题画面开始
-Performance Overlay	性能显示
-Shows the frame rate and more in the corner.	在角落显示 FPS 等信息
-Save Folder	存档文件夹
-Save Backups	存档备份
-How many backups to keep.	保留的备份数量
-Trico's Drool	Trico 的口水
-Trico drools over the smell pots. Cut before release.	Trico 会对着香气罐流口水。发售前被删减
-Cut Narration	删减的旁白
-Hints cut before release. They don't count for the hints trophy.	发售前被删减的提示。不计入提示奖杯
-E3 Slow Motion	E3 慢动作
-The jump at the collapsing bridge slows down as in the E3 demo.	在坍塌的桥上跳跃时变慢，如同 E3 演示
-Trico Plays	Trico 玩耍
-Trico now and then sniffs and paws the boy. Cut before release.	Trico 偶尔会嗅一嗅少年，用爪子碰他。发售前被删减
-Game Folder	游戏文件夹
-The folder of the game, version 01.00.	游戏文件夹，版本 01.00
-Update Folder	更新文件夹
-The folder of update 01.03. Empty if the game folder holds it.	更新 01.03 的文件夹。若已在游戏文件夹中则留空
-Overlays	叠加层
-Other programs draw over the game. Off helps if one crashes it.	其他程序在游戏上绘制。若因此崩溃，可设为关闭
-Check for Updates	检查更新
-Looks for a new version at every start.	每次启动时查找新版本
-Free the Mouse	释放鼠标
-The key that lets go of the mouse.	松开鼠标的按键
-# Values
-On	开启
-Off	关闭
-Low	低
-High	高
-Max	最高
-Small	小
-Full	完整
-Fast	快速
-Smooth	平滑
-Sharp	清晰
-Custom	自定义
-Custom...	自定义...
-{} (Custom)	{}（自定义）
-Automatic	自动
-Automatic ({})	自动（{}）
-Default	默认
-Documents	文档
-Unlimited	无限制
-Display ({})	跟随显示器（{}）
-Windowed	窗口
-Borderless	无边框窗口
-Fullscreen	全屏
-Black Bars	黑边
-Stretch	拉伸
-Same as Desktop	与桌面相同
-Centred	居中
-Full Width	全宽
-{} (Ultrawide)	{}（超宽屏）
-{} (Super Ultrawide)	{}（超级超宽屏）
-{} % (Supersampling)	{} %（超级采样）
-{} % (Native)	{} %（原生）
-{} % (Ultra Quality)	{} %（超高质量）
-{} % (Quality)	{} %（质量）
-{} % (Balanced)	{} %（平衡）
-{} % (Performance)	{} %（性能）
-{} % (Ultra Performance)	{} %（超级性能）
-Game's Filter	游戏默认过滤
-Half Resolution	半分辨率
-Full Resolution	全分辨率
+The size of the HUD.	调整 HUD 的大小。
+HUD Width	HUD 宽度
+How far the HUD spreads out on an ultrawide screen.	调整 HUD 在超宽屏上向两侧展开的程度。
+Only used on an ultrawide screen.	仅在超宽屏上可用。
+HUD Edge Distance	HUD 边距
+How far the HUD stays from the edges of the screen.	调整 HUD 与屏幕边缘的距离。
+Menu Size	菜单大小
+The size of the menus.	调整菜单的大小。
+Performance Overlay	性能 Overlay
+Shows the FPS and more in the corner.	在屏幕角落显示 FPS 等信息。
+Language	语言
+The language of voices, subtitles and menus.	语音、字幕和菜单的语言。
+Skip Intro Logos	跳过开场 Logo
+Starts at the title screen.	启动后直接进入标题画面。
+Pause in Background	后台暂停
+Pauses the game while another window is in front.	切换到其他窗口时暂停游戏。
+Needs a game restart.	重启游戏后生效。
+
+# Controls
+Mouse Sensitivity	鼠标灵敏度
+How fast the mouse turns the camera.	调整鼠标转动视角的速度。
+Vertical Sensitivity	垂直灵敏度
+How fast the mouse looks up and down.	调整鼠标上下转动视角的速度。
+Invert Mouse X	反转鼠标 X 轴
+Moving the mouse right looks left.	鼠标右移时视角转向左侧。
+Invert Mouse Y	反转鼠标 Y 轴
+Moving the mouse forward looks down.	鼠标前移时视角转向下方。
+Button Prompts	按键提示
+The buttons the game shows. Automatic follows what you play with.	游戏中显示的按键图标。设为“自动”时随你使用的设备切换。
 Keyboard & Mouse	键盘和鼠标
-Stereo	立体声
-Headphones	耳机
-# Keys and buttons
-Move Forward	向前移动
-Move Back	向后移动
-Move Left	向左移动
-Move Right	向右移动
-Walk (Hold)	步行（按住）
-Jump (Triangle)	跳跃（△）
-Grab (Circle)	抓住（○）
-Crouch (Cross)	蹲下（×）
-Throw (Square)	投掷（□）
-D-pad Up	方向键上
-D-pad Down	方向键下
-D-pad Left	方向键左
-D-pad Right	方向键右
+Controller	手柄
+Choose an action, then press its new key or mouse button.	选择一项操作，然后按下新的按键或鼠标键。
+Choose an action, then press its new controller button.	选择一项操作，然后按下新的手柄按键。
+Change Key...	更改按键...
+Change Button...	更改手柄按键...
+Reset Bindings	恢复默认按键
+Press the new key for {}. Esc keeps {}.	请为“{}”按下新按键。按 Esc 可保留 {}。
+Press the new button for {}. Esc keeps {}.	请为“{}”按下新的手柄按键。按 Esc 可保留 {}。
+All keys and buttons are back to default.	所有按键均已恢复默认。
+Move Forward	前进
+Move Back	后退
+Move Left	左移
+Move Right	右移
 Camera Up	视角向上
 Camera Down	视角向下
 Camera Left	视角向左
 Camera Right	视角向右
-Pause / Back	暂停 / 返回
 Options	OPTIONS 键
-Touchpad	触摸板
+D-pad Up	十字键上
+D-pad Down	十字键下
+D-pad Left	十字键左
+D-pad Right	十字键右
+
+# Saves
+Save Folder	存档文件夹
+Where your saves are kept.	存档的保存位置。
+Backups to Keep	存档备份
+How many backups to keep.	保留的备份数量。
+Backups	存档备份
+No Backup	没有备份
+Backup of {}	{} 的备份
+Restore	恢复
+Restored the backup of {}.	已恢复 {} 的备份。
+The backup can't be restored. Nothing was changed. {}	无法恢复备份，未做任何更改。{}
+Import PS4 Save	导入 PS4 存档
+There is no PS4 save in that folder.	这个文件夹中没有 PS4 存档。
+The save can't be imported. {}	无法导入存档。{}
+
+# Trophies, leaving the game, answers
+Trophy Earned	获得奖杯
+Hidden Trophy	隐藏奖杯
+Platinum	白金奖杯
+Gold	金奖杯
+Silver	银奖杯
+Bronze	铜奖杯
+Quit Game	退出游戏
+Back to the desktop. Unsaved progress is lost.	返回桌面。未保存的进度将会丢失。
+Yes	是
+No	否
+OK	确定
+Back	返回
+
+# What a setting is at
+On	开启
+Off	关闭
+Fast	快速
+Low	低
+High	高
+Max	最高
+FPS Only	仅 FPS
+Detailed	详细
+Custom	自定义
+Custom...	自定义...
+Enter a number from {} to {}.	请输入 {} 到 {} 之间的数字。
+{} (Custom)	{}（自定义）
+Automatic	自动
+Automatic ({})	自动（{}）
+Default	默认
+Unlimited	无限制
+Match Screen	屏幕刷新率
+Match Screen ({})	屏幕刷新率（{}）
+Match Desktop	与桌面相同
+Windowed	窗口化
+Borderless	无边框窗口
+Fullscreen	全屏
+Centered	居中
+Full Width	全宽
+Original (PS4)	原版（PS4）
+{} (Original)	{}（原版）
+{} % (Original)	{}%（原版）
+{} (Ultrawide)	{}（超宽屏）
+{} (Super Ultrawide)	{}（极宽屏）
+{} % (Supersampling)	{}%（超采样）
+{} % (Native)	{}%（原生）
+Native AA	Native AA
+Quality	Quality
+Balanced	Balanced
+Performance	Performance
+Ultra Performance	Ultra Performance
+Stereo	立体声
+{} Surround	{} 声道环绕声
+Documents	文档
+
+# The launcher
+Play	开始游戏
+Open Logs	查看日志
+Join the Discord	加入 Discord
+Uninstall	卸载
+Uninstall...	卸载...
+Update	更新
+Undo Update	恢复旧版本
+Reset	重置
+Reset Settings...	恢复默认设置...
+Game Folder	游戏文件夹
+Choose...	浏览...
+Open	打开
+Stop	停止
+Cancel	取消
+Close	关闭
+Game found, version {}	已找到游戏，版本 {}
+Choose the folder that holds the game and its update.	请选择存放游戏及其更新的文件夹。
+The game isn't in this folder.	这个文件夹中没有游戏。
+Update {} is missing. Put it in the game's folder or beside it.	缺少更新 {}。请将其放入游戏文件夹或其旁边。
+{} is missing.	缺少 {}。
+{} is still encrypted. The port needs decrypted files.	{} 尚未解密。移植版需要解密后的文件。
+{} is damaged.	{} 已损坏。
+{} is untested but should work.	{} 未经测试，但应该可以正常运行。
+The update is version {}. The port needs {}.	现有更新为 {}。移植版需要 {}。
+Shaders	Shader
+Not prepared yet, takes a few minutes	尚未准备，需要几分钟
+Preparing shaders, {} %	正在准备 Shader，{}%
+Ready	已就绪
+Ready, except for some shaders	部分 Shader 无法准备
+Prepare Shaders	准备 Shader
+The shaders are ready.	Shader 已就绪。
+The shaders aren't prepared yet. The game may stutter without them.	Shader 尚未准备。直接开始的话，游戏可能会卡顿。
+Play Anyway	直接开始
+Safe Mode	安全模式
+Starts once in a window with default settings.	以默认设置在窗口中启动一次。
+Check for Updates	自动检查更新
+Looks for a new version when the launcher starts.	启动器打开时检查新版本。
+Desktop Shortcut	桌面快捷方式
+Start Menu Shortcut	开始菜单快捷方式
+App Menu Shortcut	应用菜单快捷方式
+The shortcut can't be changed. {}	无法更改快捷方式。{}
+Settings chosen for your {}.	已根据你的 {} 选择合适的设置。
+Choosing settings for this PC...	正在为这台电脑选择合适的设置...
+Settings and saves were carried over from {}.	已从 {} 继承设置和存档。
+Some settings or saves weren't carried over. {}	部分设置或存档未能继承。{}
+Put all settings back to default?	要将所有设置恢复为默认吗？
+All settings are back to default.	所有设置均已恢复默认。
+The settings can't be read.	无法读取设置。
+The settings can't be saved. {}	无法保存设置。{}
+Remove the port from this PC? The game's files stay.	要从这台电脑上卸载移植版吗？游戏文件会保留。
+Delete saves too	同时删除存档
+The port is removed.	移植版已卸载。
+The port is removed. Delete the rest by hand. {}	移植版已卸载。请手动删除剩余文件。{}
+There are no logs yet.	还没有日志。
+Download	下载
+License	许可协议
+Not Now	以后再说
+DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	DLSS 需要 NVIDIA 提供的文件。现在下载吗？下载即表示你接受 NVIDIA 的许可协议。
+Downloading DLSS, {} %	正在下载 DLSS，{}%
+DLSS is ready.	DLSS 已就绪。
+The file can't be saved. {}	无法保存文件。{}
+
+# Updates
+Version {} is out.	新版本 {} 已发布。
+Downloading version {}, {} %	正在下载版本 {}，{}%
+Installing...	正在安装...
+Version {} is installed.	版本 {} 已安装。
+The update was interrupted. The old version is back.	更新中断，已恢复旧版本。
+The new version didn't start. The old one is back.	新版本无法启动，已恢复旧版本。
+Close the game first.	请先关闭游戏。
+The download stopped. {}	下载中断。{}
+The download is damaged. Nothing was changed.	下载的文件已损坏，未做任何更改。
+The update can't be installed. {}	无法安装更新。{}
+
+# How the game ended
+The game is running.	游戏正在运行。
+The game can't be started. {}	无法启动游戏。{}
+The game didn't close properly last time. Safe Mode may help.	游戏上次没有正常关闭。可以试试安全模式。
+The game was started the wrong way. Use the launcher.	游戏的启动方式不正确。请使用启动器。
+The graphics driver stopped responding. Updating it may help.	显卡驱动停止响应。更新驱动可能会有帮助。
+The game is already running.	游戏已经在运行了。
+The game's files are incomplete or damaged.	游戏文件不完整或已损坏。
+The game needs Vulkan 1.3. Updating your graphics driver may help.	游戏需要 Vulkan 1.3。更新显卡驱动可能会有帮助。
+The port can't write to its folder. The disk may be full.	移植版无法写入自己的文件夹。磁盘可能已满。
+Another program is blocking the game. Close overlays and try again.	其他程序干扰了游戏运行。请关闭 Overlay 后重试。
+Your processor is too old for the game.	你的处理器太旧，无法运行游戏。
+Your PC ran out of memory. Close other programs and try again.	电脑内存不足。请关闭其他程序后重试。
+The game crashed. The logs show what happened.	游戏崩溃了。原因请查看日志。
+
+# Keys, mouse buttons and buttons
 Cross	× 键
 Circle	○ 键
 Square	□ 键
@@ -231,15 +322,15 @@ Triangle	△ 键
 Left Mouse	鼠标左键
 Right Mouse	鼠标右键
 Middle Mouse	鼠标中键
-Mouse {}	鼠标键 {}
+Mouse {}	鼠标 {}
 Wheel Up	滚轮向上
 Wheel Down	滚轮向下
-Up Arrow	上方向键
-Down Arrow	下方向键
-Left Arrow	左方向键
-Right Arrow	右方向键
 Space	空格
 Enter	Enter
+Up Arrow	方向键上
+Down Arrow	方向键下
+Left Arrow	方向键左
+Right Arrow	方向键右
 Left Shift	左 Shift
 Right Shift	右 Shift
 Left Ctrl	左 Ctrl
@@ -248,168 +339,101 @@ Left Alt	左 Alt
 Right Alt	右 Alt
 Page Up	Page Up
 Page Down	Page Down
+
+# This port's own. Settings
+Graphics Card	显卡
+The card that draws the game.	绘制游戏的显卡。
+Ambient Occlusion	环境光遮蔽
+Soft shading in corners.	角落的柔和阴影。
+Half Resolution	半分辨率
+Full Resolution	全分辨率
+Chromatic Aberration	色差
+Color fringes in light shafts.	光束中的色彩错位。
+Reflections	反射
+Reflections on water and wet surfaces.	水面和湿润表面的反射。
+Volumetric Fog	体积雾
+Fog that light shines through.	光线穿过的雾。
+Light Shafts	光束
+Rays of light through mist and gaps.	穿过雾气和空隙的光束。
+Mouse Look	鼠标视角
+The mouse turns the camera.	用鼠标转动视角。
+Controller Layout	手柄配置
+What the controller's buttons do.	手柄按键的功能。
+Modern	现代
+Vibration	振动
+How strongly the controller vibrates.	手柄振动的强度。
+Cut content still in the game's files.	仍留在游戏文件中的删减内容。
+Trico's Drool	Trico 的口水
+Trico drools over the smell pots. Cut before release.	Trico 会对着香气罐流口水。发售前被删减。
+Cut Narration	删减的旁白
+Hints cut before release. They don't count for the hints trophy.	发售前被删减的提示。不计入提示奖杯。
+E3 Slow Motion	E3 慢动作
+The jump at the collapsing bridge slows down as in the E3 demo.	在坍塌的桥上跳跃时变慢，如同 E3 演示。
+Trico Plays	Trico 玩耍
+Trico now and then sniffs and paws the boy. Cut before release.	Trico 偶尔会嗅一嗅少年，用爪子碰他。发售前被删减。
+Allow Overlays (Discord, Steam)	允许 Overlay（Discord、Steam）
+Other programs may draw over the game. Turn it off if the game crashes.	其他程序可以在游戏画面上显示内容。如果游戏崩溃，请关闭此项。
+
+# This port's own. Keys and buttons
+Walk (Hold)	步行（按住）
+Jump (Triangle)	跳跃（△）
+Grab (Circle)	抓住（○）
+Crouch (Cross)	蹲下（×）
+Throw (Square)	投掷（□）
+Pause / Back	暂停 / 返回
+Touchpad	触摸板
+Free the Mouse	释放鼠标
+The key that lets go of the mouse.	松开鼠标的按键。
 Second Key	第二按键
-Controller	控制器
 Clear	清除
-Reset	重置
-nothing	空白
-Press the new key for {}. Escape keeps {}.	按下{}的新按键。Esc 保留 {}
-Press the new button for {}. Escape keeps {}.	按下{}的新按键。Esc 保留 {}
-Press the new key for {}. Backspace clears it, Escape keeps it.	按下{}的新按键。Backspace 清除，Esc 保留
-Press the new button for {}. Escape keeps it.	按下{}的新按钮。Esc 保留
-Select, then press a key or mouse button.	选择后按下按键或鼠标键
-Select, then press a button of the controller.	选择后按下控制器按钮
-{} is now {}.	{} 现在是 {}
-{} is now {}. {} has it no longer.	{}现为 {}。{}不再使用它
-{} can't be used. {} stays {}.	无法使用 {}。{} 仍为 {}
-All keys and buttons are back to default.	所有按键已恢复默认
-# In the game's menu
-Back	返回
-Yes	是
-No	否
-Trophies	奖杯
-{} of {} trophies earned.	已获得 {} / {} 个奖杯
-Quit Game	退出游戏
+Press the new key for {}. Backspace clears it, Escape keeps it.	按下{}的新按键。Backspace 清除，Esc 保留。
+{} is now {}.	{} 现在是 {}。
+{} is now {}. {} has it no longer.	{}现为 {}。{}不再使用它。
+{} can't be used. {} stays {}.	无法使用 {}。{} 仍为 {}。
+
+# This port's own. The game's pages
 Quit the game?	退出游戏？
-Ends the game. The last moments may not be saved.	结束游戏。最后片刻可能不会保存
 Put this page back to default?	将此页恢复为默认？
-Counts from the next start.	下次启动时生效
-That can't be changed right now.	现在无法更改
+That can't be changed right now.	现在无法更改。
 Choose Folder	选择文件夹
-Another folder for saves. An empty one gets a copy of them.	存档的另一个文件夹。空文件夹会得到存档副本
+Another folder for saves. An empty one gets a copy of them.	存档的另一个文件夹。空文件夹会得到存档副本。
 Open Folder	打开文件夹
-Shows the save folder.	显示存档文件夹
-Trophy Key	奖杯密钥
+Shows the save folder.	显示存档文件夹。
+PS4 Trophy Key (optional)	PS4 奖杯密钥（可选）
 Saved	已保存
 Paste	粘贴
-Copy your PS4 trophy key and select this. With it the game names its trophies.	复制你的 PS4 奖杯密钥并选择此项，游戏便会显示奖杯名称
-Your PS4 trophy key names the trophies. Copy another one and select this to change it.	你的 PS4 奖杯密钥用于显示奖杯名称。要更换时请复制另一个并选择此项
-The clipboard is empty. Copy the trophy key first.	剪贴板是空的。请先复制奖杯密钥
+Copy your PS4 trophy key and select this. With it the game names its trophies.	复制你的 PS4 奖杯密钥并选择此项，游戏便会显示奖杯名称。
+Your PS4 trophy key names the trophies. Copy another one and select this to change it.	你的 PS4 奖杯密钥用于显示奖杯名称。要更换时请复制另一个并选择此项。
+The clipboard is empty. Copy the trophy key first.	剪贴板是空的。请先复制奖杯密钥。
 Trophy {}	奖杯 {}
-Trophy Earned	获得奖杯
-Hidden Trophy	隐藏奖杯
-Its name needs your PS4 trophy key.	显示名称需要你的 PS4 奖杯密钥
+Its name needs your PS4 trophy key.	显示名称需要你的 PS4 奖杯密钥。
 Earned	已获得
 Not Earned	未获得
-Platinum	白金
-Gold	金
-Silver	银
-Bronze	铜
-# The launcher
-Play	开始游戏
-Reset Settings	重置设置
-Open Logs	打开日志
-Join the Discord	加入 Discord
-Choosing settings for this PC...	正在为这台电脑选择设置...
-Settings are chosen for {}.	已为 {} 选择设置
-Preparing for your graphics card, {} %	正在为你的显卡准备，{} %
-Play now? The game may stutter until your graphics card is prepared.	现在要玩吗？显卡准备好之前可能会卡顿
-Play Now	立即游玩
-Wait	等待
-The game starts when your graphics card is prepared, {} %	显卡准备好后游戏就会开始，{} %
-Uninstall	卸载
-Update	更新
-Undo Update	撤销更新
-Choose...	选择...
-Open	打开
-The game's files are fine.	游戏文件完好
-And {} more.	还有 {} 项
+
+# This port's own. The launcher
+Update Folder	更新文件夹
+And {} more.	还有 {} 项。
 Move Here	移到此处
-The game lies in the folder of another version, {}. Deleting that deletes the game too.	游戏在另一个版本的文件夹 {} 中。删除该文件夹也会删除游戏
+The game lies in the folder of another version, {}. Deleting that deletes the game too.	游戏在另一个版本的文件夹 {} 中。删除该文件夹也会删除游戏。
 Move the game into this version's folder?	将游戏移到此版本的文件夹？
 Move	移动
 The folder can't be moved. {}	无法移动文件夹。{}
-Your PS4 trophy key, 32 digits. With it the game names its trophies.	你的 PS4 奖杯密钥，共 32 位。有了它，游戏便会显示奖杯名称
-That is no trophy key. One has 32 digits from 0 to F.	这不是奖杯密钥。密钥为 32 位，由 0 到 F 组成
-The trophy key doesn't open this game's trophies.	该密钥无法打开此游戏的奖杯
-The game's files hold no trophies.	游戏文件中没有奖杯
-The trophy key is saved.	奖杯密钥已保存
+Your PS4 trophy key, 32 digits. With it the game names its trophies.	你的 PS4 奖杯密钥，共 32 位。有了它，游戏便会显示奖杯名称。
+That is no trophy key. One has 32 digits from 0 to F.	这不是奖杯密钥。密钥为 32 位，由 0 到 F 组成。
+The trophy key doesn't open this game's trophies.	该密钥无法打开此游戏的奖杯。
+The game's files hold no trophies.	游戏文件中没有奖杯。
+The trophy key is saved.	奖杯密钥已保存。
 The trophy key can't be written. {}	无法保存奖杯密钥。{}
-Safe Mode	安全模式
-Starts once with default graphics and without overlays.	以默认画质且不使用叠加层启动一次
-Desktop Shortcut	桌面快捷方式
-Start Menu Shortcut	开始菜单快捷方式
-Menu Entry	菜单项
-Cancel	取消
-OK	确定
-Close	关闭
-Restore	还原
-No Backup	无备份
-Backup of {}	{}的备份
 Replaced {}	已替换 {}
-Restored the backup of {}.	已还原 {} 的备份
-Import PS4 Save	导入 PS4 存档
-The save is imported.	存档已导入
-There is no PS4 save in that folder.	该文件夹中没有 PS4 存档
-The save can't be copied. {}	无法复制存档。{}
-That backup is gone.	该备份已不存在
-The backup can't be read. {}	无法读取备份。{}
-The save is in use. Nothing was changed. {}	存档正在使用。未做任何更改。{}
-The backup can't be put back. Nothing was changed. {}	无法还原备份。未做任何更改。{}
+The save is imported.	存档已导入。
 The saves can't be copied there. {}	无法将存档复制到那里。{}
-Settings and saves are taken over from {}.	已从 {} 接管设置和存档
-The version before can't be taken over. {}	无法接管之前的版本。{}
-The settings can't be read. {}	无法读取设置。{}
-The settings can't be read now.	目前无法读取设置
-The settings can't be written. {}	无法写入设置。{}
-Put all settings back to default?	将所有设置恢复默认？
-All settings are back to default.	所有设置已恢复默认
-Remove the port from this PC? The game's files stay.	从此电脑删除移植版？游戏文件会保留
-Delete saves too	同时删除存档
-The port is removed.	移植版已删除
-The port is removed. Delete what is left by hand. {}	移植版已删除。请手动删除剩余内容。{}
-There are no logs yet.	尚无日志
-# The game's files
-Choose your game folder.	请选择游戏文件夹
-There are no game files in {}.	{} 中没有游戏文件
-{} is missing.	缺少 {}
-{} is missing or damaged.	{} 缺失或损坏
-{} is damaged.	{} 已损坏
-{} is incomplete. Copy it again.	{} 不完整。请重新复制
-{} is still encrypted. The port needs decrypted files.	{} 仍处于加密状态。移植版需要解密后的文件
-{} holds another game.	{} 中是另一款游戏
-The port hasn't been tested with this release of the game.	尚未用此版本的游戏测试过移植版
-{} is version {}. The port needs {}.	{} 的版本为 {}。移植版需要 {}
-There is no language file in {}, such as {}.	{} 中没有语言文件，例如 {}
-The game folder holds only the update. Choose version {} there.	游戏文件夹中只有更新。请在此选择版本 {}
-The game folder holds the update already. Leave the update folder empty.	游戏文件夹中已有更新。请将更新文件夹留空
-The update {} is missing. Choose its folder too.	缺少更新 {}。请同时选择它的文件夹
-The update folder holds the game. Choose the update {} there.	更新文件夹中是游戏。请在此选择更新 {}
-The update is for {}. The game is {}.	更新适用于 {}。游戏是 {}
-# How the game ended
-The game is running.	游戏正在运行
-The game can't be started. {}	无法启动游戏。{}
-The game didn't end properly last time. Safe Mode may help.	游戏上次未正常结束。可尝试安全模式
-The game couldn't start. A current graphics driver may help.	游戏无法启动。更新显卡驱动可能有帮助
-No graphics card here can draw the game. A current driver may help.	此处没有能绘制游戏的显卡。更新驱动可能有帮助
-The game was started in a way it doesn't know.	游戏以无法识别的方式启动
-The game's files aren't right.	游戏文件不正确
-Another program is in the way of the game. Close overlays and try again.	有其他程序妨碍游戏。请关闭叠加层后重试
-The game doesn't run under Wine or Proton yet.	游戏尚不能在 Wine 或 Proton 下运行
-The game is already running.	游戏已在运行
-The game can't write to its folder. Move it to another one.	游戏无法写入自己的文件夹。请将它移到别处
-Another program is using your save. Close it and start the game again.	有其他程序正在使用你的存档。请关闭它并重新启动游戏
-The PC ran out of memory. Close other programs and try again.	电脑内存不足。请关闭其他程序后重试
-This PC's processor is too old for the game.	此电脑的处理器过旧，无法运行游戏
-The graphics card stopped answering. A current driver may help.	显卡停止响应。更新驱动可能有帮助
-The game stopped because of a fault.	游戏因故障停止
-The logs show what happened.	日志中记录了发生的情况
-Another program was drawing over it. Start the game without such overlays from now on?	有其他程序在游戏上绘制。今后不使用这类叠加层启动游戏？
-Turn Off Overlays	关闭叠加层
-# Updates and downloads
-Version {} is out.	版本 {} 已发布
-Downloading version {}, {} %	正在下载版本 {}，{} %
-Installing...	正在安装...
-Version {} is installed.	版本 {} 已安装
-The update was interrupted. The old version is back.	更新被中断。已恢复旧版本
-The new version didn't start. The old one is back.	新版本未能启动。已恢复旧版本
-Close the game first.	请先关闭游戏
-The download stopped. {}	下载已停止。{}
-The download isn't right. Nothing was changed.	下载内容不正确。未做任何更改
-The folder can't be written to. {}	无法写入文件夹。{}
-The disk can't take the update. {}	磁盘无法完成更新。{}
-Download	下载
-Download DLSS from NVIDIA? By doing so you accept NVIDIA's license.	从 NVIDIA 下载 DLSS？下载即表示接受 NVIDIA 的许可协议
-License	许可协议
-Downloading DLSS, {} %	正在下载 DLSS，{} %
-DLSS is ready.	DLSS 已就绪
+This is {}. The port needs The Last Guardian.	这是 {}。移植版需要 The Last Guardian。
+{} is incomplete. Copy it again.	{} 不完整。请重新复制。
+There is no language file in {}, such as {}.	{} 中没有语言文件，例如 {}。
+The game folder holds only the update. Choose version {} there.	游戏文件夹中只有更新。请在此选择版本 {}。
+The update folder holds the game. Choose the update {} there.	更新文件夹中是游戏。请在此选择更新 {}。
+The update is for {}. The game is {}.	更新适用于 {}。游戏是 {}。
+The game doesn't run under Wine or Proton yet.	游戏尚不能在 Wine 或 Proton 下运行。
+Another program is using your save. Close it and start the game again.	有其他程序正在使用你的存档。请关闭它并重新启动游戏。
+Another program was drawing over it. Start the game without such overlays from now on?	有其他程序在游戏画面上显示内容。今后不使用 Overlay 启动游戏吗？
+Turn Off Overlays	关闭 Overlay

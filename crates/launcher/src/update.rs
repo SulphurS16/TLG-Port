@@ -190,7 +190,7 @@ pub fn download(from: &str, part: &Path, size: u64, far: &impl Fn(f32)) -> Resul
 /// Fetches a release and unpacks it beside the installed files. `far`: how far it is, 0 to 1. Its files' names.
 pub fn fetch(root: &Path, o: &Offer, far: impl Fn(f32)) -> Result<Vec<String>, String> {
     let dir = place(root);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("The folder can't be written to. {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("The update can't be installed. {e}"))?;
     let signature = get(&o.signature, 1024)?;
     let part = dir.join(format!("{}.part", o.version));
     // (What another version left goes; what this one has already is gone on with.)
@@ -203,7 +203,7 @@ pub fn fetch(root: &Path, o: &Offer, far: impl Fn(f32)) -> Result<Vec<String>, S
     let fine = key().is_some_and(|k| signed(&k, &zip, &signature));
     if !fine || zip.len() as u64 != o.size {
         let _ = std::fs::remove_file(&part);
-        return Err("The download isn't right. Nothing was changed.".into());
+        return Err("The download is damaged. Nothing was changed.".into());
     }
     let to = dir.join("new");
     let _ = std::fs::remove_dir_all(&to);
@@ -211,7 +211,7 @@ pub fn fetch(root: &Path, o: &Offer, far: impl Fn(f32)) -> Result<Vec<String>, S
     if said_version(&to) != version(&o.version) || !names.iter().any(|n| n == LIST) {
         let _ = std::fs::remove_dir_all(&to);
         let _ = std::fs::remove_file(&part);
-        return Err("The download isn't right. Nothing was changed.".into());
+        return Err("The download is damaged. Nothing was changed.".into());
     }
     let _ = std::fs::remove_file(&part);
     Ok(names)
@@ -255,7 +255,7 @@ fn plain(n: &str) -> Option<String> {
 
 /// Unpacks a zip (stored or deflated, each file checked) into a new folder. Its files' names.
 fn unpack(z: &[u8], to: &Path) -> Result<Vec<String>, String> {
-    let bad = || "The download isn't right. Nothing was changed.".to_string();
+    let bad = || "The download is damaged. Nothing was changed.".to_string();
     let u16_at = |o: usize| z.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or_else(bad);
     let u32_at = |o: usize| z.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).ok_or_else(bad);
     let end = (0..z.len().saturating_sub(21)).rev().take(1 << 16).find(|&i| z[i..].starts_with(b"PK\x05\x06")).ok_or_else(bad)?;
@@ -285,7 +285,7 @@ fn unpack(z: &[u8], to: &Path) -> Result<Vec<String>, String> {
         let f = to.join(&name);
         std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
         let mut w = std::fs::File::create(&f).map_err(|e| e.to_string())?;
-        w.write_all(&out).and_then(|()| w.sync_all()).map_err(|e| format!("The disk can't take the update. {e}"))?;
+        w.write_all(&out).and_then(|()| w.sync_all()).map_err(|e| format!("The update can't be installed. {e}"))?;
         names.push(name);
     }
     if names.is_empty() { Err(bad()) } else { Ok(names) }

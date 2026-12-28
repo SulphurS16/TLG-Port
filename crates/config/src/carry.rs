@@ -27,7 +27,7 @@ const PROGRAMS: [&str; 2] = [LAUNCHER, GAME];
 /// What a profile holds: (file or folder, what it is, in the user folder
 /// rather than the cache folder).
 /// (What versions up to 0.8.3 compiled for their renderer is of no use to this one.)
-const ITEMS: [(&str, &str, bool); 8] = [
+const ITEMS: [(&str, &str, bool); 9] = [
     ("settings.txt", "settings", true),
     ("input.txt", "key bindings", true),
     ("settings-backups", "settings", true),
@@ -36,6 +36,7 @@ const ITEMS: [(&str, &str, bool); 8] = [
     ("saves", "saves", true),
     ("save-backups", "save backups", true),
     ("programs", "shader cache", false),
+    ("upscalers", "DLSS", false),
 ];
 
 /// An earlier version's profile.

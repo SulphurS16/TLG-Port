@@ -61,6 +61,13 @@ pub fn here() -> Here {
     HERE.lock().clone().unwrap_or_default()
 }
 
+/// NVIDIA's file for DLSS is there now.
+pub fn has_dlss() {
+    if let Some(h) = HERE.lock().as_mut() {
+        (h.dlss, h.dlss_file) = (true, false);
+    }
+}
+
 /// `--this-pc`: the same without a game or a window.
 pub fn this_pc(p: &tlg_config::paths::Paths) {
     crate::layers::prepare(false);

@@ -2,11 +2,14 @@
 //! stays as it is, remarks and what this version doesn't know included, but the value of what is changed. A file that is there and can't be read is never written over.
 //!
 //! `window_size` is two lines there, `window_width` and `window_height`; the quality preset is none, the settings it sets say which one it is, and the controller's layout is its buttons.
+//!
+//! **What versions before had otherwise** is understood as it was meant, and written anew once the player changes it: three sizes (`one_size`), the upscalers' part of them, one speed of the mouse for both ways.
 
 use crate::bindings::{Bindings, LAYOUT, LAYOUTS, layout_of};
 use crate::kv::{KvFile, strip_comment};
 use crate::paths::Paths;
-use crate::table::{self, DEFS, Def, GONE, PAGES, PRESET, PRESETS, Page, Shown, def, normalize};
+use crate::settings::{render_size_fixed, render_size_ok, shape_of};
+use crate::table::{self, DEFS, Def, GONE, PAGES, PRESET, PRESETS, Page, QUALITY, Shown, def, normalize};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,11 +19,25 @@ const WINDOW: [&str; 2] = ["window_width", "window_height"];
 /// The mouse's speed as versions before had it: one line for both ways.
 const BOTH_WAYS: &str = "mouse_sensitivity";
 const WAYS: [&str; 2] = ["mouse_sensitivity_x", "mouse_sensitivity_y"];
-/// How much the upscalers enlarged, as versions before had it: the render scale is that now, with and without them.
+/// How much the picture was enlarged, as versions up to 0.8.3 had it, with an upscaler or without one: that one's quality now, or the render scale.
 const UPSCALING: &str = "upscaling";
 const SCALE: &str = "render_scale";
+const UPSCALER: &str = "upscaler";
 fn scale_of(upscaling: &str) -> Option<&'static str> {
     [("quality", "67"), ("balanced", "58"), ("performance", "50"), ("ultra_performance", "33")].iter().find(|x| x.0 == upscaling.trim().to_ascii_lowercase()).map(|x| x.1)
+}
+/// The picture's own size, as versions before 2026-12-28 had it: beside it stood that of the screen in fullscreen (`resolution`, which is the one there is now) and that of the window.
+const PICTURE: &str = "render_resolution";
+const RESOLUTION: &str = "resolution";
+/// The one size that those said together. In fullscreen the screen's counted where the picture's went by it. The usual sizes of the picture named a height: how wide it was went by its shape, or by the
+/// `screen`'s.
+fn one_size(mode: &str, picture: &str, full: &str, shape: Option<(u32, u32)>, screen: impl Fn() -> Option<(u32, u32)>) -> String {
+    let named = |z: (u32, u32)| format!("{}x{}", z.0, z.1);
+    if let Some(z) = table::size(picture).filter(|z| render_size_ok(*z)) {
+        let z = if z.0 * 9 != z.1 * 16 { z } else { render_size_fixed(z, shape, if shape.is_some() { z } else { screen().unwrap_or(z) }) };
+        return named(z);
+    }
+    if mode == "fullscreen" { full.to_string() } else { "display".into() }
 }
 
 /// The size of menus and hints together, as versions before had it: each has its own now.
@@ -34,6 +51,8 @@ pub struct Values {
     changed: BTreeMap<&'static str, bool>,
     /// There is a settings file.
     pub there: bool,
+    /// It has the three sizes of before.
+    sizes: bool,
 }
 impl PartialEq for Values {
     fn eq(&self, o: &Values) -> bool {
@@ -53,19 +72,22 @@ fn said<'a>(d: &Def, raw: &'a str) -> &'a str {
 impl Values {
     /// From the texts of both files, and what in the settings couldn't be taken (for the log).
     pub fn parse(settings: &str, input: &str) -> (Values, Vec<String>) {
-        Values::of(&KvFile::parse(settings), &KvFile::parse(input))
+        Values::of(&KvFile::parse(settings), &KvFile::parse(input), || None)
     }
 
-    fn of(settings: &KvFile, input: &KvFile) -> (Values, Vec<String>) {
+    fn of(settings: &KvFile, input: &KvFile, screen: impl Fn() -> Option<(u32, u32)>) -> (Values, Vec<String>) {
         let (mut v, mut errors) = (Values::default(), Vec::new());
         let mut window = [0u32; 2];
-        let (mut before, mut size) = (None, None);
+        let (mut before, mut size, mut picture) = (None, None, None);
         for (_, k, raw) in settings.entries() {
             if k == UPSCALING {
                 before = scale_of(strip_comment(raw));
             }
             if k == BOTH_SIZES {
                 size = Some(strip_comment(raw).to_string());
+            }
+            if k == PICTURE {
+                picture = Some(strip_comment(raw).to_string());
             }
             if let Some(i) = WINDOW.iter().position(|w| *w == k) {
                 match strip_comment(raw).parse() {
@@ -85,6 +107,16 @@ impl Values {
         }
         if let Some(s) = before.filter(|_| !v.says(SCALE)) {
             v.set.insert(SCALE, s.to_string());
+        }
+        // (With an upscaler the scale was that one's: it has its quality for it now.)
+        if v.get(UPSCALER) != "off" && !v.says(QUALITY) {
+            v.set.insert(QUALITY, table::quality_of(v.get(SCALE).parse().unwrap_or(100)).to_string());
+            v.set.remove(SCALE);
+        }
+        if let Some(p) = picture {
+            let one = one_size(&v.get("display_mode"), &p, &v.get(RESOLUTION), shape_of(&v.get("aspect_ratio")), screen);
+            v.set.insert(RESOLUTION, one);
+            v.sizes = true;
         }
         for d in SIZES.into_iter().filter_map(def) {
             if let Some(value) = size.as_ref().filter(|_| !v.says(d.key)).and_then(|s| normalize(d, s).ok()) {
@@ -110,7 +142,7 @@ impl Values {
     /// Both files' settings. An error: one is there that can't be read now.
     pub fn read(p: &Paths) -> io::Result<(Values, Vec<String>)> {
         let (settings, input) = (KvFile::load(&p.settings_file())?, KvFile::load(&p.input_file())?);
-        let (mut v, errors) = Values::of(&settings, &input);
+        let (mut v, errors) = Values::of(&settings, &input, || crate::screens::list().first().map(|s| s.size));
         v.there = settings.entries().next().is_some();
         Ok((v, errors))
     }
@@ -142,16 +174,32 @@ impl Values {
         }
         // (The sizes and rates are another screen's now, the rates another size's.)
         let with: &[&str] = match key {
-            "monitor" => &["resolution", "refresh_rate"],
-            "resolution" => &["refresh_rate"],
+            "monitor" => &[RESOLUTION, "refresh_rate"],
+            RESOLUTION => &["refresh_rate", "aspect_ratio"],
             _ => &[],
         };
         if self.get(key) != value {
             with.iter().for_each(|k| self.clear(k));
         }
+        // (What is worked out from lines of before is written with what it hangs on, or it would be another the next time.)
+        match key {
+            "display_mode" if self.sizes => _ = self.changed.insert(RESOLUTION, true),
+            UPSCALER => {
+                let quality = self.get(QUALITY);
+                self.set.insert(QUALITY, quality);
+                self.changed.insert(QUALITY, true);
+            }
+            _ => {}
+        }
         self.set.insert(d.key, value);
         self.changed.insert(d.key, true);
         Ok(())
+    }
+    /// For one start only: nothing of it is written.
+    pub fn for_now(&mut self, key: &str, value: &str) {
+        if let Some((d, v)) = def(key).and_then(|d| Some((d, normalize(d, value).ok()?))) {
+            self.set.insert(d.key, v);
+        }
     }
     /// As if the files said nothing of these. Nothing of it is written: for one start only.
     pub fn leave_out(&mut self, keys: impl IntoIterator<Item = &'static str>) {
@@ -232,9 +280,14 @@ impl Values {
             return line(WINDOW[1], &h.to_string());
         }
         line(key, &value);
-        if key == SCALE && f.get(UPSCALING).is_some() {
+        // (What says the same in a version before's words goes: this one says it now.)
+        if [SCALE, QUALITY].contains(&key) && f.get(UPSCALING).is_some() {
             f.remove(UPSCALING);
-            f.set(SCALE, &value);
+            f.set(key, &value);
+        }
+        if key == RESOLUTION && f.get(PICTURE).is_some() {
+            f.remove(PICTURE);
+            f.set(RESOLUTION, &value);
         }
         if SIZES.contains(&key) && f.get(BOTH_SIZES).is_some() {
             f.remove(BOTH_SIZES);
@@ -258,14 +311,13 @@ fn remark(d: &Def) -> String {
     format!("# {}. {}{}", d.label, d.help, table::may(d))
 }
 
-/// The settings of a page or a file with their remarks, at what they are at first. (What the game can't do yet isn't in it.)
+/// The settings of a page or a file with their remarks, at what they are at first. (What the game can't do yet isn't in it, nor what only files from before have.)
 pub fn commented(input: bool) -> String {
     let mut s = String::new();
     let pages = [Page::Game].into_iter().chain(PAGES.iter().map(|p| p.0)).chain([Page::None]);
     for page in pages {
-        for d in DEFS.iter().filter(|d| d.page == page && d.input == input && d.shown != Shown::Later && d.key != PRESET && d.key != LAYOUT) {
+        for d in DEFS.iter().filter(|d| d.page == page && d.input == input && !matches!(d.shown, Shown::Later | Shown::File) && d.key != PRESET && d.key != LAYOUT) {
             let lines = match d.key {
-                "window_size" => WINDOW.map(|k| format!("{k} = 0\n")).concat(),
                 // (A file just made is one whose first start is still to come.)
                 "auto_settings" => "auto_settings = pending\n".to_string(),
                 k => format!("{k} = {}\n", d.default).replace(" = \n", " =\n"),
@@ -334,8 +386,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         for d in DEFS {
             assert_eq!(v.get(d.key), if d.key == "auto_settings" { "pending" } else { d.default }, "{}", d.key);
-            let there = v.says(d.key) || matches!(d.key, PRESET | "window_size");
-            assert_eq!(there, d.shown != Shown::Later || d.key == PRESET, "{}", d.key);
+            assert_eq!(v.says(d.key), !matches!(d.shown, Shown::Later | Shown::File) && d.key != PRESET, "{}", d.key);
         }
         assert!(first_file().lines().all(|l| l.is_ascii()));
     }
@@ -360,7 +411,7 @@ mod tests {
         let now = files::read(&p.settings_file()).unwrap().unwrap().replace("\r\n", "\n");
         let (kept, more) = now.split_at(now.find("volume").unwrap());
         assert_eq!(kept, own.replace("VSync=on ", "VSync=fast ").replace("window_width = 0", "window_width = 1600").replace("D:\\Saves #1", "E:\\More #2"));
-        assert_eq!(more, "volume = 40\n# Window Size. The size of the window. (0 is automatic)\nwindow_height = 900\n");
+        assert_eq!(more, "volume = 40\n# Window Size. How large the window was last. (0 is automatic)\nwindow_height = 900\n");
         // Read again it is the same, and nothing is left to write.
         let (again, _) = Values::read(&p).unwrap();
         assert!(again.get("window_size") == "1600x900" && again.get("volume") == "40" && v.changed.is_empty());
@@ -428,6 +479,49 @@ mod tests {
         assert!(v.put(PRESET, "best").is_err() && v.put("nothing", "1").is_err());
     }
 
+    /// The three sizes of before say what they always said, as one; once that is changed only it is left.
+    #[test]
+    fn three_sizes_are_one() {
+        let of = |t: &str| Values::parse(t, "").0;
+        let one = |mode: &str, picture: &str, full: &str, more: &str| of(&format!("display_mode = {mode}\nresolution = {full}\nrender_resolution = {picture}\n{more}")).get(RESOLUTION);
+        assert_eq!([one("borderless", "display", "desktop", ""), one("borderless", "display", "1920x1080", ""), one("windowed", "display", "1920x1080", "")], ["display"; 3]);
+        assert_eq!([one("borderless", "1920x1080", "desktop", ""), one("fullscreen", "display", "1920x1080", ""), one("fullscreen", "1600x900", "2560x1440", "")], ["1920x1080", "1920x1080", "1600x900"]);
+        // A height, in the picture's own shape or the screen's.
+        assert_eq!(one("borderless", "1920x1080", "desktop", "aspect_ratio = 21:9\n"), "2560x1080");
+        assert_eq!((one_size("borderless", "1920x1080", "display", None, || Some((3440, 1440))), one_size("borderless", "2560x1080", "display", None, || Some((3440, 1440)))), ("2576x1080".into(), "2560x1080".into()));
+        // A file of now says one itself, whatever the window's kind.
+        assert_eq!(of("display_mode = windowed\nresolution = 1280x720\n").get(RESOLUTION), "1280x720");
+        let p = place("sizes");
+        files::replace(&p.settings_file(), b"display_mode = borderless\nresolution = 2560x1440\nrender_resolution = 1600x900 # quick\nwindow_width = 0\n").unwrap();
+        let (mut v, _) = Values::read(&p).unwrap();
+        v.put("display_mode", "fullscreen").unwrap();
+        v.write(&p).unwrap();
+        assert_eq!(files::read(&p.settings_file()).unwrap().unwrap().replace("\r\n", "\n"), "display_mode = fullscreen\nresolution = 1600x900\nwindow_width = 0\n");
+        assert_eq!(Values::read(&p).unwrap().0.get(RESOLUTION), "1600x900");
+        std::fs::remove_dir_all(&p.exe_dir).unwrap();
+    }
+
+    /// What the upscalers enlarged stood in the render scale, or in a line of its own.
+    #[test]
+    fn an_upscaler_has_its_quality() {
+        let of = |t: &str| { let v = Values::parse(t, "").0; [UPSCALER, QUALITY, SCALE].map(|k| v.get(k)) };
+        assert_eq!(of("upscaler = dlss\nrender_scale = 58\n"), ["dlss", "balanced", "100"]);
+        assert_eq!(of("upscaler = fsr\nupscaling = performance\n"), ["fsr", "performance", "100"]);
+        assert_eq!(of("upscaler = dlss\nupscaling = off\n"), ["dlss", "native", "100"]);
+        assert_eq!(of("upscaler = off\nupscaling = quality\n"), ["off", "quality", "67"]);
+        assert_eq!(of("upscaler = xess\nupscaling_quality = quality\nrender_scale = 80\n"), ["xess", "quality", "80"]);
+        // Chosen now in a file of before, it is what the page showed, the next time too.
+        let p = place("quality");
+        files::replace(&p.settings_file(), b"upscaler = off\nupscaling = off\n").unwrap();
+        let (mut v, _) = Values::read(&p).unwrap();
+        v.put(UPSCALER, "fsr").unwrap();
+        v.write(&p).unwrap();
+        assert_eq!((v.get(QUALITY), Values::read(&p).unwrap().0.get(QUALITY)), ("quality".into(), "quality".into()));
+        assert!(!files::read(&p.settings_file()).unwrap().unwrap().contains("upscaling = "));
+        std::fs::remove_dir_all(&p.exe_dir).unwrap();
+        assert_eq!((table::scene_share(&Values::parse("render_scale = 50\n", "").0), table::scene_share(&Values::parse("upscaler = dlss\nupscaling_quality = native\nrender_scale = 50\n", "").0)), (0.5, 1.0));
+    }
+
     /// Another screen has other sizes and rates; a safe start leaves things out and writes nothing of it.
     #[test]
     fn what_goes_with_a_setting_follows_it() {
@@ -440,10 +534,11 @@ mod tests {
         assert_eq!((v.get("resolution").as_str(), v.get("refresh_rate").as_str()), ("2560x1440", "desktop"));
         v.put("refresh_rate", "60").unwrap();
         v.put("monitor", "Another").unwrap();
-        assert_eq!((v.get("resolution").as_str(), v.get("refresh_rate").as_str()), ("desktop", "desktop"));
+        assert_eq!((v.get("resolution").as_str(), v.get("refresh_rate").as_str()), ("display", "desktop"));
         let (mut v, _) = Values::read(&p).unwrap();
         v.leave_out(table::picture_keys());
-        assert!(v.get("shadows") == "ps4" && !v.unwritten());
+        v.for_now("display_mode", "windowed");
+        assert!(v.get("shadows") == "ps4" && v.get("display_mode") == "windowed" && !v.unwritten());
         v.put("volume", "40").unwrap();
         v.write(&p).unwrap();
         assert_eq!(files::read(&p.settings_file()).unwrap().unwrap().lines().next_back(), Some("volume = 40"));

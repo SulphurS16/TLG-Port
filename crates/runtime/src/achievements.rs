@@ -392,7 +392,7 @@ pub fn page_rows() -> Vec<String> {
     } else {
         ("Paste", "Copy your PS4 trophy key and select this. With it the game names its trophies.")
     };
-    out.extend(["action".to_string(), "trophy_key".into(), crate::pc_menu::tr("Trophy Key"), crate::pc_menu::tr(value), String::new(), crate::pc_menu::tr(help), String::new()]);
+    out.extend(["action".to_string(), "trophy_key".into(), crate::pc_menu::tr("PS4 Trophy Key (optional)"), crate::pc_menu::tr(value), String::new(), crate::pc_menu::tr(help), String::new()]);
     for t in list.iter() {
         let when = got.iter().find(|&&(i, _)| i == t.id).map(|&(_, at)| at);
         let value = match when {

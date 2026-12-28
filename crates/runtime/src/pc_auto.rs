@@ -121,7 +121,7 @@ fn picked(pc: &Pc) -> Vec<(String, String)> {
     let small = if dh <= 1080 { whole } else { screens[1] };
     let mut best = (if ms(small, 50) <= 25.0 { small } else { screens[2] }, 50);
     'all: for screen in screens[..2].iter().filter(|s| s.1 <= dh) {
-        for percent in [100, 77, 67, 58, 50] {
+        for percent in [100, 67, 58, 50] {
             if ms(*screen, percent) <= GOAL {
                 best = (*screen, percent);
                 break 'all;
@@ -129,7 +129,7 @@ fn picked(pc: &Pc) -> Vec<(String, String)> {
         }
     }
     let (screen, percent) = best;
-    let size = if screen == (dw, dh) { "display".to_string() } else { tlg_config::table::SIZES.iter().find(|s| s.ends_with(&format!("x{}", screen.1))).map_or("display", |s| s).to_string() };
+    let size = if screen == (dw, dh) { "display".to_string() } else { format!("{}x{}", screen.0, screen.1) };
     let upscaler = match pc.vendor {
         _ if percent == 100 => "off",
         0x10de if pc.dlss => "dlss",
@@ -143,7 +143,11 @@ fn picked(pc: &Pc) -> Vec<(String, String)> {
         (50, _) => "low",
         _ => "ps4",
     };
-    let mut l: Vec<(String, String)> = [("display_mode", "borderless"), ("frame_cap", "display"), ("render_resolution", &size), ("upscaler", upscaler), ("render_scale", &percent.to_string())].map(|(k, v)| (k.to_string(), v.to_string())).into();
+    let mut l: Vec<(String, String)> = [("display_mode", "borderless"), ("frame_cap", "display"), ("resolution", &size), ("upscaler", upscaler)].map(|(k, v)| (k.to_string(), v.to_string())).into();
+    // (How much smaller the scene is drawn is the upscaler's quality.)
+    if percent < 100 {
+        l.push((tlg_config::table::QUALITY.into(), tlg_config::table::quality_of(percent as i32).into()));
+    }
     l.extend(tlg_config::table::PRESETS.iter().filter(|p| p.0 == level).flat_map(|p| p.1).map(|(k, v)| (k.to_string(), v.to_string())));
     l
 }
@@ -183,19 +187,19 @@ mod tests {
         // (How many times as slow: by the makers' figures for each card's arithmetic.)
         let on = |slow: f32, vendor: u32, screen: (u32, u32)| {
             let l = picked(&pc(slow, vendor, screen, 8192));
-            [of(&l, "render_resolution"), of(&l, "render_scale"), of(&l, "upscaler"), of(&l, "shadows"), of(&l, "detail_distance")].join(" ")
+            [of(&l, "resolution"), of(&l, "upscaling_quality"), of(&l, "upscaler"), of(&l, "shadows"), of(&l, "detail_distance")].join(" ")
         };
         // The one that is known, on its screen: everything. Slower ones the whole screen too, no finer than they bear.
-        assert_eq!(on(1.0, 0x10de, (2560, 1440)), "display 100 off high 300");
-        assert_eq!(on(2.8, 0x10de, (2560, 1440)), "display 100 off ps4 150");
-        assert_eq!(on(6.5, 0x10de, (1920, 1080)), "display 100 off ps4 100");
+        assert_eq!(on(1.0, 0x10de, (2560, 1440)), "display  off high 300");
+        assert_eq!(on(2.8, 0x10de, (2560, 1440)), "display  off ps4 150");
+        assert_eq!(on(6.5, 0x10de, (1920, 1080)), "display  off ps4 100");
         // Slower still: drawn smaller and brought up, with what each has for it.
         assert_eq!(on(27.0, 0x10de, (1920, 1080)).split(' ').nth(2), Some("fsr"));
         assert_eq!(on(37.0, 0x8086, (1920, 1080)).split(' ').nth(2), Some("xess"));
-        assert!(on(27.0, 0x10de, (1920, 1080)).starts_with("display ") && on(90.0, 0x8086, (1920, 1080)).starts_with("1280x720 50 "));
+        assert!(on(27.0, 0x10de, (1920, 1080)).starts_with("display ") && on(90.0, 0x8086, (1920, 1080)).starts_with("1280x720 performance "));
         // Little memory: no larger than that holds, however fast the card is.
-        assert_eq!(of(&picked(&pc(1.0, 0x10de, (3840, 2160), 4096)), "render_resolution"), "1920x1080");
-        assert_eq!(of(&picked(&pc(1.0, 0x10de, (3840, 2160), 6144)), "render_resolution"), "2560x1440");
+        assert_eq!(of(&picked(&pc(1.0, 0x10de, (3840, 2160), 4096)), "resolution"), "1920x1080");
+        assert_eq!(of(&picked(&pc(1.0, 0x10de, (3840, 2160), 6144)), "resolution"), "2560x1440");
         // Few threads: no detail farther away than on the console.
         assert_eq!(of(&picked(&Pc { threads: 6, ..pc(1.0, 0x10de, (2560, 1440), 8192) }), "detail_distance"), "100");
     }

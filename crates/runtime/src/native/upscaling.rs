@@ -84,27 +84,23 @@ fn fail(m: Method, why: &str) {
     }
 }
 
-/// The scene's size as a share of the picture's (the setting `render_scale`, at start; `TLG_UPSCALING` for tests, a name or a number of hundredths).
+/// The scene's size as a share of the picture's: at start, by the upscaler's quality, or without one by the render scale (`table::scene_share`; `TLG_UPSCALING` for tests, a quality's name or a number of hundredths).
 pub fn render_scale() -> f32 {
     static S: OnceLock<f32> = OnceLock::new();
-    *S.get_or_init(|| {
-        let v = std::env::var("TLG_UPSCALING").unwrap_or_else(|_| crate::pc_settings::get("render_scale"));
-        match v.trim() {
-            "quality" | "67" => 2.0 / 3.0,
-            "balanced" => 0.58,
-            "performance" => 0.5,
-            "ultra_performance" | "33" => 1.0 / 3.0,
-            v => v.parse::<f32>().map_or(1.0, |n| (n / 100.0).clamp(1.0 / 3.0, 2.0)),
-        }
+    *S.get_or_init(|| match std::env::var("TLG_UPSCALING").as_deref().map(str::trim) {
+        Ok("67") => 2.0 / 3.0,
+        Ok("33") => 1.0 / 3.0,
+        Ok(v) => v.parse::<f32>().map_or_else(|_| tlg_config::table::share_of(v), |n| (n / 100.0).clamp(1.0 / 3.0, 2.0)),
+        Err(_) => tlg_config::table::scene_share(&crate::config::values()),
     })
 }
 
-/// Where the makers' libraries lie: `upscalers` beside the program, or beside it. (`TLG_UPSCALERS=<folder>` for tests.)
+/// Where the makers' libraries lie: `upscalers` beside the program, or beside it, and NVIDIA's for DLSS among the player's things, where every version finds it. (`TLG_UPSCALERS=<folder>` for tests.)
 pub fn library_folders() -> Vec<std::path::PathBuf> {
     let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     match std::env::var_os("TLG_UPSCALERS") {
         Some(d) => vec![d.into()],
-        None => vec![beside.join("upscalers"), beside],
+        None => [beside.join("upscalers"), beside].into_iter().chain(crate::config::try_paths().map(|p| p.upscalers())).collect(),
     }
 }
 pub fn find_libraries() {

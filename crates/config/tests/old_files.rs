@@ -28,15 +28,9 @@ const SET: &[(&str, &str, &str)] = &[
     ("display_mode", "exclusive # the real one", "fullscreen"),
     ("monitor", r"\\.\DISPLAY2", r"\\.\DISPLAY2"),
     ("monitor", "", "primary"),
-    ("resolution", "2560X1440", "2560x1440"),
-    ("resolution", "1920 x 1080", "1920x1080"),
-    ("resolution", "", "desktop"),
     ("refresh_rate", "144hz", "144"),
     ("refresh_rate", "60 Hz # calm", "60"),
     ("refresh_rate", "0", "desktop"),
-    ("render_resolution", "auto", "display"),
-    ("render_resolution", "3440x1440", "3440x1440"),
-    ("render_resolution", "1280x720", "1280x720"),
     ("vsync", "fifo", "on"),
     ("vsync", "immediate", "off"),
     ("vsync", "mailbox", "fast"),
@@ -58,8 +52,9 @@ const SET: &[(&str, &str, &str)] = &[
     ("language", "sp", "spanish"),
     ("language", "Chinese-Traditional # home", "chinese-traditional"),
     // From 0.7.1 on.
-    ("hdr", "on", "auto"),
-    ("hdr", "game", "auto"),
+    ("hdr", "on", "on"),
+    ("hdr", "auto", "on"),
+    ("hdr", "game", "on"),
     ("hdr", "off", "off"),
     ("hdr_white", "250 nits", "250"),
     ("hdr_white", "0", "0"),
@@ -100,10 +95,13 @@ fn every_versions_file_is_read_whole() {
             let d = table::def(&k).unwrap_or_else(|| panic!("{version}: {k}"));
             assert_eq!(v.get(&k), table::normalize(d, raw).unwrap(), "{version}: {k}");
         }
-        // (All at first as they are now, but for a first start still to come, and white in HDR: it was as bright as the desktop's at first, which stays so for who has that in the file.)
-        assert!(DEFS.iter().filter(|d| !["auto_settings", "hdr_white"].contains(&d.key)).all(|d| v.get(d.key) == d.default), "{version}");
+        // (All at first as they are now, but for a first start still to come and what has another first value now, which stays for who has that in the file: white in HDR was as bright as the desktop's, the
+        // game was in a window at 30 pictures a second with V-Sync on.)
+        const THEN: [(&str, &str); 3] = [("display_mode", "windowed"), ("frame_cap", "game"), ("vsync", "on")];
+        assert!(DEFS.iter().filter(|d| !["auto_settings", "hdr_white"].contains(&d.key)).all(|d| v.get(d.key) == THEN.iter().find(|t| t.0 == d.key).map_or(d.default, |t| t.1)), "{version}");
         assert_eq!(v.get("auto_settings"), if text.contains("auto_settings = pending") { "pending" } else { "done" }, "{version}");
-        assert_eq!(Settings { pc: Settings::default().pc, ..Settings::from_values(&v) }, Settings::default(), "{version}");
+        let now = Settings::default();
+        assert_eq!(Settings { pc: now.pc.clone(), display_mode: now.display_mode, frame_cap: now.frame_cap, vsync: now.vsync, ..Settings::from_values(&v) }, now, "{version}");
     }
     for (version, text) in KEYS {
         let (b, errors) = Bindings::parse(text);
@@ -126,12 +124,20 @@ fn everything_a_player_could_set_counts() {
             assert!(errors.is_empty() && v.get(key) == *now, "{version}: {key} = {written} is {} ({errors:?})", v.get(key));
             tried += 1;
         }
-        assert!(tried >= 30, "{version}: {tried}");
-        // (What the upscalers had for themselves is the render scale now, until that is set.)
+        assert!(tried >= 24, "{version}: {tried}");
+        // (How much the picture was enlarged is the render scale now, until that is set, or the upscaler's quality.)
         if let Some(line) = line_of(text, "upscaling") {
             let old = text.replace(&format!("{line}\n"), "upscaling = performance # faster\n");
             assert_eq!(Values::parse(&old, "").0.get("render_scale"), "50", "{version}");
             assert_eq!(Values::parse(&format!("{old}render_scale = 100\n"), "").0.get("render_scale"), "100", "{version}");
+            let with = Values::parse(&old.replace("upscaler = off\n", "upscaler = fsr\n"), "").0;
+            assert_eq!(["upscaler", "upscaling_quality", "render_scale"].map(|k| with.get(k)), ["fsr", "performance", "100"], "{version}");
+        }
+        // (And the three sizes are one.)
+        for (mode, key, size) in [("borderless", "render_resolution", "2560x1440"), ("fullscreen", "resolution", "1920 x 1080"), ("windowed", "render_resolution", "3440x1440")] {
+            let (a, b) = (line_of(text, "display_mode").unwrap(), line_of(text, key).unwrap());
+            let v = Values::parse(&text.replace(&format!("{a}\n"), &format!("display_mode = {mode}\n")).replace(&format!("{b}\n"), &format!("{key} = {size}\n")), "").0;
+            assert_eq!(v.get("resolution"), size.replace(' ', ""), "{version}: {mode}");
         }
         // (And the one size of menus and hints is that of each, until its own is set.)
         if let Some(line) = line_of(text, "hud_size") {
@@ -188,7 +194,7 @@ fn a_change_leaves_the_rest_of_the_file() {
         DEFS.iter().for_each(|d| v.clear(d.key));
         v.write(&p).unwrap();
         let (again, errors) = Values::read(&p).unwrap();
-        assert!(errors.is_empty() && again == Values::default(), "{version}: {errors:?}");
+        assert!(errors.is_empty() && again == Values::default() && !files::read(&p.settings_file()).unwrap().unwrap().contains("render_resolution"), "{version}: {errors:?}");
         assert!(files::read(&p.settings_file()).unwrap().unwrap().contains("close_launcher = off"));
         std::fs::remove_dir_all(&d).unwrap();
     }

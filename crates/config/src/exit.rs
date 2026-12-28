@@ -19,18 +19,18 @@ pub const MEMORY: u32 = 0xBB13;
 pub const PROCESSOR: u32 = 0xBB14;
 pub const CARD: u32 = 0xBB20;
 
-/// What a player is told about an end (None: a good one).
+/// What a player is told about an end (None: a good one). (Worded as in another port.)
 pub fn said(code: u32) -> Option<&'static str> {
     Some(match code {
         FINE | AGAIN => return None,
-        START => "The game couldn't start. A current graphics driver may help.",
-        ARGUMENT => "The game was started in a way it doesn't know.",
-        FILES => "The game's files aren't right.",
-        ADDRESSES => "Another program is in the way of the game. Close overlays and try again.",
+        START => "The game needs Vulkan 1.3. Updating your graphics driver may help.",
+        ARGUMENT => "The game was started the wrong way. Use the launcher.",
+        FILES => "The game's files are incomplete or damaged.",
+        ADDRESSES => "Another program is blocking the game. Close overlays and try again.",
         RUNNING => "The game is already running.",
-        MEMORY => "The PC ran out of memory. Close other programs and try again.",
-        PROCESSOR => "This PC's processor is too old for the game.",
-        CARD => "The graphics card stopped answering. A current driver may help.",
-        _ => "The game stopped because of a fault.",
+        MEMORY => "Your PC ran out of memory. Close other programs and try again.",
+        PROCESSOR => "Your processor is too old for the game.",
+        CARD => "The graphics driver stopped responding. Updating it may help.",
+        _ => "The game crashed. The logs show what happened.",
     })
 }

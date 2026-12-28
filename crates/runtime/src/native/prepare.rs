@@ -1,4 +1,5 @@
-//! Has the graphics driver make all of the game's shader programs before it is played: `tlg --prepare`, which the launcher starts.
+//! Has the graphics driver make all of the game's shader programs before it is played: `tlg --prepare`, which the launcher starts at the player's word (the owner, 2026-12-28: never by itself). `tlg --prepared` says whether
+//! they are there.
 //!
 //! One takes the driver a twentieth of a second, some a whole one, and a new player's first hours would need a thousand of them: without this the picture stood still wherever something was seen for the
 //! first time. What was made is kept (`frame`'s store), so this is needed once, and again after an update of the graphics driver, or of the port if that changes them; with everything there it is over in a
@@ -100,6 +101,22 @@ pub fn note_met() {
 fn met(folder: &Path) -> Vec<PathBuf> {
     let l = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
     l.filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("met-") && n.ends_with(".txt"))).collect()
+}
+
+/// Says `ready` if everything is there. Makes nothing.
+pub fn tell(paths: &Paths, values: &Values) -> u32 {
+    if game::find(paths, values).is_none_or(|(g, u)| !game::problems(&g, u.as_deref()).is_empty()) {
+        return exit::FILES;
+    }
+    if let Err(e) = super::open_device(true) {
+        say(&e);
+        return exit::START;
+    }
+    if is_prepared() {
+        say("ready");
+    }
+    device().gpu.ended();
+    exit::FINE
 }
 
 fn say(t: &str) {
@@ -274,7 +291,9 @@ pub fn loaded(name: Name, p: &'static Arc<Program>) {
         by_rule(p);
         let mut g = WAITING.lock();
         let w = g.get_or_insert_with(|| {
-            let known = Known::ours();
+            // (With what this player's runs met beside that. It was prepared with the rest until 2026-12-28, each time the launcher was opened.)
+            let mut known = Known::ours();
+            super::store_folder().iter().flat_map(|f| met(f)).filter_map(|f| std::fs::read_to_string(f).ok()).for_each(|t| known.add(Known::read(&t)));
             let mut of: HashMap<Name, Vec<u32>> = HashMap::new();
             for (i, p) in known.pairs.iter().enumerate() {
                 for f in [Some(p.vertex), p.pixel].into_iter().flatten() {

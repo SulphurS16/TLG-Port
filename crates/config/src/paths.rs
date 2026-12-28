@@ -175,6 +175,11 @@ impl Paths {
         self.cache.join("this-pc.txt")
     }
 
+    /// Upscalers' libraries that didn't come with the port: NVIDIA's for DLSS, which the launcher fetches. Among the player's things, so that every later version finds it.
+    pub fn upscalers(&self) -> PathBuf {
+        self.cache.join("upscalers")
+    }
+
     /// The shortcuts the launcher made.
     pub fn shortcuts(&self) -> PathBuf {
         self.user.join("shortcuts.txt")

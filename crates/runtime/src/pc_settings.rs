@@ -1,6 +1,7 @@
 //! The PC Settings pages of the game's own menus: what each page holds, the settings as they are now, and what applies them. The
-//! settings themselves (names, helps, values, defaults) are `tlg_config::table`'s, the same the launcher and the player's files have; a new
-//! line there is a new row here. Changes are in force at once and written to the player's files.
+//! settings themselves (pages, names, helps, values, defaults) are `tlg_config::table`'s, the same the launcher and the player's files have; a
+//! new line there is a new row here. Changes are in force at once and written to the player's files. (Pages and their order are those of the
+//! another port, `crates/iss/src/pages.rs`: 2026-12-28.)
 //!
 //! Where the game itself holds a setting, its own object does the work:
 //! the engine's post-processing (`_default_env_pp`), render (`_rcfg`) and
@@ -19,7 +20,7 @@ use parking_lot::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use tlg_config::bindings::{CONTROLS, Input, PADS, input_label, pad_label};
-use tlg_config::table::{self, Def, KEPT, Kind, OWN, PAGES, Page, Shown, def};
+use tlg_config::table::{self, BINDINGS, Def, KEPT, Kind, OWN, PAGES, Page, Shown, def};
 use tlg_config::Values;
 
 /// The Extras page's settings and the globals that switch them on in the
@@ -40,7 +41,16 @@ fn page_of(id: &str) -> Option<Page> {
 }
 /// A page's settings, in order. (Not the launcher's own.)
 fn settings_on(page: Page) -> impl Iterator<Item = &'static Def> {
-    table::on(page, table::shows_later()).filter(|d| d.shown != Shown::Launcher)
+    let (here, v) = (crate::pc_here::here(), crate::config::values());
+    table::on(page, table::shows_later()).filter(move |d| d.shown != Shown::Launcher && table::is_offered(d.key, &here, &v))
+}
+/// What decides how large the scene is drawn: that counts from the next start, whichever of them it is by.
+fn is_scale(key: &str) -> bool {
+    [table::QUALITY, "upscaler", "render_scale"].contains(&key)
+}
+/// A change of this waits for the next start.
+fn waits(d: &Def, v: &Values) -> bool {
+    if is_scale(d.key) { table::scene_share(v) != table::scene_share(started()) } else { d.start && v.get(d.key) != started().get(d.key) }
 }
 
 /// The settings the game started with (for those that count from a start on).
@@ -94,7 +104,11 @@ fn choices(d: &Def, v: &Values) -> Vec<(String, String)> {
 /// A row for the script: kind, key, label, value, options, help, flags.
 type Row = [String; 7];
 fn row(kind: &str, key: &str, label: &str, value: String, options: String, help: &str, flags: &str) -> Row {
-    [kind.into(), key.into(), tr(label), value, options, tr(help), flags.into()]
+    said(kind, key, label, value, options, tr(help), flags)
+}
+/// The same with a help that is in the player's language already.
+fn said(kind: &str, key: &str, label: &str, value: String, options: String, help: String, flags: &str) -> Row {
+    [kind.into(), key.into(), tr(label), value, options, help, flags.into()]
 }
 
 /// A setting's row.
@@ -110,15 +124,17 @@ fn setting(d: &'static Def, v: &Values) -> Row {
             ("choice", at, l.iter().flat_map(|(v, n)| [v.as_str(), n.as_str()]).collect::<Vec<_>>().join("\t"))
         }
     };
-    let waits = d.start && now != started().get(d.key);
-    let help = table::lacks(d.key, &crate::pc_here::here()).unwrap_or(d.help);
-    row(kind, d.key, d.label, value, options, help, if waits { "sp" } else if d.start { "s" } else { "" })
+    let here = crate::pc_here::here();
+    // (What does nothing as things are is grey, and says why.)
+    let idle = table::idle(d.key, &here, v);
+    let help = idle.map_or_else(|| table::help(d, &here, tr), tr);
+    said(kind, d.key, d.label, value, options, help, if idle.is_some() { "d" } else if waits(d, v) { "p" } else { "" })
 }
 
 /// One page for the script: title, row count, then per row kind, key,
 /// label, value, options (choices: value and label pairs; sliders: min,
-/// max, step, unit; tab-separated), help and flags (`s`: takes effect at
-/// the next start, `p`: a change waits for the next start).
+/// max, step, unit; tab-separated), help and flags (`d`: it does nothing as
+/// things are, `p`: a change waits for the next start).
 pub fn page_rows(id: &str) -> Vec<String> {
     if id == "achievements" {
         return crate::achievements::page_rows();
@@ -130,18 +146,21 @@ pub fn page_rows(id: &str) -> Vec<String> {
             // (Screens and sound devices may have come or gone.)
             crate::pc_here::look();
             let mut l: Vec<Row> = PAGES.iter().map(|p| to(&id_of(p.1), p.1, p.2)).collect();
+            // (Keys and buttons behind the page of controls, as in the launcher.)
+            let at = PAGES.iter().position(|p| p.0 == Page::Controls).map_or(l.len(), |i| i + 1);
+            l.insert(at, to("bindings", BINDINGS.0, BINDINGS.1));
             let (earned, all) = crate::achievements::earned();
             l.push(to("achievements", "Trophies", &format!("{earned} of {all} trophies earned.")));
             // (An action's options: the question asked first, Yes or No, if any.)
-            l.push(row("action", "quit_game", "Quit Game", String::new(), tr("Quit the game?"), "Ends the game. The last moments may not be saved.", ""));
+            l.push(row("action", "quit_game", "Quit Game", String::new(), tr("Quit the game?"), "Back to the desktop. Unsaved progress is lost.", ""));
             ("PC Settings", l)
         }
-        ("keys", _) => ("Rebind Keys", keys_rows()),
-        ("buttons", _) => ("Rebind Controller", buttons_rows()),
+        ("bindings", _) => (BINDINGS.0, vec![to("keys", "Keyboard & Mouse", BIND_KEYS), to("buttons", "Controller", BIND_BUTTONS)]),
+        ("keys", _) => ("Keyboard & Mouse", keys_rows()),
+        ("buttons", _) => ("Controller", buttons_rows()),
         (_, Some(p)) => {
             let mut l: Vec<Row> = settings_on(p).map(|d| setting(d, &v)).collect();
             match p {
-                Page::Controls => l.extend([to("keys", "Rebind Keys", "Choose an action, then press its new key or mouse button."), to("buttons", "Rebind Controller", "Choose an action, then press its new controller button.")]),
                 Page::Saves => l.splice(1..1, [row("action", "choose_folder", "Choose Folder", String::new(), String::new(), "Another folder for saves. An empty one gets a copy of them.", ""), row("action", "open_folder", "Open Folder", String::new(), String::new(), "Shows the save folder.", "")]).for_each(drop),
                 _ => {}
             }
@@ -152,6 +171,9 @@ pub fn page_rows(id: &str) -> Vec<String> {
     [tr(title), rows.len().to_string()].into_iter().chain(rows.into_iter().flatten()).collect()
 }
 
+const BIND_KEYS: &str = "Choose an action, then press its new key or mouse button.";
+const BIND_BUTTONS: &str = "Choose an action, then press its new controller button.";
+
 /// How a control's inputs read.
 fn named(l: &[Input]) -> String {
     if l.is_empty() { "-".to_string() } else { l.iter().map(|&i| tr(&input_label(i))).collect::<Vec<_>>().join(", ") }
@@ -160,8 +182,7 @@ fn named(l: &[Input]) -> String {
 /// The Keys and Buttons page's rows: per control its label and keys, then the key that lets go of the mouse.
 fn keys_rows() -> Vec<Row> {
     let b = crate::input::bindings();
-    let help = "Select, then press a key or mouse button.";
-    let mut l: Vec<Row> = CONTROLS.iter().map(|c| row("bind", &format!("bind:{}", c.name), c.label, named(b.inputs(c.control)), String::new(), help, "")).collect();
+    let mut l: Vec<Row> = CONTROLS.iter().map(|c| row("bind", &format!("bind:{}", c.name), c.label, named(b.inputs(c.control)), String::new(), BIND_KEYS, "")).collect();
     let free = def("release_mouse").expect("in the table");
     l.push(row("bind", "bind:release_mouse", free.label, named(&[Input::Key(b.release_key)]), String::new(), free.help, ""));
     l
@@ -170,7 +191,7 @@ fn keys_rows() -> Vec<Row> {
 /// The Controller Buttons page's rows: what each of the game's buttons does, and what of the controller gives it.
 fn buttons_rows() -> Vec<Row> {
     let b = crate::input::bindings();
-    PADS.iter().filter_map(|(name, _)| CONTROLS.iter().find(|c| c.name == *name)).map(|c| row("bind", &format!("pad:{}", c.name), c.label, buttons_named(b.pad(c.name)), String::new(), "Select, then press a button of the controller.", "")).collect()
+    PADS.iter().filter_map(|(name, _)| CONTROLS.iter().find(|c| c.name == *name)).map(|c| row("bind", &format!("pad:{}", c.name), c.label, buttons_named(b.pad(c.name)), String::new(), BIND_BUTTONS, "")).collect()
 }
 fn buttons_named(l: &[u8]) -> String {
     let sony = crate::controllers::is_sony();
@@ -189,7 +210,7 @@ pub fn bind_start(key: &str) -> Vec<String> {
         *CAPTURE.lock() = Some((key.to_string(), std::array::from_fn(|k| crate::window::key_down(k as u8))));
         *WAITS.lock() = Some(std::time::Instant::now());
         crate::controllers::catch(true);
-        return vec!["ok".into(), tr(&format!("Press the new button for {}. Escape keeps it.", tr(c.label)))];
+        return vec!["ok".into(), tr(&format!("Press the new button for {}. Esc keeps {}.", tr(c.label), buttons_named(crate::input::bindings().pad(c.name))))];
     }
     let name = key.strip_prefix("bind:").unwrap_or("");
     let label = match CONTROLS.iter().find(|c| c.name == name) {
@@ -313,7 +334,8 @@ fn apply_bindings(b: tlg_config::bindings::Bindings) {
 
 /// Sets a setting from the pages: checks the value, keeps it, writes it to
 /// its file and applies it. Returns "ok", "start" (takes effect at the next
-/// start), "failed" (it stays as it was) or an error text.
+/// start), "failed" (it stays as it was), "dlss" (NVIDIA's file for it is to be
+/// fetched first: the page asks) or an error text.
 pub fn set(key: &str, value: &str) -> String {
     let Some(d) = def(key) else { return format!("unknown setting {key}") };
     // (The sliders' whole numbers, which the file has as shares.)
@@ -328,6 +350,12 @@ pub fn set(key: &str, value: &str) -> String {
     let old = get(key);
     if old == value {
         return "ok".into();
+    }
+    if key == "upscaler" && value == "dlss" {
+        let here = crate::pc_here::here();
+        if here.dlss_file && !here.dlss {
+            return "dlss".into();
+        }
     }
     if key == "save_folder"
         && let Err(e) = crate::hle::libs::savedata::move_saves(&old, &value)
@@ -349,7 +377,7 @@ pub fn set(key: &str, value: &str) -> String {
         return if get("shadows") != started().get("shadows") { "start".into() } else { "ok".into() };
     }
     apply(key, &value);
-    if d.start { "start".into() } else { "ok".into() }
+    if waits(d, &crate::config::values()) { "start".into() } else { "ok".into() }
 }
 
 /// Applies a changed setting, where that isn't done as it is set.
@@ -370,7 +398,6 @@ fn apply(key: &str, value: &str) {
         "vsync" => crate::native::screen::set_vsync(value),
         "low_latency" => crate::native::latency::choose(value),
         "hdr" => crate::native::screen::set_hdr(value),
-        "filter" => crate::native::screen::set_filter(value),
         "performance" => crate::perf::choose(value),
         "mute_in_background" => crate::window::MUTES.store((value == "on") as u8, Ordering::Relaxed),
         "pause_in_background" => crate::window::PAUSES.store((value == "on") as u8, Ordering::Relaxed),
@@ -422,6 +449,10 @@ pub fn act(key: &str) -> String {
             None => "ok".into(),
         },
         "trophy_key" => crate::achievements::paste_key(),
+        "fetch_dlss" => {
+            crate::fetch::begin();
+            "ok".into()
+        }
         "open_folder" => {
             let dir = crate::hle::libs::savedata::save_root();
             let _ = std::fs::create_dir_all(&dir);
@@ -434,6 +465,9 @@ pub fn act(key: &str) -> String {
 
 /// Puts a page's settings back to what they are at first on this PC.
 pub fn reset_page(id: &str) {
+    if id == "bindings" {
+        return ["keys", "buttons"].into_iter().for_each(reset_page);
+    }
     if id == "keys" || id == "buttons" {
         let first = tlg_config::bindings::Bindings::first();
         let mut b = crate::input::bindings().clone();

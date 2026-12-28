@@ -1,245 +1,336 @@
-# The port's own texts in the language of trico_*.psarc this file is for (words.rs): the English text of en.txt, a tab, this language's. Short, without colons and semicolons.
+# The port's own texts in one of the game's languages, as en.txt has them (tools/words.py checks them).
+
 # Pages
+PC Settings	إعدادات الكمبيوتر
 Game	اللعبة
 Display	العرض
-Graphics	الرسوميات
-Image	الصورة
+Graphics	الرسومات
 Effects	المؤثرات
-Controls	التحكم
-General	عام
-Keys and Buttons	المفاتيح والأزرار
-Rebind Keys	إعادة تعيين المفاتيح
-Choose an action, then press its new key or mouse button.	اختر إجراء ثم اضغط مفتاحه الجديد أو زر الفأرة.
-Rebind Controller	إعادة تعيين يد التحكم
-Choose an action, then press its new controller button.	اختر إجراء ثم اضغط زره الجديد في يد التحكم.
-Saves	الحفظ
+Audio	الصوت
+Interface	الواجهة
+Controls	أدوات التحكم
+Key Bindings	تعيين المفاتيح
+Saves	ملفات الحفظ
 Extras	إضافات
-PC Settings	إعدادات الكمبيوتر
-Frame rate, resolution, screen and window.	معدل الإطارات والدقة والشاشة والنافذة.
-Quality, ray tracing and the camera.	الجودة وتتبع الأشعة والكاميرا.
-Anti-aliasing, upscaling, HUD and menus.	تنعيم الحواف ورفع الدقة وواجهة اللعب والقوائم.
-Blur, glow and other effects.	الضبابية والتوهج ومؤثرات أخرى.
-Mouse, button prompts, keys and buttons.	الفأرة ورموز الأزرار والمفاتيح والأزرار.
-Sound, language and more.	الصوت واللغة والمزيد.
+Trophies	الجوائز
+Window, resolution, frame rate and HDR.	النافذة والدقة وFPS وHDR.
+Upscaling, quality, ray tracing and the camera.	Upscaling والجودة وRay Tracing والكاميرا.
+Sharpening, blur, glow and other effects.	الحدة والضبابية والتوهج ومؤثرات أخرى.
+Volume and speakers.	مستوى الصوت ومكبرات الصوت.
+HUD, menus, overlay and language.	HUD والقوائم وOverlay واللغة.
+Mouse and button prompts.	الماوس ورموز الأزرار.
+Every key, mouse button and controller button.	كل مفاتيح لوحة المفاتيح وأزرار الماوس ووحدة التحكم.
 Save folder, backups and PS4 saves.	مجلد الحفظ والنسخ وحفظات PS4.
-Where saves are kept.	مكان الملفات المحفوظة.
-Cut content still in the game's files.	محتوى محذوف ما زال في ملفات اللعبة.
-# Settings and what they are for
-Frame Rate Limit	حد معدل الإطارات
-The most frames per second.	أقصى عدد للإطارات في الثانية.
-Enter a number from {} to {}.	أدخل رقما من {} إلى {}.
-Stops tearing. Off has the least delay.	تمنع تمزق الشاشة. إيقافها يعطي أقل تأخير.
-Low Latency	تأخير منخفض
-Starts each frame as late as possible for faster response.	يبدأ كل إطار في آخر وقت ممكن لاستجابة أسرع.
-Frames In Between	إطارات بينية
-Draws more frames for smoother motion when the card has time.	يرسم إطارات أكثر لحركة أنعم عندما يتسع وقت البطاقة.
-Resolution	الدقة
-The size of the picture.	حجم الصورة.
-Aspect Ratio	نسبة العرض
-A wider picture shows more to the sides.	الصورة الأعرض تظهر المزيد على الجانبين.
+{} of {} trophies earned.	تم كسب {} من {} جائزة.
+
+# Display
 Window Mode	وضع النافذة
-Alt+Enter switches between a window and the whole screen.	يبدل Alt+Enter بين النافذة والشاشة الكاملة.
+Alt+Enter switches between a window and the whole screen.	يبدل Alt+Enter بين النافذة وملء الشاشة.
 Monitor	الشاشة
 The screen the game is on.	الشاشة التي تظهر عليها اللعبة.
-Fullscreen Resolution	دقة الشاشة الكاملة
-The screen's size in fullscreen.	دقة الشاشة في وضع الشاشة الكاملة.
+You have only one screen.	لديك شاشة واحدة فقط.
+Resolution	الدقة
+Automatic matches your screen.	تلقائي يطابق شاشتك.
 Refresh Rate	معدل التحديث
-The screen's rate in fullscreen.	معدل الشاشة في وضع الشاشة الكاملة.
-Window Size	حجم النافذة
-The size of the window.	حجم نافذة اللعبة.
-Image Shape	شكل الصورة
-How the picture fits a window of another shape.	كيف تلائم الصورة نافذة بشكل آخر.
-Window Scaling	تكبير النافذة
-How the picture is enlarged to the window.	كيف تكبر الصورة إلى حجم النافذة.
-Needs HDR turned on in the system.	يحتاج إلى تشغيل HDR في النظام.
+How often your screen shows a new picture.	عدد مرات عرض الشاشة لصورة جديدة.
+Only used in Fullscreen.	متاح في وضع ملء الشاشة فقط.
+Frame Rate Limit	حد FPS
+The highest FPS the game may reach, frames in between included.	أعلى FPS تصل إليه اللعبة، بما في ذلك Frames In Between.
+V-Sync	V-Sync
+Stops screen tearing. Off reacts fastest.	يمنع تمزق الشاشة. إيقافه يعطي أسرع استجابة.
+Frames In Between	Frames In Between
+Extra real frames drawn by the graphics card. Automatic adds them when it has power to spare.	إطارات حقيقية إضافية ترسمها بطاقة الرسومات. تلقائي يضيفها عندما تتوفر قدرة كافية.
+Low Latency	Low Latency
+Makes the game react faster to what you press.	يجعل اللعبة تستجيب أسرع لما تضغطه.
+HDR	HDR
+Brighter lights and richer colors on an HDR screen.	أضواء أكثر سطوعا وألوان أغنى على شاشة HDR.
+Turn on HDR in your system's display settings first.	شغل HDR أولا في إعدادات العرض في نظامك.
 HDR Brightness	سطوع HDR
-How bright white is in HDR.	مدى سطوع الأبيض في HDR.
-Graphics Card	بطاقة الرسوميات
-The card that draws the game.	البطاقة التي ترسم اللعبة.
-Quality Preset	إعداد الجودة
-Sets filtering, shadows and detail together.	يضبط الترشيح والظلال والتفاصيل معا.
-Anti-Aliasing	تنعيم الحواف
-Smooths edges. DLSS, FSR and XeSS also upscale at a lower Render Scale.	يجعل الحواف أكثر نعومة. كما ترفع DLSS وFSR وXeSS الدقة عند خفض مقياس دقة العرض.
-Download DLSS	تنزيل DLSS
-Render Scale	مقياس الرسم
-Lower is faster. Higher is smoother.	الأقل أسرع. الأعلى أنعم.
-Sharpening	الحدة
-Makes the picture crisper.	يجعل الصورة أوضح.
+The brightness of white in HDR.	مدى سطوع اللون الأبيض في HDR.
+Only used with HDR.	متاح مع HDR فقط.
+
+# Graphics
+Upscaling	Upscaling
+Raises the FPS by rendering fewer pixels and filling in the rest. Also smooths edges.	يرفع FPS برسم وحدات بكسل أقل وإكمال الباقي. كما ينعم الحواف.
+Upscaling Quality	جودة Upscaling
+Native AA renders at full resolution and looks best. Ultra Performance is fastest.	يرسم Native AA بالدقة الكاملة وهو الأجمل. Ultra Performance هو الأسرع.
+Only used with Upscaling.	متاح مع Upscaling فقط.
+Render Scale	Render Scale
+Higher is sharper, lower is faster.	القيمة الأعلى أوضح، والأقل أسرع.
+Only used without Upscaling.	متاح بدون Upscaling فقط.
+Quality Preset	إعداد الجودة المسبق
+Sets textures, shadows and detail together.	يضبط الخامات والظلال والتفاصيل معا.
+Texture Filtering	تصفية الأنسجة
+Keeps textures sharp at an angle.	تحافظ على وضوح الأنسجة عند رؤيتها بزاوية مائلة.
 Shadow Quality	جودة الظلال
 How sharp shadows are.	مدى حدة الظلال.
-Texture Filtering	ترشيح الأسطح
-Keeps textures sharp at an angle.	يبقي الأسطح حادة عند النظر بزاوية.
-Ambient Occlusion	الإطباق المحيطي
-Soft shading in corners.	تظليل ناعم في الزوايا.
-Ray-Traced AO	إطباق محيطي بتتبع الأشعة
-Truer shading in corners.	تظليل أصدق في الزوايا.
-Ray-Traced Shadows	ظلال بتتبع الأشعة
-Truer shadows of the sun.	ظلال أدق للشمس.
-This graphics card has no ray tracing.	بطاقة الرسوميات هذه لا تدعم تتبع الأشعة.
+Detail Distance	مسافة التفاصيل
+How far away objects keep their detail.	المسافة التي تحتفظ عندها الأشياء بتفاصيلها.
+Ray-Traced Shadows	ظلال Ray Tracing
+More realistic shadows from the sun. Needs a fast graphics card.	ظلال شمس أكثر واقعية. تحتاج إلى بطاقة رسومات سريعة.
+Ray-Traced AO	Ray Tracing AO
+More realistic shading in corners. Needs a fast graphics card.	تظليل أكثر واقعية في الزوايا. يحتاج إلى بطاقة رسومات سريعة.
+This graphics card has no ray tracing.	لا تدعم بطاقة الرسومات هذه Ray Tracing.
 Field of View	مجال الرؤية
-How much you see at once.	كم ترى في وقت واحد.
+How much you see at once.	مقدار ما تراه في آن واحد.
 Camera Distance	مسافة الكاميرا
 How far the camera stays behind you.	بُعد الكاميرا خلفك.
-Detail Distance	مسافة التفاصيل
-How far away models keep their detail.	إلى أي مسافة تحتفظ المجسمات بتفاصيلها.
+
+# Effects
+Sharpening	زيادة حدة الصورة
+Makes the picture crisper.	تجعل الصورة أكثر وضوحا.
 Motion Blur	ضبابية الحركة
 Blurs fast movement.	يضفي ضبابية على الحركة السريعة.
 Depth of Field	عمق الميدان
-Blurs what is out of focus.	يضبب ما هو خارج التركيز.
+Blurs what is out of focus.	يضفي ضبابية على ما هو خارج التركيز.
 Bloom	التوهج
 A glow around bright lights.	وهج حول الأضواء الساطعة.
-Chromatic Aberration	الزيغ اللوني
-Colour fringes in light shafts.	حواف ملونة في أشعة الضوء.
-Vignette	تعتيم الأطراف
-Darker corners of the picture.	زوايا أغمق للصورة.
-Reflections	الانعكاسات
-Reflections on water and wet surfaces.	انعكاسات على الماء والأسطح المبللة.
-Volumetric Fog	ضباب حجمي
-Fog that light shines through.	ضباب يخترقه الضوء.
-Light Shafts	أشعة الضوء
-Rays of light through mist and gaps.	أشعة ضوء عبر الضباب والفتحات.
+Vignette	التظليل
+Darker corners of the picture.	تعتيم زوايا الصورة.
+
+# Audio
 Volume	مستوى الصوت
 How loud the game is.	مدى علو صوت اللعبة.
-Speaker Setup	إعداد السماعات
-Headphones needs Windows Sonic or Dolby Atmos.	تحتاج سماعة الرأس إلى Windows Sonic أو Dolby Atmos.
 Audio Device	جهاز الصوت
-The device that plays the sound.	الجهاز الذي يشغل الصوت.
-Mute in Background	كتم في الخلفية
-Mutes the game while another window is in front.	يكتم اللعبة عندما تكون نافذة أخرى في المقدمة.
-Pause in Background	إيقاف مؤقت في الخلفية
-Pauses the game while another window is in front.	يوقف اللعبة مؤقتا عندما تكون نافذة أخرى في المقدمة.
-Mouse Look	النظر بالفأرة
-The mouse turns the camera.	تدير الفأرة الكاميرا.
-Mouse Sensitivity	حساسية الفأرة
-How fast the mouse turns the camera.	سرعة دوران الكاميرا بالفأرة.
-Vertical Sensitivity	الحساسية العمودية
-How fast the mouse turns the camera up and down.	سرعة دوران الكاميرا إلى أعلى وأسفل بالفأرة.
-Invert Mouse X	عكس الفأرة أفقيا
-Moving the mouse right looks left.	تحريك الفأرة يمينا ينظر يسارا.
-Invert Mouse Y	عكس الفأرة عموديا
-Moving the mouse forward looks down.	تحريك الفأرة إلى الأمام ينظر إلى أسفل.
-Button Prompts	رموز الأزرار
-Controller Layout	توزيع أزرار وحدة التحكم
-What the controller's buttons do.	ما تفعله أزرار وحدة التحكم.
-Modern	حديث
-The buttons the game shows. Automatic follows the last device used.	الأزرار التي تعرضها اللعبة. تلقائي يتبع آخر جهاز مستخدم.
-Vibration	الاهتزاز
-How strongly the controller vibrates.	قوة اهتزاز وحدة التحكم.
-Language	اللغة
-The language of voices and texts.	لغة الأصوات والنصوص.
+Where the sound comes out.	الجهاز الذي يخرج منه الصوت.
+Speaker Setup	إعداد مكبر الصوت
+Automatic matches your audio device.	تلقائي يطابق جهاز الصوت.
+Mute in Background	كتم الصوت في الخلفية
+Mutes the game while another window is in front.	يكتم صوت اللعبة أثناء وجود نافذة أخرى في المقدمة.
+The game already pauses in the background.	تتوقف اللعبة مؤقتا في الخلفية بالفعل.
+
+# Interface
+HUD Size	حجم HUD
+The size of the HUD.	حجم HUD.
+HUD Width	عرض HUD
+How far the HUD spreads out on an ultrawide screen.	مدى امتداد HUD على شاشة فائقة العرض.
+Only used on an ultrawide screen.	متاح على الشاشات فائقة العرض فقط.
+HUD Edge Distance	بعد HUD عن الحواف
+How far the HUD stays from the edges of the screen.	بعد HUD عن حواف الشاشة.
 Menu Size	حجم القوائم
 The size of the menus.	حجم القوائم.
-HUD Size	حجم الواجهة
-The size of the HUD.	حجم شاشة العرض الرأسية.
-HUD Width	عرض واجهة اللعب
-Where the HUD sits on wide screens.	مكان واجهة اللعب على الشاشات العريضة.
-HUD Edge Distance	بعد الواجهة عن الحافة
-How far the HUD stays from the screen's edges.	كم تبعد واجهة اللعب عن حواف الشاشة.
+Performance Overlay	Overlay الأداء
+Shows the FPS and more in the corner.	يعرض FPS وغيره في زاوية الشاشة.
+Language	اللغة
+The language of voices, subtitles and menus.	لغة الأصوات والترجمة والقوائم.
 Skip Intro Logos	تخطي شعارات البداية
-Starts at the title screen.	يبدأ عند شاشة العنوان.
-Performance Overlay	لوحة الأداء
-Shows the frame rate and more in the corner.	تعرض معدل الإطارات والمزيد في الزاوية.
+Starts at the title screen.	تبدأ اللعبة من شاشة العنوان.
+Pause in Background	إيقاف مؤقت في الخلفية
+Pauses the game while another window is in front.	يوقف اللعبة مؤقتا أثناء وجود نافذة أخرى في المقدمة.
+Needs a game restart.	يتطلب إعادة تشغيل اللعبة.
+
+# Controls
+Mouse Sensitivity	حساسية الماوس
+How fast the mouse turns the camera.	سرعة تدوير الكاميرا بالماوس.
+Vertical Sensitivity	الحساسية العمودية
+How fast the mouse looks up and down.	سرعة النظر بالماوس إلى الأعلى والأسفل.
+Invert Mouse X	عكس محور X للماوس
+Moving the mouse right looks left.	تحريك الماوس إلى اليمين يوجه النظر إلى اليسار.
+Invert Mouse Y	عكس محور Y للماوس
+Moving the mouse forward looks down.	تحريك الماوس إلى الأمام يوجه النظر إلى الأسفل.
+Button Prompts	رموز الأزرار
+The buttons the game shows. Automatic follows what you play with.	الأزرار التي تعرضها اللعبة. تلقائي يتبع ما تلعب به.
+Keyboard & Mouse	لوحة المفاتيح والماوس
+Controller	وحدة التحكم
+Choose an action, then press its new key or mouse button.	اختر إجراء ثم اضغط مفتاحه الجديد أو زر الماوس.
+Choose an action, then press its new controller button.	اختر إجراء ثم اضغط زره الجديد في وحدة التحكم.
+Change Key...	تغيير المفتاح...
+Change Button...	تغيير الزر...
+Reset Bindings	إعادة ضبط المفاتيح
+Press the new key for {}. Esc keeps {}.	اضغط المفتاح الجديد لإجراء {}. يبقي Esc على {}.
+Press the new button for {}. Esc keeps {}.	اضغط الزر الجديد لإجراء {}. يبقي Esc على {}.
+All keys and buttons are back to default.	تمت إعادة كل المفاتيح والأزرار إلى الوضع الافتراضي.
+Move Forward	التحرك للأمام
+Move Back	التحرك للخلف
+Move Left	التحرك لليسار
+Move Right	التحرك لليمين
+Camera Up	الكاميرا لأعلى
+Camera Down	الكاميرا لأسفل
+Camera Left	الكاميرا لليسار
+Camera Right	الكاميرا لليمين
+Options	Options
+D-pad Up	زر الاتجاه لأعلى
+D-pad Down	زر الاتجاه لأسفل
+D-pad Left	زر الاتجاه لليسار
+D-pad Right	زر الاتجاه لليمين
+
+# Saves
 Save Folder	مجلد الحفظ
-Save Backups	نسخ احتياطية
-How many backups to keep.	عدد النسخ الاحتياطية المحفوظة.
-Trico's Drool	لعاب تريكو
-Trico drools over the smell pots. Cut before release.	يسيل لعاب تريكو فوق جرار الرائحة. حذف قبل الإصدار.
-Cut Narration	سرد محذوف
-Hints cut before release. They don't count for the hints trophy.	تلميحات حذفت قبل الإصدار. لا تحتسب لجائزة التلميحات.
-E3 Slow Motion	حركة E3 البطيئة
-The jump at the collapsing bridge slows down as in the E3 demo.	تبطؤ القفزة عند الجسر المنهار كما في عرض E3.
-Trico Plays	تريكو يلعب
-Trico now and then sniffs and paws the boy. Cut before release.	يشم تريكو الصبي ويلمسه بمخلبه أحيانا. حذف قبل الإصدار.
-Game Folder	مجلد اللعبة
-The folder of the game, version 01.00.	مجلد اللعبة، الإصدار 01.00.
-Update Folder	مجلد التحديث
-The folder of update 01.03. Empty if the game folder holds it.	مجلد التحديث 01.03. يترك فارغا إن كان في مجلد اللعبة.
-Overlays	الطبقات
-Other programs draw over the game. Off helps if one crashes it.	ترسم برامج أخرى فوق اللعبة. إيقاف يساعد إن عطلها أحدها.
-Check for Updates	التحقق من التحديثات
-Looks for a new version at every start.	يبحث عن إصدار جديد عند كل تشغيل.
-Free the Mouse	تحرير الفأرة
-The key that lets go of the mouse.	المفتاح الذي يحرر الفأرة.
-# Values
+Where your saves are kept.	مكان ملفات حفظك.
+Backups to Keep	عدد النسخ الاحتياطية
+How many backups to keep.	عدد النسخ الاحتياطية المحتفظ بها.
+Backups	النسخ الاحتياطية
+No Backup	لا توجد نسخة احتياطية
+Backup of {}	نسخة احتياطية من {}
+Restore	استعادة
+Restored the backup of {}.	تمت استعادة نسخة {}.
+The backup can't be restored. Nothing was changed. {}	تتعذر استعادة النسخة الاحتياطية. لم يتغير شيء. {}
+Import PS4 Save	استيراد حفظ من PS4
+There is no PS4 save in that folder.	لا يوجد حفظ من PS4 في هذا المجلد.
+The save can't be imported. {}	يتعذر استيراد ملف الحفظ. {}
+
+# Trophies, leaving the game, answers
+Trophy Earned	تم ربح جائزة
+Hidden Trophy	جائزة مخفية
+Platinum	بلاتينية
+Gold	ذهبية
+Silver	فضية
+Bronze	برونزية
+Quit Game	إنهاء اللعبة
+Back to the desktop. Unsaved progress is lost.	العودة إلى سطح المكتب. ستفقد أي تقدم غير محفوظ.
+Yes	نعم
+No	لا
+OK	موافق
+Back	رجوع
+
+# What a setting is at
 On	تشغيل
-Off	إيقاف
-Low	منخفض
-High	عال
+Off	إيقاف تشغيل
+Fast	سريعة
+Low	منخفضة
+High	عالية
 Max	الأقصى
-Small	صغير
-Full	كامل
-Fast	سريع
-Smooth	ناعم
-Sharp	حاد
-Custom	مخصص
+FPS Only	FPS فقط
+Detailed	مفصل
+Custom	مخصصة
 Custom...	مخصص...
+Enter a number from {} to {}.	أدخل رقما من {} إلى {}.
 {} (Custom)	{} (مخصص)
 Automatic	تلقائي
 Automatic ({})	تلقائي ({})
-Default	افتراضي
-Documents	المستندات
+Default	الافتراضي
 Unlimited	بلا حد
-Display ({})	الشاشة ({})
+Match Screen	مطابقة الشاشة
+Match Screen ({})	مطابقة الشاشة ({})
+Match Desktop	مطابقة سطح المكتب
 Windowed	نافذة
-Borderless	بلا حدود
-Fullscreen	شاشة كاملة
-Black Bars	أشرطة سوداء
-Stretch	تمديد
-Same as Desktop	مثل سطح المكتب
-Centred	في الوسط
-Full Width	العرض الكامل
+Borderless	نافذة بلا حدود
+Fullscreen	ملء الشاشة
+Centered	في الوسط
+Full Width	بعرض الشاشة
+Original (PS4)	الأصلي (PS4)
+{} (Original)	{} (الأصلي)
+{} % (Original)	{} % (الأصلي)
 {} (Ultrawide)	{} (عريض جدا)
 {} (Super Ultrawide)	{} (فائق العرض)
-{} % (Supersampling)	{} % (دقة فائقة)
-{} % (Native)	{} % (أصلي)
-{} % (Ultra Quality)	{} % (جودة فائقة)
-{} % (Quality)	{} % (جودة)
-{} % (Balanced)	{} % (متوازن)
-{} % (Performance)	{} % (أداء)
-{} % (Ultra Performance)	{} % (أداء فائق)
-Game's Filter	مرشح اللعبة
-Half Resolution	نصف الدقة
-Full Resolution	الدقة الكاملة
-Keyboard & Mouse	لوحة المفاتيح والفأرة
+{} % (Supersampling)	{} % (أخذ عينات فائق)
+{} % (Native)	{} % (الدقة الأصلية)
+Native AA	Native AA
+Quality	Quality
+Balanced	Balanced
+Performance	Performance
+Ultra Performance	Ultra Performance
 Stereo	ستيريو
-Headphones	سماعة رأس
-# Keys and buttons
-Move Forward	تحرك إلى الأمام
-Move Back	تحرك إلى الخلف
-Move Left	تحرك يسارا
-Move Right	تحرك يمينا
-Walk (Hold)	مشي (استمرار)
-Jump (Triangle)	قفز (مثلث)
-Grab (Circle)	إمساك (دائرة)
-Crouch (Cross)	انحناء (إكس)
-Throw (Square)	رمي (مربع)
-D-pad Up	أسهم التحكم، أعلى
-D-pad Down	أسهم التحكم، أسفل
-D-pad Left	أسهم التحكم، يسار
-D-pad Right	أسهم التحكم، يمين
-Camera Up	الكاميرا أعلى
-Camera Down	الكاميرا أسفل
-Camera Left	الكاميرا يسارا
-Camera Right	الكاميرا يمينا
-Pause / Back	إيقاف مؤقت / رجوع
-Options	Options
-Touchpad	لوحة اللمس
-Cross	إكس
-Circle	دائرة
-Square	مربع
-Triangle	مثلث
-Left Mouse	زر الفأرة الأيسر
-Right Mouse	زر الفأرة الأيمن
-Middle Mouse	زر الفأرة الأوسط
-Mouse {}	زر الفأرة {}
-Wheel Up	العجلة إلى أعلى
-Wheel Down	العجلة إلى أسفل
-Up Arrow	سهم أعلى
-Down Arrow	سهم أسفل
-Left Arrow	سهم يسار
-Right Arrow	سهم يمين
+{} Surround	صوت محيطي {}
+Documents	المستندات
+
+# The launcher
+Play	ابدأ اللعب
+Open Logs	فتح السجلات
+Join the Discord	انضم إلى Discord
+Uninstall	إلغاء التثبيت
+Uninstall...	إلغاء التثبيت...
+Update	تحديث
+Undo Update	التراجع عن التحديث
+Reset	إعادة الضبط
+Reset Settings...	إعادة ضبط الإعدادات...
+Game Folder	مجلد اللعبة
+Choose...	اختيار...
+Open	فتح
+Stop	إيقاف
+Cancel	إلغاء
+Close	إغلاق
+Game found, version {}	تم العثور على اللعبة، الإصدار {}
+Choose the folder that holds the game and its update.	اختر المجلد الذي يضم اللعبة وتحديثها.
+The game isn't in this folder.	اللعبة ليست في هذا المجلد.
+Update {} is missing. Put it in the game's folder or beside it.	التحديث {} مفقود. ضعه في مجلد اللعبة أو بجانبه.
+{} is missing.	الملف {} مفقود.
+{} is still encrypted. The port needs decrypted files.	لا يزال الملف {} مشفرا. تحتاج نسخة الكمبيوتر إلى ملفات مفكوكة التشفير.
+{} is damaged.	الملف {} تالف.
+{} is untested but should work.	لم يتم اختبار {} لكن يفترض أن يعمل.
+The update is version {}. The port needs {}.	إصدار التحديث هو {}. تحتاج نسخة الكمبيوتر إلى {}.
+Shaders	Shaders
+Not prepared yet, takes a few minutes	لم تجهز بعد، تستغرق بضع دقائق
+Preparing shaders, {} %	جار تجهيز Shaders، {} %
+Ready	جاهزة
+Ready, except for some shaders	جاهزة باستثناء بعض Shaders
+Prepare Shaders	تجهيز Shaders
+The shaders are ready.	أصبحت Shaders جاهزة.
+The shaders aren't prepared yet. The game may stutter without them.	لم يتم تجهيز Shaders بعد. قد تتقطع اللعبة بدونها.
+Play Anyway	اللعب على أي حال
+Safe Mode	الوضع الآمن
+Starts once in a window with default settings.	يبدأ مرة واحدة في نافذة بالإعدادات الافتراضية.
+Check for Updates	التحقق من وجود تحديثات
+Looks for a new version when the launcher starts.	يبحث عن إصدار جديد عند بدء المشغل.
+Desktop Shortcut	اختصار على سطح المكتب
+Start Menu Shortcut	اختصار في قائمة ابدأ
+App Menu Shortcut	اختصار في قائمة التطبيقات
+The shortcut can't be changed. {}	يتعذر تغيير الاختصار. {}
+Settings chosen for your {}.	تم اختيار الإعدادات المناسبة لبطاقة {}.
+Choosing settings for this PC...	يجري اختيار الإعدادات لهذا الحاسوب...
+Settings and saves were carried over from {}.	تم نقل الإعدادات وملفات الحفظ من {}.
+Some settings or saves weren't carried over. {}	لم يتم نقل بعض الإعدادات أو ملفات الحفظ. {}
+Put all settings back to default?	إعادة كل الإعدادات إلى الافتراضي؟
+All settings are back to default.	تمت إعادة كل الإعدادات إلى الوضع الافتراضي.
+The settings can't be read.	تتعذر قراءة الإعدادات.
+The settings can't be saved. {}	يتعذر حفظ الإعدادات. {}
+Remove the port from this PC? The game's files stay.	هل تريد إزالة نسخة الكمبيوتر من هذا الجهاز؟ ستبقى ملفات اللعبة.
+Delete saves too	حذف ملفات الحفظ أيضا
+The port is removed.	تمت إزالة نسخة الكمبيوتر.
+The port is removed. Delete the rest by hand. {}	تمت إزالة نسخة الكمبيوتر. احذف الباقي بنفسك. {}
+There are no logs yet.	لا توجد سجلات بعد.
+Download	تنزيل
+License	الترخيص
+Not Now	ليس الآن
+DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	يحتاج DLSS إلى ملف من NVIDIA. هل تريد تنزيله الآن؟ بذلك تقبل ترخيص NVIDIA.
+Downloading DLSS, {} %	جار تنزيل DLSS، اكتمل {} %
+DLSS is ready.	أصبحت DLSS جاهزة.
+The file can't be saved. {}	يتعذر حفظ الملف. {}
+
+# Updates
+Version {} is out.	الإصدار {} متاح الآن.
+Downloading version {}, {} %	جار تنزيل الإصدار {}، {} %
+Installing...	جار التثبيت...
+Version {} is installed.	تم تثبيت الإصدار {}.
+The update was interrupted. The old version is back.	توقف التحديث قبل اكتماله. تمت استعادة الإصدار القديم.
+The new version didn't start. The old one is back.	لم يعمل الإصدار الجديد. تمت استعادة الإصدار القديم.
+Close the game first.	أغلق اللعبة أولا.
+The download stopped. {}	توقف التنزيل. {}
+The download is damaged. Nothing was changed.	ملف التنزيل تالف. لم يتغير شيء.
+The update can't be installed. {}	يتعذر تثبيت التحديث. {}
+
+# How the game ended
+The game is running.	اللعبة قيد التشغيل.
+The game can't be started. {}	يتعذر تشغيل اللعبة. {}
+The game didn't close properly last time. Safe Mode may help.	لم تغلق اللعبة بشكل صحيح في المرة السابقة. قد يفيد الوضع الآمن.
+The game was started the wrong way. Use the launcher.	تم تشغيل اللعبة بطريقة خاطئة. استخدم المشغل.
+The graphics driver stopped responding. Updating it may help.	توقف برنامج تشغيل الرسومات عن الاستجابة. قد يفيد تحديثه.
+The game is already running.	اللعبة قيد التشغيل بالفعل.
+The game's files are incomplete or damaged.	ملفات اللعبة غير مكتملة أو تالفة.
+The game needs Vulkan 1.3. Updating your graphics driver may help.	تحتاج اللعبة إلى Vulkan 1.3. قد يفيد تحديث برنامج تشغيل الرسومات.
+The port can't write to its folder. The disk may be full.	لا تستطيع نسخة الكمبيوتر الكتابة في مجلدها. قد يكون القرص ممتلئا.
+Another program is blocking the game. Close overlays and try again.	برنامج آخر يعيق اللعبة. أغلق برامج Overlay وحاول مرة أخرى.
+Your processor is too old for the game.	معالجك قديم جدا بالنسبة إلى اللعبة.
+Your PC ran out of memory. Close other programs and try again.	نفدت ذاكرة الكمبيوتر. أغلق البرامج الأخرى وحاول مرة أخرى.
+The game crashed. The logs show what happened.	تعطلت اللعبة. توضح السجلات ما حدث.
+
+# Keys, mouse buttons and buttons
+Cross	زر أكس
+Circle	زر دائرة
+Square	زر مربع
+Triangle	زر مثلث
+Left Mouse	زر الماوس الأيسر
+Right Mouse	زر الماوس الأيمن
+Middle Mouse	زر الماوس الأوسط
+Mouse {}	زر الماوس {}
+Wheel Up	عجلة الماوس لأعلى
+Wheel Down	عجلة الماوس لأسفل
 Space	مسافة
 Enter	Enter
+Up Arrow	السهم لأعلى
+Down Arrow	السهم لأسفل
+Left Arrow	السهم لليسار
+Right Arrow	السهم لليمين
 Left Shift	Shift الأيسر
 Right Shift	Shift الأيمن
 Left Ctrl	Ctrl الأيسر
@@ -248,71 +339,79 @@ Left Alt	Alt الأيسر
 Right Alt	Alt الأيمن
 Page Up	Page Up
 Page Down	Page Down
+
+# This port's own. Settings
+Graphics Card	بطاقة الرسوميات
+The card that draws the game.	البطاقة التي ترسم اللعبة.
+Ambient Occlusion	الإطباق المحيطي
+Soft shading in corners.	تظليل ناعم في الزوايا.
+Half Resolution	نصف الدقة
+Full Resolution	الدقة الكاملة
+Chromatic Aberration	الزيغ اللوني
+Color fringes in light shafts.	حواف ملونة في أشعة الضوء.
+Reflections	الانعكاسات
+Reflections on water and wet surfaces.	انعكاسات على الماء والأسطح المبللة.
+Volumetric Fog	ضباب حجمي
+Fog that light shines through.	ضباب يخترقه الضوء.
+Light Shafts	أشعة الضوء
+Rays of light through mist and gaps.	أشعة ضوء عبر الضباب والفتحات.
+Mouse Look	النظر بالماوس
+The mouse turns the camera.	يدير الماوس الكاميرا.
+Controller Layout	توزيع أزرار وحدة التحكم
+What the controller's buttons do.	ما تفعله أزرار وحدة التحكم.
+Modern	حديث
+Vibration	الاهتزاز
+How strongly the controller vibrates.	قوة اهتزاز وحدة التحكم.
+Cut content still in the game's files.	محتوى محذوف ما زال في ملفات اللعبة.
+Trico's Drool	لعاب تريكو
+Trico drools over the smell pots. Cut before release.	يسيل لعاب تريكو فوق جرار الرائحة. حذف قبل الإصدار.
+Cut Narration	سرد محذوف
+Hints cut before release. They don't count for the hints trophy.	تلميحات حذفت قبل الإصدار. لا تحتسب لجائزة التلميحات.
+E3 Slow Motion	حركة E3 البطيئة
+The jump at the collapsing bridge slows down as in the E3 demo.	تبطؤ القفزة عند الجسر المنهار كما في عرض E3.
+Trico Plays	تريكو يلعب
+Trico now and then sniffs and paws the boy. Cut before release.	يشم تريكو الصبي ويلمسه بمخلبه أحيانا. حذف قبل الإصدار.
+Allow Overlays (Discord, Steam)	السماح ببرامج Overlay (Discord وSteam)
+Other programs may draw over the game. Turn it off if the game crashes.	يمكن لبرامج أخرى الظهور فوق اللعبة. أوقفه إذا تعطلت اللعبة.
+
+# This port's own. Keys and buttons
+Walk (Hold)	مشي (استمرار)
+Jump (Triangle)	قفز (مثلث)
+Grab (Circle)	إمساك (دائرة)
+Crouch (Cross)	انحناء (إكس)
+Throw (Square)	رمي (مربع)
+Pause / Back	إيقاف مؤقت / رجوع
+Touchpad	لوحة اللمس
+Free the Mouse	تحرير الماوس
+The key that lets go of the mouse.	المفتاح الذي يحرر الماوس.
 Second Key	المفتاح الثاني
-Controller	وحدة التحكم
 Clear	مسح
-Reset	إعادة ضبط
-nothing	لا شيء
-Press the new key for {}. Escape keeps {}.	اضغط المفتاح الجديد لـ {}. يبقي Escape على {}.
-Press the new button for {}. Escape keeps {}.	اضغط الزر الجديد لـ {}. يبقي Escape على {}.
 Press the new key for {}. Backspace clears it, Escape keeps it.	اضغط المفتاح الجديد لـ {}. يمسحه Backspace ويبقيه Escape.
-Press the new button for {}. Escape keeps it.	اضغط الزر الجديد لـ {}. يبقيه Escape.
-Select, then press a key or mouse button.	اختر، ثم اضغط مفتاحا أو زر فأرة.
-Select, then press a button of the controller.	اختر، ثم اضغط زرا في وحدة التحكم.
 {} is now {}.	{} الآن على {}.
 {} is now {}. {} has it no longer.	{} الآن على {}. لم يعد لدى {}.
 {} can't be used. {} stays {}.	لا يمكن استخدام {}. يبقى {} على {}.
-All keys and buttons are back to default.	عادت كل المفاتيح والأزرار إلى الافتراضي.
-# In the game's menu
-Back	رجوع
-Yes	نعم
-No	لا
-Trophies	الجوائز
-{} of {} trophies earned.	تم كسب {} من {} جائزة.
-Quit Game	إنهاء اللعبة
+
+# This port's own. The game's pages
 Quit the game?	هل تريد إنهاء اللعبة؟
-Ends the game. The last moments may not be saved.	ينهي اللعبة. قد لا تحفظ اللحظات الأخيرة.
 Put this page back to default?	إعادة هذه الصفحة إلى الافتراضي؟
-Counts from the next start.	يسري من التشغيل التالي.
 That can't be changed right now.	لا يمكن تغيير ذلك الآن.
 Choose Folder	اختيار مجلد
 Another folder for saves. An empty one gets a copy of them.	مجلد آخر للملفات المحفوظة. ينسخ إليه المحفوظ إن كان فارغا.
 Open Folder	فتح المجلد
 Shows the save folder.	يعرض مجلد الحفظ.
-Trophy Key	مفتاح الجوائز
+PS4 Trophy Key (optional)	مفتاح جوائز PS4 (اختياري)
 Saved	محفوظ
 Paste	لصق
 Copy your PS4 trophy key and select this. With it the game names its trophies.	انسخ مفتاح جوائز PS4 الخاص بك واختر هذا. به تسمي اللعبة جوائزها.
 Your PS4 trophy key names the trophies. Copy another one and select this to change it.	مفتاح جوائز PS4 الخاص بك يسمي الجوائز. انسخ مفتاحا آخر واختر هذا لتغييره.
 The clipboard is empty. Copy the trophy key first.	الحافظة فارغة. انسخ مفتاح الجوائز أولا.
 Trophy {}	الجائزة {}
-Trophy Earned	تم الحصول على جائزة
-Hidden Trophy	جائزة مخفية
 Its name needs your PS4 trophy key.	يحتاج اسمها إلى مفتاح جوائز PS4 الخاص بك.
 Earned	تم الحصول عليها
 Not Earned	لم يتم الحصول عليها
-Platinum	بلاتينية
-Gold	ذهبية
-Silver	فضية
-Bronze	برونزية
-# The launcher
-Play	العب
-Reset Settings	إعادة ضبط الإعدادات
-Open Logs	فتح السجلات
-Join the Discord	انضم إلى Discord
-Choosing settings for this PC...	يجري اختيار الإعدادات لهذا الحاسوب...
-Settings are chosen for {}.	تم اختيار الإعدادات من أجل {}.
-Preparing for your graphics card, {} %	التحضير لبطاقة الرسوميات، {} %
-Play now? The game may stutter until your graphics card is prepared.	اللعب الآن؟ قد تتقطع اللعبة حتى يكتمل تحضير بطاقة الرسوميات.
-Play Now	العب الآن
-Wait	انتظار
-The game starts when your graphics card is prepared, {} %	تبدأ اللعبة عند اكتمال تحضير بطاقة الرسوميات، {} %
-Uninstall	إزالة التثبيت
-Update	تحديث
-Undo Update	التراجع عن التحديث
-Choose...	اختيار...
-Open	فتح
-The game's files are fine.	ملفات اللعبة سليمة.
+
+# This port's own. The launcher
+Update Folder	مجلد التحديث
 And {} more.	و{} غيرها.
 Move Here	نقل إلى هنا
 The game lies in the folder of another version, {}. Deleting that deletes the game too.	اللعبة في مجلد إصدار آخر، {}. حذفه يحذف اللعبة أيضا.
@@ -325,91 +424,16 @@ The trophy key doesn't open this game's trophies.	لا يفتح المفتاح �
 The game's files hold no trophies.	لا توجد جوائز في ملفات اللعبة.
 The trophy key is saved.	تم حفظ مفتاح الجوائز.
 The trophy key can't be written. {}	لا يمكن حفظ مفتاح الجوائز. {}
-Safe Mode	الوضع الآمن
-Starts once with default graphics and without overlays.	يشغل مرة واحدة برسوميات افتراضية وبلا طبقات.
-Desktop Shortcut	اختصار على سطح المكتب
-Start Menu Shortcut	اختصار في قائمة ابدأ
-Menu Entry	عنصر في القائمة
-Cancel	إلغاء
-OK	موافق
-Close	إغلاق
-Restore	استعادة
-No Backup	لا توجد نسخة احتياطية
-Backup of {}	نسخة احتياطية من {}
 Replaced {}	استبدلت {}
-Restored the backup of {}.	تمت استعادة نسخة {}.
-Import PS4 Save	استيراد حفظ من PS4
 The save is imported.	تم استيراد الملف المحفوظ.
-There is no PS4 save in that folder.	لا يوجد حفظ من PS4 في هذا المجلد.
-The save can't be copied. {}	لا يمكن نسخ الملف المحفوظ. {}
-That backup is gone.	هذه النسخة الاحتياطية لم تعد موجودة.
-The backup can't be read. {}	لا يمكن قراءة النسخة الاحتياطية. {}
-The save is in use. Nothing was changed. {}	الملف المحفوظ قيد الاستخدام. لم يتغير شيء. {}
-The backup can't be put back. Nothing was changed. {}	لا يمكن استعادة النسخة الاحتياطية. لم يتغير شيء. {}
 The saves can't be copied there. {}	لا يمكن نسخ الملفات المحفوظة إلى هناك. {}
-Settings and saves are taken over from {}.	نقلت الإعدادات والملفات المحفوظة من {}.
-The version before can't be taken over. {}	لا يمكن النقل من الإصدار السابق. {}
-The settings can't be read. {}	لا يمكن قراءة الإعدادات. {}
-The settings can't be read now.	لا يمكن قراءة الإعدادات الآن.
-The settings can't be written. {}	لا يمكن كتابة الإعدادات. {}
-Put all settings back to default?	إعادة كل الإعدادات إلى الافتراضي؟
-All settings are back to default.	عادت كل الإعدادات إلى الافتراضي.
-Remove the port from this PC? The game's files stay.	إزالة هذه النسخة من الكمبيوتر؟ تبقى ملفات اللعبة.
-Delete saves too	حذف الملفات المحفوظة أيضا
-The port is removed.	تمت الإزالة.
-The port is removed. Delete what is left by hand. {}	تمت الإزالة. احذف ما تبقى يدويا. {}
-There are no logs yet.	لا توجد سجلات بعد.
-# The game's files
-Choose your game folder.	اختر مجلد لعبتك.
-There are no game files in {}.	لا توجد ملفات للعبة في {}.
-{} is missing.	الملف {} مفقود.
-{} is missing or damaged.	الملف {} مفقود أو تالف.
-{} is damaged.	الملف {} تالف.
+This is {}. The port needs The Last Guardian.	هذه {}. تحتاج نسخة الكمبيوتر إلى The Last Guardian.
 {} is incomplete. Copy it again.	الملف {} غير مكتمل. انسخه مرة أخرى.
-{} is still encrypted. The port needs decrypted files.	الملف {} ما زال مشفرا. يلزم ملفات غير مشفرة.
-{} holds another game.	يحتوي {} على لعبة أخرى.
-The port hasn't been tested with this release of the game.	لم يُجرَّب هذا الإصدار من اللعبة بعد.
-{} is version {}. The port needs {}.	إصدار {} هو {}. يلزم {}.
 There is no language file in {}, such as {}.	لا يوجد في {} ملف لغة مثل {}.
 The game folder holds only the update. Choose version {} there.	في مجلد اللعبة التحديث فقط. اختر هناك الإصدار {}.
-The game folder holds the update already. Leave the update folder empty.	في مجلد اللعبة التحديث أصلا. اترك مجلد التحديث فارغا.
-The update {} is missing. Choose its folder too.	التحديث {} مفقود. اختر مجلده أيضا.
 The update folder holds the game. Choose the update {} there.	في مجلد التحديث اللعبة. اختر هناك التحديث {}.
 The update is for {}. The game is {}.	التحديث لـ {}. اللعبة هي {}.
-# How the game ended
-The game is running.	اللعبة تعمل.
-The game can't be started. {}	لا يمكن تشغيل اللعبة. {}
-The game didn't end properly last time. Safe Mode may help.	لم تنته اللعبة بشكل سليم آخر مرة. قد يساعد الوضع الآمن.
-The game couldn't start. A current graphics driver may help.	تعذر تشغيل اللعبة. قد يساعد تحديث برنامج تشغيل الرسوميات.
-No graphics card here can draw the game. A current driver may help.	لا توجد هنا بطاقة رسوميات ترسم اللعبة. قد يساعد تحديث برنامج التشغيل.
-The game was started in a way it doesn't know.	شغلت اللعبة بطريقة لا تعرفها.
-The game's files aren't right.	ملفات اللعبة ليست سليمة.
-Another program is in the way of the game. Close overlays and try again.	برنامج آخر يعيق اللعبة. أغلق الطبقات وحاول مجددا.
 The game doesn't run under Wine or Proton yet.	لا تعمل اللعبة بعد مع Wine أو Proton.
-The game is already running.	اللعبة تعمل بالفعل.
-The game can't write to its folder. Move it to another one.	لا تستطيع اللعبة الكتابة في مجلدها. انقلها إلى مجلد آخر.
 Another program is using your save. Close it and start the game again.	برنامج آخر يستخدم ملفك المحفوظ. أغلقه وشغل اللعبة من جديد.
-The PC ran out of memory. Close other programs and try again.	نفدت ذاكرة الكمبيوتر. أغلق البرامج الأخرى وحاول مجددا.
-This PC's processor is too old for the game.	معالج هذا الكمبيوتر أقدم من أن يشغل اللعبة.
-The graphics card stopped answering. A current driver may help.	توقفت بطاقة الرسوميات عن الاستجابة. قد يساعد تحديث برنامج التشغيل.
-The game stopped because of a fault.	توقفت اللعبة بسبب خلل.
-The logs show what happened.	تبين السجلات ما حدث.
-Another program was drawing over it. Start the game without such overlays from now on?	كان برنامج آخر يرسم فوقها. تشغيل اللعبة بلا هذه الطبقات من الآن فصاعدا؟
-Turn Off Overlays	إيقاف الطبقات
-# Updates and downloads
-Version {} is out.	صدر الإصدار {}.
-Downloading version {}, {} %	تنزيل الإصدار {}، {} %
-Installing...	جار التثبيت...
-Version {} is installed.	تم تثبيت الإصدار {}.
-The update was interrupted. The old version is back.	انقطع التحديث. عاد الإصدار القديم.
-The new version didn't start. The old one is back.	لم يعمل الإصدار الجديد. عاد الإصدار القديم.
-Close the game first.	أغلق اللعبة أولا.
-The download stopped. {}	توقف التنزيل. {}
-The download isn't right. Nothing was changed.	التنزيل غير سليم. لم يتغير شيء.
-The folder can't be written to. {}	لا يمكن الكتابة في المجلد. {}
-The disk can't take the update. {}	لا يمكن حفظ التحديث على القرص. {}
-Download	تنزيل
-Download DLSS from NVIDIA? By doing so you accept NVIDIA's license.	تنزيل DLSS من NVIDIA؟ بذلك تقبل ترخيص NVIDIA.
-License	الترخيص
-Downloading DLSS, {} %	تنزيل DLSS، {} %
-DLSS is ready.	أصبح DLSS جاهزا.
+Another program was drawing over it. Start the game without such overlays from now on?	كان برنامج آخر يظهر فوق اللعبة. هل تريد تشغيلها بدون Overlay من الآن فصاعدا؟
+Turn Off Overlays	إيقاف برامج Overlay

@@ -223,17 +223,36 @@ local function reset_x()
   return math.max(L.reset_x, L.back_x + text_w(tr("Back"), L.row_px) + 60)
 end
 
+-- A row that does nothing as things are.
+function P.dead(row)
+  return row.flags ~= nil and string.find(row.flags, "d", 1, true) ~= nil
+end
+-- A question on the bottom row, its answers as far to the right as their words want.
+function P.question(q, key, yes, no)
+  local c = { yes = key == "fetch_dlss", q = q, key = key, yes_l = yes or tr("Yes"), no_l = no or tr("No") }
+  c.no_x, c.yes_x = L.no_x, L.yes_x
+  if yes then
+    c.no_x = L.val_x1 - text_w(c.no_l, L.row_px)
+    c.yes_x = c.no_x - 64 - text_w(c.yes_l, L.row_px)
+  end
+  return c
+end
+
 local function set_value(row, v)
-  if v == nil or v == row.value then return end
+  if v == nil or v == row.value or P.dead(row) then return end
   local r = call("set", row.key, v)
   if r == "ok" or r == "start" then
     row.value = v
-    if r == "start" then P.note = tr("Counts from the next start.") else P.note = nil end
+    if r == "start" then P.note = tr("Needs a game restart.") else P.note = nil end
     -- (One may change how others of its page read: a preset, a screen.)
     if P.page then open_page(P.page.id, true, P.note) end
     P.engine_gen = nil
   elseif r == "failed" then
     P.note = tr("That can't be changed right now.")
+  elseif r == "dlss" then
+    -- (DLSS without NVIDIA's file for it: whether to fetch that, its text in the help's place.)
+    P.note = tr("DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.")
+    P.confirm = P.question("NVIDIA DLSS", "fetch_dlss", tr("Download"), tr("Not Now"))
   else
     P.log("set", row.key, v, "->", r)
   end
@@ -261,7 +280,7 @@ local function activate(row)
     open_page(row.to)
   elseif row.kind == "action" then
     if row.ask then
-      P.confirm = { yes = false, q = row.ask, key = row.key }
+      P.confirm = P.question(row.ask, row.key)
       return
     end
     local r = call("act", row.key)
@@ -440,10 +459,11 @@ local function pointer_input(mx, my, moved, mp, wheel)
   if not has(mp, 1) or not hit then return end
   P.sel = hit
   if hit > n then
-    if hit == n + 1 then go_back() else P.confirm = { yes = false } end
+    if hit == n + 1 then go_back() else P.confirm = P.question(tr("Put this page back to default?")) end
     return
   end
   local row = rows[hit]
+  if P.dead(row) then return end
   if row.kind == "choice" then
     local sl = slots(row)
     if sl then
@@ -468,12 +488,13 @@ end
 local function confirm_input(dirs, pressed, mx, my, mp, moved)
   local c = P.confirm
   if has(dirs, LEFT) or has(dirs, RIGHT) then c.yes = not c.yes end
-  local yes_x, no_x, y = L.yes_x, L.no_x, L.bottom_y
+  local yes_x, no_x, y = c.yes_x, c.no_x, L.bottom_y
   if moved and my > y - 30 and my < y + 30 then
     if mx >= yes_x - 20 and mx < no_x - 20 then c.yes = true elseif mx >= no_x - 20 and mx < no_x + 120 then c.yes = false end
   end
   local click = has(mp, 1) and my > y - 30 and my < y + 30 and mx >= yes_x - 20 and mx < no_x + 120
   if has(pressed, CROSS) or click then
+    if c.key == "fetch_dlss" then P.note = nil end
     -- (An action's question, or Reset's.)
     if c.yes and c.key then
       local r = call("act", c.key)
@@ -483,6 +504,7 @@ local function confirm_input(dirs, pressed, mx, my, mp, moved)
     end
     P.confirm = nil
   elseif has(pressed, CIRCLE) or has(mp, 2) then
+    if c.key == "fetch_dlss" then P.note = nil end
     P.confirm = nil
   end
 end
@@ -529,7 +551,7 @@ local function page_input(dt)
   if has(pressed, CIRCLE) then go_back(); return end
   if has(pressed, CROSS) then
     if P.sel > n then
-      if P.sel == n + 1 then go_back() else P.confirm = { yes = false } end
+      if P.sel == n + 1 then go_back() else P.confirm = P.question(tr("Put this page back to default?")) end
     else
       activate(rows[P.sel])
     end
@@ -563,6 +585,13 @@ end
 local function draw_choice(row, y, sel)
   local sl = slots(row)
   local cur = choice_index(row)
+  if P.dead(row) then
+    -- (Grey, only what it is at.)
+    local label = cur and row.choices[cur].l or row.value
+    local px = fit(label, L.row_px, 370)
+    draw_text(label, (L.val_x0 + L.val_x1) / 2 - text_w(label, px) / 2, y, px, 90)
+    return
+  end
   if sl then
     for i, c in ipairs(row.choices) do
       local w = text_w(c.l, L.row_px)
@@ -623,7 +652,7 @@ local function draw_page()
     else
       -- (Room up to the values, where the row has some.)
       local alone = row.kind == "page" or (row.kind == "action" and (row.value or "") == "")
-      draw_text(label, L.row_x, y, fit(label, L.row_px, (alone and L.val_x1 or L.val_x0 - 14) - L.row_x), a)
+      draw_text(label, L.row_x, y, fit(label, L.row_px, (alone and L.val_x1 or L.val_x0 - 14) - L.row_x), P.dead(row) and floor(a * 0.4) or a)
     end
     if sel then draw_cursor(L.cur_x, y, a) end
     if row.kind == "choice" then draw_choice(row, y, sel)
@@ -650,7 +679,7 @@ local function draw_page()
   if not help and P.sel <= n and pg.rows[P.sel] then
     local row = pg.rows[P.sel]
     help = row.help
-    if string.find(row.flags, "p", 1, true) then help = tr("Counts from the next start.") end
+    if string.find(row.flags, "p", 1, true) then help = tr("Needs a game restart.") end
   end
   if help and help ~= "" then
     -- (A long one on up to three lines around the help line, clear of the
@@ -663,11 +692,10 @@ local function draw_page()
   end
   -- Back and Reset, or a question (an action's or Reset's).
   if P.confirm then
-    local q = P.confirm.q or tr("Put this page back to default?")
-    draw_text(q, L.back_x, L.bottom_y, fit(q, L.row_px, L.yes_x - 40 - L.back_x), a)
-    local yes_x, no_x = L.yes_x, L.no_x
-    draw_text(tr("Yes"), yes_x, L.bottom_y, L.row_px, a)
-    draw_text(tr("No"), no_x, L.bottom_y, L.row_px, a)
+    local q, yes_x, no_x = P.confirm.q, P.confirm.yes_x, P.confirm.no_x
+    draw_text(q, L.back_x, L.bottom_y, fit(q, L.row_px, yes_x - 40 - L.back_x), a)
+    draw_text(P.confirm.yes_l, yes_x, L.bottom_y, L.row_px, a)
+    draw_text(P.confirm.no_l, no_x, L.bottom_y, L.row_px, a)
     draw_cursor((P.confirm.yes and yes_x or no_x) - 24, L.bottom_y, a)
   else
     local items = bottom_items()
@@ -929,6 +957,12 @@ P.Tick = function()
   end
   for k, name in pairs(TEX) do load_tex(k, name) end
   P.fade = math.min(1, (P.fade or 0) + dt * 6)
+  -- (NVIDIA's file for DLSS is on its way: how far, and what came of it.)
+  local dlss, done = call("dlss")
+  if dlss and not P.confirm and P.page then
+    P.note = dlss
+    if done == "1" then open_page(P.page.id, true, dlss) end
+  end
   page_input(dt)
   if not P.open or not P.page then return end
   draw_page()

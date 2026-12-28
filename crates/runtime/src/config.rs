@@ -16,7 +16,7 @@ static DIALOGS: AtomicBool = AtomicBool::new(false);
 /// The launcher started the game, and tells the player what there is to say.
 static LAUNCHED: AtomicBool = AtomicBool::new(false);
 
-/// Reads the settings for `paths`. A safe start has the picture's as at first and no overlays; nothing of that is written. Returns the
+/// Reads the settings for `paths`. A safe start has the picture's as at first, in a window, and no overlays; nothing of that is written. Returns the
 /// messages about lines that could not be used.
 pub fn init(paths: Paths, safe_mode: bool, dialogs: bool, launched: bool) -> Vec<String> {
     DIALOGS.store(dialogs, Ordering::Relaxed);
@@ -28,6 +28,7 @@ pub fn init(paths: Paths, safe_mode: bool, dialogs: bool, launched: bool) -> Vec
     };
     if safe_mode {
         v.leave_out(tlg_config::table::picture_keys());
+        v.for_now("display_mode", "windowed");
     } else if !file.exists() {
         // (A commented file to edit.)
         let _ = files::replace(&file, tlg_config::values::first_file().replace('\n', "\r\n").as_bytes());

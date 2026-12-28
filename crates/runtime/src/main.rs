@@ -33,6 +33,7 @@ mod menu_pointer;
 mod native;
 mod patch;
 mod pc_files;
+mod fetch;
 mod pc_here;
 mod achievements;
 mod pc_auto;
@@ -85,6 +86,8 @@ pub struct Config {
     pub this_pc: bool,
     /// `--prepare`: has the graphics driver make all of the game's programs, then ends (`native::prepare`).
     pub prepare: bool,
+    /// `--prepared`: says `ready` if they are all there, and makes none.
+    pub prepared: bool,
     /// `--reboot`: the title's own restart (`restart_game`): the title gets
     /// "-reboot" as its argument, as from a PS4's LoadExec.
     pub reboot: bool,
@@ -146,7 +149,7 @@ fn parse_args() -> Config {
     let mut launcher = false;
     let mut no_dialogs = false;
     let mut this_pc = false;
-    let mut prepare = false;
+    let (mut prepare, mut prepared) = (false, false);
     let mut reboot = false;
     let mut wait_for = None;
     let mut args = std::env::args().skip(1);
@@ -162,12 +165,13 @@ fn parse_args() -> Config {
                     Some(d) => tlg_config::game::meant(Path::new(&d)).or(Some((d.into(), None))),
                     None => tlg_config::Values::read(&paths).ok().and_then(|(v, _)| tlg_config::game::find(&paths, &v)),
                 };
-                let wrong = found.map_or(vec!["Choose your game folder.".to_string()], |(g, u)| tlg_config::game::problems(&g, u.as_deref()));
+                let wrong = found.map_or(vec!["Choose the folder that holds the game and its update.".to_string()], |(g, u)| tlg_config::game::problems(&g, u.as_deref()));
                 wrong.iter().for_each(|w| println!("{w}"));
                 std::process::exit(if wrong.is_empty() { exit::FINE } else { exit::FILES } as i32);
             }
             "--this-pc" => this_pc = true,
             "--prepare" => prepare = true,
+            "--prepared" => prepared = true,
             "--probe-media" => {
                 hle::libs::avplayer::probe(Path::new(&args.next().expect("--probe-media needs a file")));
                 std::process::exit(0);
@@ -214,7 +218,7 @@ fn parse_args() -> Config {
     }
     let dialogs = !launcher && !no_dialogs && !headless && control.is_none() && seconds.is_none() && paths.layout != config::Layout::Dev;
     REBOOT.store(reboot, std::sync::atomic::Ordering::Relaxed);
-    Config { paths, game, update, no_update, seconds, trace, lenient, debug, headless, control, safe_mode, launcher, dialogs, this_pc, prepare, reboot, wait_for }
+    Config { paths, game, update, no_update, seconds, trace, lenient, debug, headless, control, safe_mode, launcher, dialogs, this_pc, prepare, prepared, reboot, wait_for }
 }
 
 /// Waits (at most 30 s) for the process that started this one for the
@@ -294,13 +298,13 @@ pub fn restart_exit() -> ! {
 
 /// The folders mounted at /app0, highest priority first: the update (01.03)
 /// over the base application (01.00). Command line, then settings.txt, then
-/// the layout's default folders.
+/// the layout's default folders; an update nobody named lies with the game.
 fn app_dirs(cfg: &Config, s: &config::Settings) -> Vec<PathBuf> {
     let base = cfg.game.clone().or_else(|| s.game_dir.clone()).unwrap_or_else(|| cfg.paths.default_base());
     let update = match (cfg.no_update, cfg.update.clone().or_else(|| s.update_dir.clone())) {
         (true, _) => None,
         (false, Some(u)) => Some(u),
-        (false, None) => Some(cfg.paths.default_update()).filter(|u| u.join("eboot.bin").is_file()),
+        (false, None) => Some(cfg.paths.default_update()).filter(|u| u.join("eboot.bin").is_file()).or_else(|| tlg_config::game::meant(&base).filter(|m| m.0 == base).and_then(|m| m.1)),
     };
     update.into_iter().chain([base]).collect()
 }
@@ -995,10 +999,10 @@ fn main() {
     if cfg.this_pc {
         return pc_here::this_pc(&cfg.paths);
     }
-    if cfg.prepare {
+    if cfg.prepare || cfg.prepared {
         let _ = config::init(cfg.paths.clone(), false, false, true);
-        let r = tlg_config::Values::read(&cfg.paths).map_or(exit::START, |(v, _)| native::prepare::run(&cfg.paths, &v));
-        end_now(r);
+        let does = if cfg.prepare { native::prepare::run } else { native::prepare::tell };
+        end_now(tlg_config::Values::read(&cfg.paths).map_or(exit::START, |(v, _)| does(&cfg.paths, &v)));
     }
     // (First start: settings that suit this PC, before they are read.)
     let first_start = pc_auto::first_start(&cfg.paths, cfg.safe_mode);
@@ -1017,7 +1021,7 @@ fn main() {
     prune_runs(&runs, paths.logs_kept());
     let run_dir = runs.join(utc_stamp());
     if let Err(e) = std::fs::create_dir_all(&run_dir).and_then(|_| log::init(&run_dir.join("tlg.log"))) {
-        config::user_error(&format!("{}: {e}", run_dir.display()), "The game can't write to its folder. Move it to another one.");
+        config::user_error(&format!("{}: {e}", run_dir.display()), "The port can't write to its folder. The disk may be full.");
         config::note_run("running");
         config::note_run("fault");
         std::process::exit(exit::START as i32);
@@ -1050,7 +1054,7 @@ fn main() {
         paths.layout,
         paths.user.display(),
         paths.cache.display(),
-        if cfg.safe_mode { " | SAFE MODE (the picture's settings as at first, no overlays)" } else { "" },
+        if cfg.safe_mode { " | SAFE MODE (the picture's settings as at first, in a window, no overlays)" } else { "" },
         if cfg.launcher { " | started by the launcher" } else { "" }
     );
     if let Some(t) = &first_start {
@@ -1062,8 +1066,8 @@ fn main() {
     {
         let s = config::settings();
         info!(
-            "settings: {:?} on {} (window {}x{}, fullscreen {:?} @ {} Hz), vsync {:?}, scaling {:?} {:?}, frame cap {:?}, gpu {}, volume {}",
-            s.display_mode, s.monitor, s.window_width, s.window_height, s.resolution, s.refresh_rate, s.vsync, s.scaling, s.filter, s.frame_cap, s.gpu, s.volume
+            "settings: {:?} on {}, resolution {:?} (the window was {}x{}) @ {} Hz, vsync {:?}, scaling {:?} {:?}, frame cap {:?}, gpu {}, volume {}",
+            s.display_mode, s.monitor, s.resolution, s.window_width, s.window_height, s.refresh_rate, s.vsync, s.scaling, s.filter, s.frame_cap, s.gpu, s.volume
         );
     }
     cpu_check();
@@ -1114,12 +1118,12 @@ fn main() {
     let title = if cfg.safe_mode { format!("{} ({})", tlg_config::NAME, pc_menu::tr("Safe Mode")) } else { tlg_config::NAME.to_string() };
     // The renderer runs whether or not its pictures reach a window: unseen runs draw all the same.
     if let Err(e) = native::start() {
-        config::user_error(&format!("the graphics can't start: {e}"), "No graphics card here can draw the game. A current driver may help.");
+        config::user_error(&format!("the graphics can't start: {e}"), exit::said(exit::START).unwrap_or(""));
         fatal_exit(exit::START, "no graphics");
     }
-    // (Started past the launcher, and not made ready for this card yet: the launcher does that first and then starts it. Where it can't be opened the game goes on as it is.)
+    // (Started past the launcher, and not made ready for this card yet: the launcher asks whether to do that first. Where it can't be opened the game goes on as it is.)
     if config::dialogs() && !native::prepare::is_prepared() {
-        to_launcher(Some("--play"), "it prepares the game first");
+        to_launcher(Some("--play"), "it asks whether to prepare the shaders first");
     }
     if !cfg.headless {
         if let Err(e) = native::screen::open(&title) {

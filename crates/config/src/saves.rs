@@ -161,26 +161,27 @@ fn put(from: &Path, mem: &Path, backups_dir: &Path) -> Result<(), String> {
     let (taking, aside) = (mem.with_extension("taking"), mem.with_extension("aside"));
     let _ = std::fs::remove_dir_all(&taking);
     let _ = std::fs::remove_dir_all(&aside);
-    let n = copy_files(from, &taking).map_err(|e| format!("The backup can't be read. {e}"))?;
+    let cant = |e: &dyn std::fmt::Display| format!("The backup can't be restored. Nothing was changed. {e}").trim_end().to_string();
+    let n = copy_files(from, &taking).map_err(|e| cant(&e))?;
     if n == 0 {
-        return Err("That backup is gone.".into());
+        return Err(cant(&""));
     }
     let had = mem.is_dir();
     if had {
         // (The save as it is, before it goes: nothing is pruned for it, the next one of the game's does that.)
         if mem.join("memory.dat").is_file() {
-            backup(mem, backups_dir, &format!("{}{REPLACED}", crate::time::stamp()), usize::MAX).map_err(|e| format!("The save is in use. Nothing was changed. {e}"))?;
+            backup(mem, backups_dir, &format!("{}{REPLACED}", crate::time::stamp()), usize::MAX).map_err(|e| cant(&e))?;
         }
         if let Err(e) = std::fs::rename(mem, &aside) {
             let _ = std::fs::remove_dir_all(&taking);
-            return Err(format!("The save is in use. Nothing was changed. {e}"));
+            return Err(cant(&e));
         }
     }
     if let Err(e) = std::fs::rename(&taking, mem) {
         if had {
             let _ = std::fs::rename(&aside, mem);
         }
-        return Err(format!("The backup can't be put back. Nothing was changed. {e}"));
+        return Err(cant(&e));
     }
     let _ = std::fs::remove_dir_all(&aside);
     Ok(())
@@ -192,7 +193,7 @@ const REPLACED: &str = "-before-restore";
 /// Puts a backup back over the current save.
 pub fn restore(saves: &Path, backups_dir: &Path, backup_dir: &Path) -> Result<(), String> {
     if !backup_dir.join("sdmemory").join("memory.dat").is_file() {
-        return Err("That backup is gone.".into());
+        return Err("The backup can't be restored. Nothing was changed.".into());
     }
     put(&backup_dir.join("sdmemory"), &main_memory_dir(saves), backups_dir)
 }
@@ -229,9 +230,9 @@ pub fn import(picked: &Path, saves: &Path, backups_dir: &Path, title: &str) -> R
     let _ = std::fs::remove_dir_all(&only);
     let copied = std::fs::create_dir_all(&only).and_then(|()| copy_files(&mem, &only)).and_then(|_| std::fs::copy(from.join("memory.dat"), only.join("memory.dat")));
     let _ = std::fs::remove_file(only.join("memory.dat.bak"));
-    let r = copied.map_err(|e| format!("The save can't be copied. {e}"));
+    let r = copied.map_err(|e| format!("The save can't be imported. {e}"));
     let r = r.and_then(|_| {
-        std::fs::create_dir_all(mem.parent().unwrap()).map_err(|e| format!("The save can't be copied. {e}"))?;
+        std::fs::create_dir_all(mem.parent().unwrap()).map_err(|e| format!("The save can't be imported. {e}"))?;
         put(&only, &mem, backups_dir)
     });
     let _ = std::fs::remove_dir_all(&only);

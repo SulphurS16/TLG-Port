@@ -371,7 +371,7 @@ pub fn vsync() -> VSync {
 }
 fn hdr_setting() -> Hdr {
     match HDR_WISH.load(Relaxed) {
-        1 => Hdr::Auto,
+        1 => Hdr::On,
         2 => Hdr::Off,
         _ => crate::config::settings().hdr,
     }

@@ -1,7 +1,7 @@
 //! The port's own texts in the languages of the game: `words/<language>.txt`, a line for each: the English text, a tab, the other language's. `{}` stands for what changes in it (a number, a name, a time).
 //! What has no line stays English. A language is called by the code of the game's own archive for it (`trico_<code>.psarc`, `settings::Language::variants`). The list of all texts: `words/en.txt`.
 //!
-//! (After another port, `crates/config/src/words.rs`, whose translations are here where the text is the same.)
+//! (After another port, `crates/config/src/words.rs`. The words themselves are their another port's wherever that says the same, Arabic is their another port's: `docs/PROVENANCE.md`.)
 
 use crate::settings::Language;
 use std::collections::HashMap;
@@ -87,7 +87,9 @@ pub fn say(language: &str, text: &str) -> Option<String> {
     let w = words(language)?;
     // (In a text from right to left, numbers and names stay from left to right: 2560 x 1440. An unseen sign says so.)
     let before = if language == "ara" { "\u{200e}" } else { "" };
-    w.whole.get(text).map(|s| s.to_string()).or_else(|| w.parts.iter().find_map(|(pieces, to)| fill(pieces, to, text, before)))
+    let find = |text: &str| w.parts.iter().find_map(|(pieces, to)| fill(pieces, to, text, before));
+    // (A text with what went wrong at its end, where nobody knows that.)
+    w.whole.get(text).map(|s| s.to_string()).or_else(|| find(text)).or_else(|| find(&format!("{text} ")).map(|t| t.trim_end_matches([' ', '\u{200e}']).to_string()))
 }
 
 /// All texts of a language (for tests of how they are drawn).
@@ -143,13 +145,15 @@ mod tests {
     #[test]
     fn what_changes_in_a_text_stays_in_place() {
         assert_eq!(fill(&["", " of ", " earned"], "{} von {} erhalten", "3 of 24 earned", "").as_deref(), Some("3 von 24 erhalten"));
-        assert_eq!(fill(&["Display (", ")"], "x", "Unlimited", ""), None);
+        assert_eq!(fill(&["Match Screen (", ")"], "x", "Unlimited", ""), None);
         assert_eq!(fill(&["Backup of ", ""], "Sicherung vom {}", "Backup of 2026-12-23 17:29", "").as_deref(), Some("Sicherung vom 2026-12-23 17:29"));
         // The text that says more itself is the one meant.
-        assert_ne!(say("ger", "x.sfo is missing or damaged."), say("ger", "x.sfo is missing."));
-        assert!(say("ger", "param.sfo is missing or damaged.").unwrap().starts_with("param.sfo "));
+        assert_ne!(say("ger", "100 % (Original)"), say("ger", "100 % (Native)"));
+        assert!(say("ger", "param.sfo is damaged.").unwrap().starts_with("param.sfo ") && say("fre", "x").is_none());
+        assert_eq!((say("ger", "The download stopped."), say("ger", "The game is")), (Some("Der Download wurde abgebrochen.".into()), None));
+        assert_eq!(say("frf", "300 nits (Original)").as_deref(), Some("300 nits (d'origine)"));
         assert_eq!((say("ger", "Nothing the port says"), say("enu", "Play")), (None, None));
-        assert!(say("ara", "Display (2560 x 1440)").unwrap().contains("(\u{200e}2560 x 1440)"));
+        assert!(say("ara", "Automatic (2560 x 1440)").unwrap().contains("(\u{200e}2560 x 1440)"));
     }
 
     #[test]
@@ -175,11 +179,22 @@ mod tests {
         }
     }
 
-    /// Each list: known lines only and all of them, as many `{}` on both sides, no colon and no semicolon in any form, sentences that fit on the launcher's one line and names that fit their place.
+    /// What every player knows by its English name (the owner, 2026-12-28; docs/native/WORDS.md).
+    const STAYS: [&str; 18] = [
+        "Frames In Between", "Upscaling", "Render Scale", "V-Sync", "Low Latency", "Ray-Traced", "Ray Tracing", "Anti-Aliasing", "HDR", "HUD", "Overlay", "Shader", "FPS", "DLSS", "FSR", "XeSS", "Native AA", "Ultra Performance",
+    ];
+    fn plain(t: &str) -> String {
+        t.to_lowercase().replace('-', " ")
+    }
+    /// The owner's rules (docs/native/WORDS.md): every language has every text, short, as many `{}` on both sides, no colon and no semicolon in any form, a sentence is one everywhere, and what players know by its English name
+    /// keeps that. (That each fits where it stands: the launcher's tests.)
     #[test]
     fn every_word_list_is_whole_and_fits() {
         let known = known();
         let mut bad = Vec::new();
+        let ends = |t: &str| t.ends_with(['.', '?', '!', '。', '？', '！', '؟']);
+        // (Letters of Chinese, Japanese and Korean are as wide as two.)
+        let long = |t: &str| t.chars().map(|c| 1 + (c >= '\u{1100}') as usize).sum::<usize>();
         for (language, file) in FILES {
             let mut seen = std::collections::HashSet::new();
             for l in file.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
@@ -188,12 +203,14 @@ mod tests {
                 if !seen.insert(from) { bad.push(format!("{language}: twice: {from}")); }
                 if to.contains([':', ';', '\u{ff1a}', '\u{ff1b}', '\u{2236}', '\u{61b}', '\u{fe55}', '\u{fe54}', '\u{a789}']) { bad.push(format!("{language}: a colon or a semicolon: {to}")); }
                 if from.matches("{}").count() != to.matches("{}").count() { bad.push(format!("{language}: other {{}}: {to}")); }
-                // (Letters of Chinese, Japanese and Korean are as wide as two.)
-                let wide = |s: &str| s.chars().map(|c| if c as u32 >= 0x1100 && !(0x2010..0x2060).contains(&(c as u32)) { 2 } else { 1 }).sum::<usize>();
-                // (Sentences, and how far something is, have the help line's room, names their column's.)
-                let most = if from.chars().count() > 45 || from.ends_with(['.', '?']) || from.contains(". ") || from.ends_with(", {} %") { 126 } else { 34 };
                 if to.trim().is_empty() || to.trim() != to { bad.push(format!("{language}: blanks: '{to}'")); }
-                if wide(to) > most { bad.push(format!("{language}: {} wide, {most} fit: {to}", wide(to))); }
+                // (A word cut short ends with a dot in some.)
+                if ends(from) != ends(to) && long(to) > 8 && !from.ends_with("{}") { bad.push(format!("{language}: a sentence or none: {from} / {to}")); }
+                if let Some(t) = STAYS.iter().find(|t| plain(from).contains(&plain(t)) && !plain(to).contains(&plain(t).replace("traced", "trac").replace("tracing", "trac"))) {
+                    bad.push(format!("{language}: {t} stays English: {from} / {to}"));
+                }
+                let most = if ends(from) || from.contains("{}") { 100 } else { 40 };
+                if long(to) > most { bad.push(format!("{language}: {} long, {most} may be: {to}", long(to))); }
             }
             bad.extend(known.iter().filter(|k| !seen.contains(**k)).map(|k| format!("{language}: missing: {k}")));
         }
@@ -207,15 +224,15 @@ mod tests {
         let known = known();
         // (Numbers, names of makers and of buttons read alike in every language.)
         let same = |t: &str| !t.chars().any(|c| c.is_alphabetic() && c != 'x') || known.contains(t) || known.iter().any(|k| k.contains("{}") && fill(&k.split("{}").collect::<Vec<_>>(), "", t, "").is_some());
-        let plain = ["V-Sync", "HDR", "Xbox", "PlayStation", "PS4", "NVIDIA DLSS", "AMD FSR", "Intel XeSS", "NVIDIA Reflex", "Reflex + Boost", "AMD Anti-Lag 2", "5.1 Surround", "7.1 Surround", "R1", "R2", "R3", "L1", "L2", "L3", "100 % (PS4)", "4x (PS4)", "2x", "8x", "16x"];
+        let plain = ["V-Sync", "HDR", "Xbox", "PlayStation", "PS4", "NVIDIA DLSS", "AMD FSR", "Intel XeSS", "NVIDIA Reflex", "Reflex + Boost", "AMD Anti-Lag 2", "Sonic / Atmos", "R1", "R2", "R3", "L1", "L2", "L3", "2x", "3x", "4x", "8x", "16x"];
         let mut texts: Vec<String> = PAGES.iter().flat_map(|p| [p.1.to_string(), p.2.to_string()]).collect();
         let v = crate::Values::default();
-        for d in DEFS.iter().filter(|d| d.page != table::Page::None) {
+        texts.extend([table::BINDINGS.0, table::BINDINGS.1, table::RESTART].map(str::to_string));
+        for d in DEFS.iter().filter(|d| !matches!(d.key, "game_dir" | "update_dir") && d.page != table::Page::None && d.shown != table::Shown::File) {
             texts.extend([d.label.to_string(), d.help.to_string()]);
             if !matches!(d.key, "language" | "monitor" | "gpu" | "audio_device") {
                 texts.extend(table::values(d.key, &table::tests::everything(), &v).into_iter().map(|e| e.1));
             }
-            texts.extend(table::lacks(d.key, &crate::Here::default()).map(str::to_string));
         }
         texts.extend(crate::bindings::CONTROLS.iter().map(|c| c.label.to_string()));
         texts.extend((0..=0xBB20).filter_map(crate::exit::said).map(str::to_string));

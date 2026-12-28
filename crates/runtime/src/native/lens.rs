@@ -26,8 +26,10 @@ pub fn set() {
     TIMES.store((of("camera_distance", 100.0) / 100.0).clamp(0.5, 2.5).to_bits(), Relaxed);
     let slot = SLOT.load(Relaxed);
     if slot != 0 {
+        // (In degrees, as the game's own camera has it while the boy walks about. Where the game sees more or less for a moment, so does this.)
+        let (least, own, most) = tlg_config::table::VIEW;
         // SAFETY: four bytes of our own beside the program.
-        unsafe { wr(slot, of("field_of_view", 0.0).clamp(-20.0, 45.0)) };
+        unsafe { wr(slot, of("field_of_view", own as f32).clamp(least as f32, most as f32) - own as f32) };
     }
 }
 

@@ -49,6 +49,8 @@ struct Folder<'a> {
     holds: Holds,
     title: String,
     version: String,
+    /// What the game is called.
+    called: String,
 }
 
 fn look(dir: &Path) -> Folder<'_> {
@@ -57,7 +59,7 @@ fn look(dir: &Path) -> Folder<'_> {
     let about = std::fs::read(dir.join("sce_sys").join("param.sfo")).ok().and_then(|b| sfo::parse(&b));
     let Some(m) = about else {
         let holds = if base || update || dir.join("eboot.bin").exists() || dir.join("sce_sys").join("param.sfo").exists() { Holds::Unsaid } else { Holds::Nothing };
-        return Folder { dir, holds, title: String::new(), version: String::new() };
+        return Folder { dir, holds, title: String::new(), version: String::new(), called: String::new() };
     };
     let (title, version, category) = (sfo::text(&m, "TITLE_ID"), sfo::text(&m, "APP_VER"), sfo::text(&m, "CATEGORY"));
     let ours = base || update || RELEASES.iter().any(|r| r.0 == title);
@@ -71,7 +73,8 @@ fn look(dir: &Path) -> Folder<'_> {
         _ if base && update && program(dir) == Some(PROGRAM) => Holds::Merged,
         _ => Holds::Base,
     };
-    Folder { dir, holds, title, version }
+    let called = Some(sfo::text(&m, "TITLE")).filter(|t| !t.is_empty()).unwrap_or_else(|| title.clone());
+    Folder { dir, holds, title, version, called }
 }
 
 /// The number of a folder's program, if it can be read.
@@ -179,31 +182,39 @@ fn head(p: &Path) -> Option<Vec<u8>> {
 /// What is wrong with the game's folder and its update's (None: merged into the game's), in plain words; empty when all is well.
 pub fn problems(game: &Path, update: Option<&Path>) -> Vec<String> {
     let g = look(game);
-    let other = |f: &Folder| format!("{} holds another game.", f.name());
-    let missing = format!("The update {UPDATE_VERSION} is missing. Choose its folder too.");
+    let other = |f: &Folder| format!("This is {}. The port needs The Last Guardian.", f.called);
+    // (Shown as players know it: 1.03.)
+    let shown = |v: &str| v.trim_start_matches('0').to_string();
+    let missing = format!("Update {} is missing. Put it in the game's folder or beside it.", shown(UPDATE_VERSION));
+    let unsaid = |f: &Folder| { let n = "sce_sys/param.sfo"; format!("{} is {}.", f.named(n), if f.dir.join(n).exists() { "damaged" } else { "missing" }) };
     match g.holds {
-        Holds::Nothing => return vec![format!("There are no game files in {}.", g.name())],
-        Holds::Unsaid => return vec![format!("{} is missing or damaged.", g.named("sce_sys/param.sfo"))],
+        Holds::Nothing => return vec!["The game isn't in this folder.".to_string()],
+        Holds::Unsaid => return vec![unsaid(&g)],
         Holds::Other => return vec![other(&g)],
-        Holds::Update | Holds::Older => return vec!["The game folder holds only the update. Choose version 01.00 there.".to_string()],
+        Holds::Update | Holds::Older => return vec!["The game folder holds only the update. Choose version 1.00 there.".to_string()],
         Holds::Base | Holds::Merged => {}
     }
     let mut out = g.faults();
     match (update.map(look), &g.holds) {
         (None, Holds::Merged) => {}
-        (None, _) => out.push(missing),
-        (Some(_), Holds::Merged) => out.push("The game folder holds the update already. Leave the update folder empty.".into()),
+        (None, _) | (Some(Folder { holds: Holds::Nothing, .. }), Holds::Base) => out.push(missing),
+        // (The game's folder has it already: the other one isn't needed.)
+        (Some(_), Holds::Merged) => {}
         (Some(u), _) => match u.holds {
             Holds::Update if u.title != g.title => out.push(format!("The update is for {}. The game is {}.", u.title, g.title)),
             Holds::Update => out.extend(u.faults()),
-            Holds::Base | Holds::Merged => out.push(format!("The update folder holds the game. Choose the update {UPDATE_VERSION} there.")),
-            Holds::Nothing => out.push(format!("There are no game files in {}.", u.name())),
-            Holds::Unsaid => out.push(format!("{} is missing or damaged.", u.named("sce_sys/param.sfo"))),
-            Holds::Older => out.push(format!("{} is version {}. The port needs {UPDATE_VERSION}.", u.name(), u.version)),
+            Holds::Base | Holds::Merged => out.push(format!("The update folder holds the game. Choose the update {} there.", shown(UPDATE_VERSION))),
+            Holds::Nothing | Holds::Unsaid => out.push(unsaid(&u)),
+            Holds::Older => out.push(format!("The update is version {}. The port needs {}.", shown(&u.version), shown(UPDATE_VERSION))),
             Holds::Other => out.push(other(&u)),
         },
     }
     out
+}
+
+/// Whether a folder has the game with its update in it.
+pub fn is_merged(dir: &Path) -> bool {
+    look(dir).holds == Holds::Merged
 }
 
 /// Whether the port has been tried with this release of the game.
@@ -219,11 +230,13 @@ fn folders(dir: &Path) -> Vec<PathBuf> {
 
 /// The game's folder and its update's that a player means who picked the one, the other, or a folder both lie in. None: nothing of the game is there.
 pub fn meant(picked: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
-    let beside = |of: &Folder, want: Holds| folders(of.dir.parent()?).into_iter().find(|d| { let o = look(d); o.holds == want && o.title == of.title });
+    let among = |dir: &Path, of: &Folder, want: &Holds| folders(dir).into_iter().find(|d| { let o = look(d); o.holds == *want && o.title == of.title });
+    let beside = |of: &Folder, want: Holds| among(of.dir.parent()?, of, &want);
     let f = look(picked);
     match f.holds {
         Holds::Merged => Some((picked.to_path_buf(), None)),
-        Holds::Base => Some((picked.to_path_buf(), beside(&f, Holds::Update))),
+        // (Its update beside it, or in a folder in it.)
+        Holds::Base => Some((picked.to_path_buf(), beside(&f, Holds::Update).or_else(|| among(picked, &f, &Holds::Update)))),
         Holds::Update => Some((beside(&f, Holds::Base)?, Some(picked.to_path_buf()))),
         _ => {
             let inside = folders(picked);
@@ -234,10 +247,12 @@ pub fn meant(picked: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
 }
 
 /// The game's folders: those the settings name, else what lies where the port looks by itself: beside its program, in a folder `game` there, and in its own data's.
+/// (An update nobody named is looked for beside the game, so that it is found as soon as it is put there.)
 pub fn find(p: &Paths, v: &Values) -> Option<(PathBuf, Option<PathBuf>)> {
     let set = |k: &str| Some(v.get(k)).filter(|f| !f.is_empty()).map(PathBuf::from);
     if let Some(g) = set("game_dir") {
-        return Some((g, set("update_dir")));
+        let u = set("update_dir").or_else(|| meant(&g).filter(|m| m.0 == g).and_then(|m| m.1));
+        return Some((g, u));
     }
     [p.exe_dir.clone(), p.exe_dir.join("game"), p.game_root.clone()].iter().find_map(|d| meant(d))
 }
@@ -325,13 +340,21 @@ pub mod tests {
             let both = Some((g.clone(), Some(u.clone())));
             assert!([&t, &g, &u].iter().all(|p| meant(p) == both) && meant(&t.join("none")).is_none());
             // Said when one is missing, is in the other's place, or is another release's.
-            assert_eq!(problems(&g, None), ["The update 01.03 is missing. Choose its folder too."]);
-            assert_eq!(problems(&u, None), ["The game folder holds only the update. Choose version 01.00 there."]);
-            assert_eq!(problems(&g, Some(&g)), ["The update folder holds the game. Choose the update 01.03 there."]);
+            assert_eq!(problems(&g, None), ["Update 1.03 is missing. Put it in the game's folder or beside it."]);
+            assert_eq!(problems(&u, None), ["The game folder holds only the update. Choose version 1.00 there."]);
+            assert_eq!(problems(&g, Some(&g)), ["The update folder holds the game. Choose the update 1.03 there."]);
+            // Named or not it is found where it lies, in the game's folder as well.
+            let paths = Paths { layout: crate::paths::Layout::Portable, exe_dir: t.join("port"), user: t.join("port"), cache: t.join("port"), game_root: t.join("port") };
+            let mut v = Values::default();
+            v.put("game_dir", &g.display().to_string()).unwrap();
+            assert_eq!(find(&paths, &v), both);
+            std::fs::rename(&u, g.join("update")).unwrap();
+            assert_eq!(find(&paths, &v), Some((g.clone(), Some(g.join("update")))));
+            std::fs::rename(g.join("update"), &u).unwrap();
             put(&u.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.03"), ("CATEGORY", "gp"), ("TITLE_ID", "CUSA00043")]));
             assert_eq!(problems(&g, Some(&u)), [format!("The update is for CUSA00043. The game is {id}.")]);
             put(&u.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.01"), ("CATEGORY", "gp"), ("TITLE_ID", id)]));
-            assert_eq!(problems(&g, Some(&u)), ["My Update is version 01.01. The port needs 01.03."]);
+            assert_eq!(problems(&g, Some(&u)), ["The update is version 1.01. The port needs 1.03."]);
             std::fs::remove_dir_all(&t).unwrap();
         }
         assert!(tried("CUSA03627") && tried("CUSA03745") && !tried("CUSA05152") && !tried("CUSA00042"));
@@ -344,7 +367,7 @@ pub mod tests {
         folder(&t, "CUSA04936", "01.00", "gd");
         folder(&t, "CUSA04936", "01.03", "gp");
         assert_eq!((problems(&t, None), meant(&t)), (vec![], Some((t.clone(), None))));
-        assert_eq!(problems(&t, Some(&t)), ["The game folder holds the update already. Leave the update folder empty."]);
+        assert_eq!(problems(&t, Some(&t)), Vec::<String>::new());
         // With the game's own card the program counts, and this one isn't the update's.
         put(&t.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.00"), ("CATEGORY", "gd"), ("TITLE_ID", "CUSA04936")]));
         assert_eq!(look(&t).holds, Holds::Base);
@@ -359,7 +382,7 @@ pub mod tests {
     fn each_fault_is_said() {
         let t = place("faults");
         let g = t.join("My Game");
-        assert_eq!(problems(&g, None), ["There are no game files in My Game."]);
+        assert_eq!(problems(&g, None), ["The game isn't in this folder."]);
         folder(&g, "CUSA05152", "01.00", "gd");
         let said = |l: &[String], s: &str| l.iter().any(|x| x.contains(s));
         // An archive that wasn't copied to its end, one that is none, one that isn't there.
@@ -385,11 +408,13 @@ pub mod tests {
         let l = problems(&g, None);
         assert!(said(&l, "eboot.bin is still encrypted. The port needs decrypted files.") && said(&l, "libc.prx is damaged.") && said(&l, "libSceFios2.prx is missing."), "{l:?}");
         put(&g.join("sce_sys/param.sfo"), b"nothing");
-        assert!(said(&problems(&g, None), "param.sfo is missing or damaged."));
+        assert!(said(&problems(&g, None), "param.sfo is damaged."));
+        std::fs::remove_file(g.join("sce_sys/param.sfo")).unwrap();
+        assert!(said(&problems(&g, None), "param.sfo is missing."));
         // Another game.
         let o = t.join("Else");
-        put(&o.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.00"), ("CATEGORY", "gd"), ("TITLE_ID", "CUSA00000")]));
-        assert_eq!(problems(&o, None), ["Else holds another game."]);
+        put(&o.join("sce_sys/param.sfo"), &sfo_bytes(&[("APP_VER", "01.00"), ("CATEGORY", "gd"), ("TITLE", "Some Game"), ("TITLE_ID", "CUSA00000")]));
+        assert_eq!(problems(&o, None), ["This is Some Game. The port needs The Last Guardian."]);
         std::fs::remove_dir_all(&t).unwrap();
     }
 

@@ -1,8 +1,8 @@
-//! The performance overlay (the setting `performance`), in the picture's upper right corner: pictures a second as they reach the window, and, in full, how many of them are the game's own, the lows of
-//! the last ten seconds, each picture of the last two, how busy the processor and the graphics card are, and the card's memory. Drawn a few times a second, small; the draw that brings the picture
-//! into the window lays it over (`native::screen`).
+//! The performance overlay (the setting `performance`), in the picture's upper right corner: pictures a second as they reach the window, all of them in one number (the owner, 2026-12-28: those in between are real
+//! ones), and, in full, the lows of the last ten seconds, each picture of the last two, how busy the processor and the graphics card are, and the card's memory. Drawn a few times a second, small; the draw that
+//! brings the picture into the window lays it over (`native::screen`).
 //!
-//! (After another port, `crates/runtime/src/perf.rs`.)
+//! (After another port, `crates/runtime/src/perf.rs`; its words are their another port's.)
 
 use letters::paper::{Colour, Paper, Side};
 use parking_lot::Mutex;
@@ -36,11 +36,10 @@ fn worked() -> u64 {
 struct Last {
     at: Instant,
     shown: u64,
-    own: u64,
     worked: u64,
     card: u64,
     /// The numbers worked out from them, evened out a little so that they can be read.
-    numbers: [f32; 4],
+    numbers: [f32; 3],
     picture: Option<Badge>,
 }
 static LAST: Mutex<Option<Last>> = Mutex::new(None);
@@ -82,25 +81,25 @@ pub fn badge(at: (i32, i32, u32, u32)) -> Option<Badge> {
         return l.picture.clone();
     }
     let d = crate::native::device();
-    let (shown, own, ran, card) = (crate::pacing::FRAMES.load(Relaxed), d.stats.frames.load(Relaxed), worked(), d.stats.device_ns.load(Relaxed));
-    let l = g.get_or_insert_with(|| Last { at: now, shown, own, worked: ran, card, numbers: [0.0; 4], picture: None });
+    let (shown, ran, card) = (crate::pacing::FRAMES.load(Relaxed), worked(), d.stats.device_ns.load(Relaxed));
+    let l = g.get_or_insert_with(|| Last { at: now, shown, worked: ran, card, numbers: [0.0; 3], picture: None });
     let s = (now - l.at).as_secs_f32();
     if s > 0.0 {
         static THREADS: OnceLock<f32> = OnceLock::new();
         let threads = *THREADS.get_or_init(|| std::thread::available_parallelism().map_or(1.0, |n| n.get() as f32));
-        let new = [(shown - l.shown.min(shown)) as f32 / s, (own - l.own.min(own)) as f32 / s, (ran - l.worked.min(ran)) as f32 / 1e9 / s / threads, (card - l.card.min(card)) as f32 / 1e9 / s];
+        let new = [(shown - l.shown.min(shown)) as f32 / s, (ran - l.worked.min(ran)) as f32 / 1e9 / s / threads, (card - l.card.min(card)) as f32 / 1e9 / s];
         for (n, v) in l.numbers.iter_mut().zip(new) {
             *n = if *n == 0.0 { v } else { *n * 0.6 + v * 0.4 };
         }
     }
-    (l.at, l.shown, l.own, l.worked, l.card) = (now, shown, own, ran, card);
+    (l.at, l.shown, l.worked, l.card) = (now, shown, ran, card);
     let f = font()?;
     let k = (at.3 as f32 / 1080.0).max(0.6);
     let (w, h) = if how == 2 { ((258.0 * k) as u32, (142.0 * k) as u32) } else { ((112.0 * k) as u32, (40.0 * k) as u32) };
     let mut p = Paper::new(w, h);
     p.fill([0.0, 0.0, w as f32, h as f32], [0.0, 0.0, 0.0, 0.55]);
     let (x, small) = (w as f32 - 12.0 * k, 15.0 * k);
-    let wide = p.text(f, "fps", x, 28.0 * k, small, Side::Right, DIM, 0.0);
+    let wide = p.text(f, "FPS", x, 28.0 * k, small, Side::Right, DIM, 0.0);
     p.text(f, &format!("{:.0}", l.numbers[0]), x - wide - 6.0 * k, 29.0 * k, 25.0 * k, Side::Right, PALE, 0.0);
     if how == 2 {
         let recent = crate::pacing::recent(10.0);
@@ -111,8 +110,7 @@ pub fn badge(at: (i32, i32, u32, u32)) -> Option<Badge> {
             let l = &sorted[..(sorted.len() / part).max(1).min(sorted.len())];
             if l.is_empty() { 0.0 } else { 1000.0 * l.len() as f32 / l.iter().sum::<f32>() }
         };
-        p.text(f, &format!("Game {:.0}", l.numbers[1]), 12.0 * k, 28.0 * k, small, Side::Left, PALE, 0.0);
-        p.text(f, &format!("Lows {:.0} and {:.0}", low(100), low(1000)), x, 51.0 * k, small, Side::Right, PALE, 0.0);
+        p.text(f, &format!("1% {:.0}   0.1% {:.0}", low(100), low(1000)), x, 51.0 * k, small, Side::Right, PALE, 0.0);
         // The last two seconds' pictures, each a line as high as it took; lines at 60 and 240 a second.
         let (gx0, gy0, gx1, gy1, most) = (12.0 * k, 59.0 * k, x, 95.0 * k, 20.0f32);
         let y = |ms: f32| gy1 - ms.min(most) / most * (gy1 - gy0);
@@ -133,10 +131,10 @@ pub fn badge(at: (i32, i32, u32, u32)) -> Option<Badge> {
         for (i, ms) in columns.iter().enumerate().filter(|c| *c.1 > 0.0) {
             p.fill([gx0 + i as f32, y(*ms), gx0 + i as f32 + 1.0, gy1], if *ms > 2.0 * usual { RED } else { LINE });
         }
-        p.text(f, &format!("Processor {:.0} %   Card {:.0} %", (l.numbers[2] * 100.0).min(100.0), (l.numbers[3] * 100.0).min(100.0)), x, 114.0 * k, small, Side::Right, PALE, 0.0);
+        p.text(f, &format!("CPU {:.0} %   GPU {:.0} %", (l.numbers[1] * 100.0).min(100.0), (l.numbers[2] * 100.0).min(100.0)), x, 114.0 * k, small, Side::Right, PALE, 0.0);
         if let Some((most, used)) = d.gpu.card_budget() {
             let gb = |b: u64| b as f32 / (1u64 << 30) as f32;
-            p.text(f, &format!("Card memory {:.1} of {:.1} GB", gb(used), gb(most)), x, 133.0 * k, small, Side::Right, if used > most / 100 * 97 { RED } else { PALE }, 0.0);
+            p.text(f, &format!("VRAM {:.1} / {:.1} GB", gb(used), gb(most)), x, 133.0 * k, small, Side::Right, if used > most / 100 * 97 { RED } else { PALE }, 0.0);
         }
     }
     static NUMBER: AtomicU64 = AtomicU64::new(0);

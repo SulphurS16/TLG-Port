@@ -236,9 +236,12 @@ impl Flow {
                 let made = Work { once: made.0 + made.1, each: or(RUNNING.load(Relaxed) as f64 / 1e6, 0.2) };
                 let recorded = Work { once: RECORDING.load(Relaxed) as f64 / 1e6 + or(between::recording(), 1.2), each: 0.0 };
                 let (gap, held) = (GAP.load(Relaxed) as f64 / 1e6, self.held.as_secs_f64() * 1e3);
-                self.room.get_or_insert_default().frame(Instant::now(), gap, held, &[card, made, recorded], limit, between::MOST + 1)
+                self.room.get_or_insert_default().frame(Instant::now(), gap, held, &[card, made, recorded], limit, between::allowed(limit) + 1)
             }
-            n => (n + 1, limit.map_or(Duration::ZERO, |l| Duration::from_secs_f64((n + 1) as f64 / l))),
+            n => {
+                let n = n.min(between::allowed(limit)) + 1;
+                (n, limit.map_or(Duration::ZERO, |l| Duration::from_secs_f64(n as f64 / l)))
+            }
         };
         between::next(self.pictures - 1);
     }
