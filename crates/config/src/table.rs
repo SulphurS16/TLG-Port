@@ -506,8 +506,10 @@ pub fn values(key: &str, here: &Here, v: &Values) -> Vec<(String, String)> {
         }
         "monitor" => {
             let known: Vec<(String, String)> = here.screens.iter().map(|m| (m.key.clone(), m.name.clone())).collect();
-            let own = (now != "primary" && !known.iter().any(|k| k.0.eq_ignore_ascii_case(&now))).then(|| (now.clone(), now.clone()));
-            std::iter::once(s("primary", "Automatic")).chain(known).chain(own).collect()
+            // (A screen that isn't there, or that Windows numbers otherwise by now, has no name that says anything, and the main one stands in for it: that is Automatic. The file keeps
+            // it until another is chosen, it may come back.)
+            let gone = now != "primary" && !known.iter().any(|k| k.0.eq_ignore_ascii_case(&now));
+            std::iter::once(s(if gone { &now } else { "primary" }, "Automatic")).chain(known).collect()
         }
         "refresh_rate" => {
             // (Of the size the screen will be set to: the picture's where it can show that, else its own.)
@@ -790,6 +792,20 @@ pub mod tests {
         assert_eq!((now("frames_between", "3").0, now("frame_cap", "157").1), ("4x".into(), "157 (Custom)".into()));
     }
 
+    /// Settings from 0.8.3 named `\\.\DISPLAY6`, which was DISPLAY1 by then, and the list said just that (2026-12-28).
+    #[test]
+    fn a_screen_that_is_gone_reads_as_the_one_that_counts() {
+        let here = everything();
+        let mut v = Values::default();
+        let list = |v: &Values| values("monitor", &here, v);
+        let named = |v: &Values| list(v)[index(&list(v), &v.get("monitor"))].1.clone();
+        assert_eq!((list(&v).len(), named(&v)), (3, "Automatic".to_string()));
+        v.put("monitor", r"\\.\DISPLAY6").unwrap();
+        assert_eq!(list(&v).into_iter().map(|e| e.1).collect::<Vec<_>>(), ["Automatic", "A", "B"]);
+        assert_eq!((named(&v), here.screen(&v).map(|s| s.name.as_str())), ("Automatic".to_string(), Some("A")));
+        v.put("monitor", r"\\.\DISPLAY2").unwrap();
+        assert_eq!((list(&v)[0].0.as_str(), named(&v)), ("primary", "B".to_string()));
+    }
     /// The picture's size reads as the game will work it out: by the screen or the window; the others are what they say.
     #[test]
     fn sizes_read_as_they_will_be() {
