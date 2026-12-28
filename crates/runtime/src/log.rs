@@ -207,7 +207,7 @@ mod tests {
         use super::hide;
         let wide = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
         let mut b = b"\0\x01D:\\Games\\Anna\\Games\\tlg.exe\0annabel Anna\0\xff".to_vec();
-        hide(&mut b, b"D:\\Games\\anna", false, false);
+        hide(&mut b, b"d:\\games\\anna", false, false);
         assert_eq!(b, b"\0\x01xxxxxxxxxxxxx\\Games\\tlg.exe\0annabel Anna\0\xff");
         // (A name only as a word of its own.)
         hide(&mut b, b"anna", true, false);
