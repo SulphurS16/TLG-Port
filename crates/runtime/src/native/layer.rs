@@ -1197,6 +1197,24 @@ impl Layer {
         Ok(())
     }
 
+    /// A compressed picture was moved into one that is described larger: the engine has the new one as wide and high as the tiles it lies in (1920x1080 becomes 1920x1088), and shows all of it. The files hold zeros
+    /// there, which show nothing. What the card had there before was shown instead: eight lines of noise under the credits, a pink rim and a seam around the pages of the old book while loading (until 2026-12-28).
+    fn beyond(&mut self, r: &'static Resource, mip: u32, layer: u32, had: [u32; 3]) -> Result<(), String> {
+        let Some(t) = r.texture.as_ref().filter(|t| t.format.is_block()) else { return Ok(()) };
+        let (has, had) = (t.size(mip), had.map(|n| n.next_multiple_of(4)));
+        for (offset, size) in [([0, had[1]], [has[0], has[1].saturating_sub(had[1])]), ([had[0], 0], [has[0].saturating_sub(had[0]), had[1].min(has[1])])] {
+            if size[0] == 0 || size[1] == 0 {
+                continue;
+            }
+            let (rows, row) = t.format.rows(size[0], size[1]);
+            let p = self.rec.memory(rows * row, 16).ok_or("no memory for a picture's rim")?;
+            // SAFETY: a piece of the frame's memory of that size, which nobody else writes.
+            unsafe { p.ptr.write_bytes(0, (rows * row) as usize) };
+            self.rec.fill_image(r, Region { mip, layer, layers: 1, offset: [offset[0] as i32, offset[1] as i32, 0], size: [size[0], size[1], 1] }, p.at, 0, 0);
+        }
+        Ok(())
+    }
+
     /// Bytes from address to address, as the engine's code asks for them in a few places.
     fn bytes(&mut self, to: u64, from: u64, size: u32) -> Result<(), String> {
         let (a, at) = things::at(to).ok_or_else(|| format!("{size} bytes to memory of no resource"))?;
@@ -1232,6 +1250,7 @@ impl Layer {
                     // (Cube maps have two layers more in memory than faces.)
                     if l < a.desc.layers && k < b.desc.layers {
                         self.rec.copy_image(x, g(m, l), y, g(o, k));
+                        self.beyond(x, m, l, s)?;
                     }
                     done += n;
                 }

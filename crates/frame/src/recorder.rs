@@ -148,6 +148,30 @@ pub struct Recorder {
 // SAFETY: one thread at a time records.
 unsafe impl Send for Recorder {}
 
+/// As much of a box as a level of a texture has, whole blocks where it is made of such. None: nothing of it, or there is no such level.
+///
+/// The card writes past the end of an image otherwise, over whatever lies there or into nothing, and then it is lost: copies are what none of the device's own limits guard. On the console such a copy is a program that
+/// writes through a view, which drops what lies outside. (Looked for after the card was lost twice, 2026-12-28.)
+fn within(t: &TextureDesc, g: &Region) -> Option<Region> {
+    let layers = t.layers.max(1);
+    if g.mip >= t.mips.max(1) || g.layer >= layers || g.offset.iter().any(|o| *o < 0) {
+        return None;
+    }
+    let (s, block) = (t.size(g.mip), if t.format.is_block() { 4 } else { 1 });
+    let size: [u32; 3] = std::array::from_fn(|i| g.size[i].min(s[i].next_multiple_of(if i < 2 { block } else { 1 }).saturating_sub(g.offset[i] as u32)));
+    size.iter().all(|n| *n > 0).then_some(Region { size, layers: g.layers.min(layers - g.layer), ..*g })
+}
+/// Bytes from the first to the last of a box as rows: `row` texels from one to the next, `rows` of them from slice to slice (0: as many as it has). None: depth, which has other sizes in memory.
+fn bytes_of(r: &Resource, g: &Region, row: u32, rows: u32) -> Option<u64> {
+    let f = r.texture.as_ref()?.format;
+    if !matches!(f.class(), gpu::FormatClass::Color | gpu::FormatClass::Block) {
+        return None;
+    }
+    let ((n, wide), pitch) = (f.rows(g.size[0], g.size[1]), f.rows(if row == 0 { g.size[0] } else { row }, 1).1 as u64);
+    let slice = pitch * f.rows(1, if rows == 0 { g.size[1] } else { rows }).0 as u64;
+    Some(slice * (g.size[2] as u64 * g.layers as u64).saturating_sub(1) + pitch * (n as u64).saturating_sub(1) + wide as u64)
+}
+
 impl Recorder {
     /// `beside`: for compute work that runs beside the drawing, in an order of its own. Nothing is drawn there, and no image written.
     pub fn new(dev: &'static Device, beside: bool) -> Recorder {
@@ -766,6 +790,19 @@ impl Recorder {
         }
     }
 
+    /// A box that is written, as much of it as the image has, and how its rows lie. None: nothing of it.
+    fn held_in(&mut self, to: &'static Resource, g: Region, row: u32, rows: u32) -> Option<(Region, u32, u32)> {
+        let Some(c) = to.texture.as_ref().and_then(|t| within(t, &g)) else {
+            self.say(&format!("{:?} at {:?} of level {} of {}, which has no such place", g.size, g.offset, g.mip, to.say()));
+            return None;
+        };
+        if c == g {
+            return Some((g, row, rows));
+        }
+        self.say(&format!("{:?} at {:?} of level {} of {} cut to {:?}", g.size, g.offset, g.mip, to.say(), c.size));
+        Some((c, if row == 0 { g.size[0] } else { row }, if rows == 0 { g.size[1] } else { rows }))
+    }
+
     /// Rows of the frame's memory into a box of an image. `row`: texels from row to row, `rows`: rows from slice to slice; 0: tight.
     pub fn fill_image(&mut self, to: &'static Resource, g: Region, from: Bound, row: u32, rows: u32) {
         if let Some(k) = self.keep {
@@ -773,6 +810,10 @@ impl Recorder {
             if k == Keep::Only {
                 return;
             }
+        }
+        let Some((g, row, rows)) = self.held_in(to, g, row, rows) else { return };
+        if bytes_of(to, &g, row, rows).is_some_and(|n| n > from.size as u64) {
+            return self.say(&format!("{} bytes for {:?} of {}", from.size, g.size, to.say()));
         }
         self.work(Work::ToImage { from, row, rows, to, region: g, stencil: false }, &[level(to, g.mip, Access::CopyTo)]);
     }
@@ -784,6 +825,10 @@ impl Recorder {
             }
         }
         let Some(b) = from.raw_buffer() else { return };
+        let Some((g, row, rows)) = self.held_in(to, g, row, rows) else { return };
+        if offset as u64 + bytes_of(to, &g, row, rows).unwrap_or(1) > b.size {
+            return self.say(&format!("a picture of {:?} out of {} from {offset} on", g.size, from.say()));
+        }
         self.work(Work::ToImage { from: Bound::new(b, offset, b.size as u32 - offset), row, rows, to, region: g, stencil: false }, &[whole(from, Access::CopyFrom), level(to, g.mip, Access::CopyTo)]);
     }
     /// A box of an image into a buffer, as tight rows.
@@ -795,6 +840,10 @@ impl Recorder {
             }
         }
         let Some(b) = to.raw_buffer() else { return };
+        // (Tight rows: a box that was cut wouldn't fill them as its reader takes them.)
+        if from.texture.as_ref().and_then(|t| within(t, &g)) != Some(g) || offset as u64 + bytes_of(from, &g, 0, 0).unwrap_or(1) > b.size {
+            return self.say(&format!("{:?} at {:?} of level {} of {} into {} from {offset} on", g.size, g.offset, g.mip, from.say(), to.say()));
+        }
         self.work(Work::FromImage { from, region: g, to: Bound::new(b, offset, b.size as u32 - offset), stencil }, &[level(from, g.mip, Access::CopyFrom), whole(to, Access::CopyTo)]);
     }
 
@@ -809,6 +858,14 @@ impl Recorder {
         if std::ptr::eq(to, from) && a.mip == b.mip {
             return self.say("a copy within one level of an image");
         }
+        let (Some(p), Some(q)) = (from.texture.as_ref().and_then(|t| within(t, &a)), to.texture.as_ref().and_then(|t| within(t, &b))) else {
+            return self.say(&format!("a copy of {:?} from level {} of {} to level {} of {}, which has no such place", a.size, a.mip, from.say(), b.mip, to.say()));
+        };
+        let (size, layers) = (std::array::from_fn(|i| p.size[i].min(q.size[i])), p.layers.min(q.layers));
+        if size != a.size || size != b.size || layers != a.layers || layers != b.layers {
+            self.say(&format!("a copy of {:?} was cut to {size:?}: level {} of {} into level {} of {}", b.size, a.mip, from.say(), b.mip, to.say()));
+        }
+        let (a, b) = (Region { size, layers, ..a }, Region { size, layers, ..b });
         self.work(Work::CopyImage { from, a, to, b }, &[level(from, a.mip, Access::CopyFrom), level(to, b.mip, Access::CopyTo)]);
     }
 
@@ -892,4 +949,35 @@ fn clip(r: Rect, a: Rect) -> Rect {
     let w = (r.x as i64 + r.width as i64).min(a.width as i64) - x as i64;
     let h = (r.y as i64 + r.height as i64).min(a.height as i64) - y as i64;
     Rect { x, y, width: w.max(0) as u32, height: h.max(0) as u32 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpu::ImageKind;
+
+    fn texture(format: u8, width: u32, height: u32, mips: u32, layers: u32) -> TextureDesc {
+        TextureDesc { kind: ImageKind::D2, format: Format(format), width, height, depth: 1, layers, mips, samples: 1, bind: 0, cube: false }
+    }
+    fn whole(mip: u32, layer: u32, w: u32, h: u32) -> Region {
+        Region { mip, layer, layers: 1, offset: [0; 3], size: [w, h, 1] }
+    }
+
+    #[test]
+    fn a_copy_stays_within_its_picture() {
+        let t = texture(28, 256, 128, 3, 2);
+        assert_eq!(within(&t, &whole(0, 0, 256, 128)), Some(whole(0, 0, 256, 128)));
+        // A larger one is cut, as is what begins further on.
+        assert_eq!(within(&t, &whole(1, 1, 256, 128)), Some(whole(1, 1, 128, 64)));
+        assert_eq!(within(&t, &Region { offset: [200, 0, 0], ..whole(0, 0, 100, 8) }).map(|g| g.size), Some([56, 8, 1]));
+        assert_eq!(within(&t, &Region { layers: 6, ..whole(0, 1, 8, 8) }).map(|g| g.layers), Some(1));
+        // Levels, layers and places that aren't there.
+        assert!(within(&t, &whole(3, 0, 1, 1)).is_none() && within(&t, &whole(0, 2, 1, 1)).is_none());
+        assert!(within(&t, &Region { offset: [256, 0, 0], ..whole(0, 0, 4, 4) }).is_none() && within(&t, &Region { offset: [-1, 0, 0], ..whole(0, 0, 4, 4) }).is_none());
+        // Whole blocks at the end of a small level.
+        let b = texture(98, 10, 10, 4, 1);
+        assert_eq!(within(&b, &whole(0, 0, 12, 12)), Some(whole(0, 0, 12, 12)));
+        assert_eq!(within(&b, &whole(3, 0, 1, 1)), Some(whole(3, 0, 1, 1)));
+        assert_eq!(within(&b, &whole(3, 0, 8, 8)), Some(whole(3, 0, 4, 4)));
+    }
 }

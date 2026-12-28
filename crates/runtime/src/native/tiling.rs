@@ -468,6 +468,21 @@ mod tests {
             }
         }
     }
+    /// Pictures whose height or width isn't whole tiles: every element comes out, and from where it lies.
+    #[test]
+    fn nothing_is_left_out() {
+        for (idx, bpp, w, h) in [(13u8, 128u32, 480u32, 270u32), (9, 128, 480, 270), (14, 128, 480, 270), (10, 32, 1920, 1080), (13, 32, 100, 37), (13, 64, 30, 45), (14, 8, 200, 90), (8, 128, 480, 270)] {
+            let (mode, eb) = (tile_mode(idx), bpp as usize / 8);
+            let (pitch, ph) = padded(w.next_multiple_of(64), h, bpp, mode);
+            let mut tiled = vec![0u8; slice_bytes(pitch, ph, bpp) as usize];
+            let rows: Vec<u8> = (0..w as usize * h as usize * eb).map(|i| (i % 251) as u8 + 1).collect();
+            tile_slice(&rows, &mut tiled, w, h, pitch, ph, bpp, mode);
+            let mut out = vec![0u8; rows.len()];
+            detile_slice(&tiled, &mut out, w, h, pitch, ph, bpp, mode);
+            let wrong = out.iter().zip(&rows).position(|(a, b)| a != b);
+            assert_eq!(wrong.map(|i| (i / eb % w as usize, i / eb / w as usize)), None, "tiles {idx}, {bpp} bits, {w}x{h}: the first element that is wrong");
+        }
+    }
     #[test]
     fn fast_offsets_match_reference() {
         for (idx, bpp) in [(14u8, 32u32), (14, 64), (14, 8), (14, 128), (0, 32), (10, 32), (13, 32), (5, 16)] {
