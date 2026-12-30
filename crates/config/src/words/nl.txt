@@ -281,10 +281,13 @@ The port is removed. Delete the rest by hand. {}	De pc-port is verwijderd. Verwi
 There are no logs yet.	Er zijn nog geen logs.
 Download	Downloaden
 License	Licentie
+Try Again	Opnieuw proberen
 Not Now	Niet nu
 DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	DLSS heeft een bestand van NVIDIA nodig. Nu downloaden? Daarmee accepteer je NVIDIA's licentie.
 Downloading DLSS, {} %	DLSS downloaden, {} %
 DLSS is ready.	DLSS is klaar.
+{} couldn't start. Try it again at the next start?	{} kon niet starten. Bij de volgende start opnieuw proberen?
+DLSS couldn't start. Choose it again to try it once more.	DLSS kon niet starten. Kies het opnieuw om het nog eens te proberen.
 The file can't be saved. {}	Het bestand kan niet worden opgeslagen. {}
 
 # Updates

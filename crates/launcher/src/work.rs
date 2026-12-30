@@ -83,10 +83,12 @@ impl Work {
         c.current_dir(program.parent().unwrap_or(Path::new("."))).arg("--prepared");
         update::quiet(c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()));
         self.on(move |t| {
-            t.tell(Told::There(match c.output() {
+            let mut ask = || match c.output() {
                 Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == "ready")),
                 r => Err(r.ok().and_then(|o| o.status.code()).map_or(exit::FAULT, |c| c as u32)),
-            }))
+            };
+            let said = ask();
+            t.tell(Told::There(if said.is_err_and(crashed) { ask() } else { said }))
         });
     }
     /// Has the game's program get everything ready for this graphics card (`tlg --prepare`), unless it is at it already.
@@ -121,16 +123,18 @@ impl Work {
             }
         });
     }
-    /// Ends that, if it goes on: what it has made by then is kept. It is asked to first: killed, whatever the driver was at then would count as something it crashes in (`gpu`'s guard).
-    pub fn leave_it(&self) {
-        let Some(mut c) = self.prepares.lock().unwrap().take() else { return };
+    /// Ends that, if it goes on: what it has made by then is kept. It is asked to first: killed, whatever the driver was at then would count as something it crashes in (`gpu`'s guard). Whether it had to be.
+    pub fn leave_it(&self) -> bool {
+        let Some(mut c) = self.prepares.lock().unwrap().take() else { return false };
         drop(c.stdin.take());
         let from = Instant::now();
         while matches!(c.try_wait(), Ok(None)) && from.elapsed() < Duration::from_secs(4) {
             std::thread::sleep(Duration::from_millis(20));
         }
+        let goes_on = matches!(c.try_wait(), Ok(None));
         let _ = c.kill();
         let _ = c.wait();
+        goes_on
     }
 
     /// Starts the game; `Ended` comes when it, or what it started in its own place, has ended.
@@ -180,7 +184,9 @@ impl Work {
         c.arg("--this-pc").current_dir(program.parent().unwrap_or(Path::new(".")));
         update::quiet(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()));
         self.on(move |t| {
-            t.tell(Told::ThisPc(c.status().is_ok_and(|s| s.success())));
+            let mut look = || c.status().map_or(exit::FILES, |s| s.code().map_or(exit::FAULT, |c| c as u32));
+            let ended = look();
+            t.tell(Told::ThisPc(if crashed(ended) { look() } else { ended } == exit::FINE));
         });
     }
     pub fn release(&self) {
@@ -209,6 +215,12 @@ impl Drop for Work {
     fn drop(&mut self) {
         self.leave_it();
     }
+}
+
+/// The game's program ended without a word: inside the graphics driver, most likely. It is asked once more then: where it was the start of what DLSS runs on, it goes around that from the next time on
+/// (`native::opening` there), and the player sees nothing of it.
+fn crashed(code: u32) -> bool {
+    ![exit::FINE, exit::START, exit::ARGUMENT, exit::FILES, exit::ADDRESSES, exit::RUNNING, exit::PROCESSOR].contains(&code)
 }
 
 /// The game's process that runs now, by what it wrote down itself.

@@ -281,10 +281,13 @@ The port is removed. Delete the rest by hand. {}	PC-versio on poistettu. Poista 
 There are no logs yet.	Lokeja ei ole vielä.
 Download	Lataa
 License	Lisenssi
+Try Again	Yritä uudelleen
 Not Now	Ei nyt
 DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	DLSS tarvitsee NVIDIAn tiedoston. Haluatko ladata sen nyt? Samalla hyväksyt NVIDIAn lisenssin.
 Downloading DLSS, {} %	Ladataan DLSS, {} %
 DLSS is ready.	DLSS on valmis käyttöön.
+{} couldn't start. Try it again at the next start?	{} ei käynnistynyt. Yritetäänkö uudelleen seuraavalla käynnistyksellä?
+DLSS couldn't start. Choose it again to try it once more.	DLSS ei käynnistynyt. Valitse se uudelleen, niin sitä yritetään vielä kerran.
 The file can't be saved. {}	Tiedostoa ei voi tallentaa. {}
 
 # Updates

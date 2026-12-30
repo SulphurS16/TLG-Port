@@ -2,7 +2,7 @@
 //! them (`values`; `settings.txt` and `input.txt` are `name = value` lines with `#` remarks, `kv`) and as the runtime works with them
 //! (`settings`, `bindings`); the texts in the game's languages (`words`); where a build keeps its files (`paths`), and what an earlier
 //! version left (`carry`); the game's folders and what may be wrong with them (`game`); saves and their backups (`saves`); the PC's screens
-//! (`screens`); how the port ends (`exit`).
+//! (`screens`); how the port ends (`exit`), and what came of DLSS's start (`trials`).
 //!
 //! (`table`, `values`, `words`, `exit`, `sfo` and `time` are after another port, `crates/config` there.)
 
@@ -18,6 +18,7 @@ pub mod settings;
 pub mod sfo;
 pub mod table;
 pub mod time;
+pub mod trials;
 pub mod trophy;
 pub mod values;
 pub mod words;

@@ -281,10 +281,13 @@ The port is removed. Delete the rest by hand. {}	移植版已卸载。请手动�
 There are no logs yet.	还没有日志。
 Download	下载
 License	许可协议
+Try Again	再试一次
 Not Now	以后再说
 DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	DLSS 需要 NVIDIA 提供的文件。现在下载吗？下载即表示你接受 NVIDIA 的许可协议。
 Downloading DLSS, {} %	正在下载 DLSS，{}%
 DLSS is ready.	DLSS 已就绪。
+{} couldn't start. Try it again at the next start?	{} 无法启动。下次启动游戏时再试一次吗？
+DLSS couldn't start. Choose it again to try it once more.	DLSS 无法启动。再次选择它即可重试。
 The file can't be saved. {}	无法保存文件。{}
 
 # Updates

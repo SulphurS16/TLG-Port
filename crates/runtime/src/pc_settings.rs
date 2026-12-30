@@ -335,7 +335,8 @@ fn apply_bindings(b: tlg_config::bindings::Bindings) {
 /// Sets a setting from the pages: checks the value, keeps it, writes it to
 /// its file and applies it. Returns "ok", "start" (takes effect at the next
 /// start), "failed" (it stays as it was), "dlss" (NVIDIA's file for it is to be
-/// fetched first: the page asks) or an error text.
+/// fetched first: the page asks), "dlss_failed" (it couldn't start: the page asks
+/// whether the next start is to try it again) or an error text.
 pub fn set(key: &str, value: &str) -> String {
     let Some(d) = def(key) else { return format!("unknown setting {key}") };
     // (The sliders' whole numbers, which the file has as shares.)
@@ -353,8 +354,12 @@ pub fn set(key: &str, value: &str) -> String {
     }
     if key == "upscaler" && value == "dlss" {
         let here = crate::pc_here::here();
-        if here.dlss_file && !here.dlss {
+        if here.dlss_file {
             return "dlss".into();
+        }
+        // (The device was made without what it needs. Where it was made with that, it is tried again at once.)
+        if here.dlss_failed && !crate::native::opening::ready_for_dlss() {
+            return "dlss_failed".into();
         }
     }
     if key == "save_folder"
@@ -377,7 +382,18 @@ pub fn set(key: &str, value: &str) -> String {
         return if get("shadows") != started().get("shadows") { "start".into() } else { "ok".into() };
     }
     apply(key, &value);
-    if waits(d, &crate::config::values()) { "start".into() } else { "ok".into() }
+    let later = key == "upscaler" && value == "dlss" && !crate::native::opening::ready_for_dlss();
+    if later || waits(d, &crate::config::values()) { "start".into() } else { "ok".into() }
+}
+/// DLSS from now on, whatever was in its way before. "ok", or "start" where only the next start can try it.
+pub fn dlss() -> String {
+    crate::native::opening::dlss_again();
+    if get("upscaler") == "dlss" {
+        // (It was chosen all the time, and FSR works in its place.)
+        crate::native::upscaling::choose("dlss");
+        return if crate::native::opening::ready_for_dlss() { "ok".into() } else { "start".into() };
+    }
+    set("upscaler", "dlss")
 }
 
 /// Applies a changed setting, where that isn't done as it is set.
@@ -452,6 +468,10 @@ pub fn act(key: &str) -> String {
         "fetch_dlss" => {
             crate::fetch::begin();
             "ok".into()
+        }
+        "retry_dlss" => {
+            crate::info!("DLSS: it is tried again at the next start");
+            dlss()
         }
         "open_folder" => {
             let dir = crate::hle::libs::savedata::save_root();

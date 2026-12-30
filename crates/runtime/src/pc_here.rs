@@ -15,11 +15,15 @@ fn ask(g: &gpu::Gpu) -> Here {
     let cards = unsafe { raw.instance.enumerate_physical_devices().unwrap_or_default().into_iter().map(|p| raw.instance.get_physical_device_properties(p)).collect::<Vec<_>>() };
     let named = |p: &ash::vk::PhysicalDeviceProperties| p.device_name_as_c_str().ok().map(|n| n.to_string_lossy().into_owned());
     let can = |m| upscale::available(m).is_ok();
+    // (What is still in DLSS's way on a card that can do it: NVIDIA's file, or that it couldn't start.)
+    let (rtx, there, failed) = (g.caps.name.contains("RTX"), upscale::has_dlss(), crate::native::opening::dlss_failed());
+    let able = there && (can(Method::Dlss) || rtx && upscale::refused(Method::Dlss).is_some());
     Here {
         // (Not the processor drawing by itself.)
         cards: cards.iter().filter(|p| p.device_type != ash::vk::PhysicalDeviceType::CPU).filter_map(named).collect(),
-        dlss: can(Method::Dlss),
-        dlss_file: !can(Method::Dlss) && !upscale::has_dlss() && g.caps.name.contains("RTX"),
+        dlss: able && !failed,
+        dlss_file: rtx && !there,
+        dlss_failed: able && failed,
         fsr: can(Method::Fsr),
         xess: can(Method::Xess),
         rays: g.caps.rays,
@@ -61,10 +65,10 @@ pub fn here() -> Here {
     HERE.lock().clone().unwrap_or_default()
 }
 
-/// NVIDIA's file for DLSS is there now.
-pub fn has_dlss() {
+/// DLSS can be chosen from now on, or couldn't start.
+pub fn dlss(fine: bool) {
     if let Some(h) = HERE.lock().as_mut() {
-        (h.dlss, h.dlss_file) = (true, false);
+        (h.dlss, h.dlss_file, h.dlss_failed) = (fine, false, !fine);
     }
 }
 
@@ -72,10 +76,8 @@ pub fn has_dlss() {
 pub fn this_pc(p: &tlg_config::paths::Paths) {
     crate::layers::prepare(false);
     crate::native::upscaling::find_libraries();
-    // (As before the game's own device: without its place in memory NVIDIA's driver refuses one with DLSS in it, and the launcher would say that no card here can draw the game.)
-    crate::native::room_for_dlss();
     crate::pc_auto::measure();
-    let h = match gpu::Gpu::new(&[], false, "", Some(&upscale::Wishes)) {
+    let h = match crate::native::opening::open(false, "") {
         Ok(g) => {
             upscale::attach(g);
             ask(g)

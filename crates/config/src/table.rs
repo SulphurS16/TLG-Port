@@ -334,6 +334,8 @@ pub struct Here {
     pub dlss: bool,
     /// The card could do DLSS, but NVIDIA's file isn't there.
     pub dlss_file: bool,
+    /// The card could do DLSS, but it couldn't start the last time (`trials`).
+    pub dlss_failed: bool,
     pub fsr: bool,
     pub xess: bool,
     pub rays: bool,
@@ -351,7 +353,8 @@ impl Here {
         let one = |t: &str| t.replace(['\r', '\n'], " ");
         let mut s = String::from("# What the game found on this PC, for the launcher.\n");
         for (k, v) in [("dlss", self.dlss), ("fsr", self.fsr), ("xess", self.xess), ("rays", self.rays), ("reflex", self.reflex), ("antilag", self.anti_lag)] {
-            s.push_str(&format!("{k} = {}\n", if v { "on" } else if k == "dlss" && self.dlss_file { "file" } else { "off" }));
+            let not = if k != "dlss" { "off" } else if self.dlss_file { "file" } else if self.dlss_failed { "failed" } else { "off" };
+            s.push_str(&format!("{k} = {}\n", if v { "on" } else { not }));
         }
         for (k, l) in [("card", &self.cards), ("sound", &self.sound)] {
             l.iter().for_each(|v| s.push_str(&format!("{k} = {}\n", one(v))));
@@ -368,7 +371,7 @@ impl Here {
         for (k, v) in text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())) {
             let on = v == "on";
             match k {
-                "dlss" => (h.dlss, h.dlss_file) = (on, v == "file"),
+                "dlss" => (h.dlss, h.dlss_file, h.dlss_failed) = (on, v == "file", v == "failed"),
                 "fsr" => h.fsr = on,
                 "xess" => h.xess = on,
                 "rays" => h.rays = on,
@@ -382,6 +385,11 @@ impl Here {
             }
         }
         h
+    }
+
+    /// The card can do DLSS, whatever is still in its way.
+    pub fn does_dlss(&self) -> bool {
+        self.dlss || self.dlss_file || self.dlss_failed
     }
 
     /// What a setting is at first here: as a first start picks it for this PC.
@@ -545,8 +553,9 @@ pub fn values(key: &str, here: &Here, v: &Values) -> Vec<(String, String)> {
         "save_backups" => numbers(&[0, 5, 10, 20, 50, 100], "", &[("0", "Off")]),
         "sharpening" => numbers(&(0..=20).map(|k| k * 10).collect::<Vec<_>>(), " %", &[("0", "Off"), ("100", "100 % (Original)")]),
         "upscaler" => {
-            // (The makers' that this PC can run, and the one set if it can't. DLSS on every card that could do it: whoever chooses it without NVIDIA's file for it is asked whether to fetch that.)
-            let there = |k: &str| match k { "dlss" => here.dlss || here.dlss_file, "fsr" => here.fsr, "xess" => here.xess, _ => true };
+            // (The makers' that this PC can run, and the one set if it can't. DLSS on every card that could do it: whoever chooses it without NVIDIA's file for it is asked whether to fetch that, and one that couldn't start is
+            // tried once more.)
+            let there = |k: &str| match k { "dlss" => here.does_dlss(), "fsr" => here.fsr, "xess" => here.xess, _ => true };
             let Choice(l) = d.kind else { unreachable!() };
             list(l).into_iter().filter(|e| there(&e.0) || e.0 == now).collect()
         }
@@ -590,9 +599,14 @@ pub fn help(d: &Def, here: &Here, say: impl Fn(&str) -> String) -> String {
     if d.key.starts_with("ray_traced") && !here.rays {
         return say("This graphics card has no ray tracing.");
     }
+    if d.key == "upscaler" && here.dlss_failed {
+        return say(DLSS_FAILED);
+    }
     if d.start { format!("{} {}", say(d.help), say(RESTART)) } else { say(d.help) }
 }
 pub const RESTART: &str = "Needs a game restart.";
+/// Said where Upscaling is chosen.
+pub const DLSS_FAILED: &str = "DLSS couldn't start. Choose it again to try it once more.";
 
 /// For tests and pictures (`TLG_SHOW_LATER=1`): what waits for the game's side is shown too.
 pub fn shows_later() -> bool {
@@ -702,6 +716,7 @@ pub mod tests {
             languages: vec![],
             dlss: true,
             dlss_file: false,
+            dlss_failed: false,
             fsr: true,
             xess: true,
             rays: true,
@@ -756,7 +771,9 @@ pub mod tests {
         let h = Here { screens: vec![], no_card: Some("Card One lacks this".into()), ..everything() };
         assert_eq!(Here::read(&h.text()), h);
         assert_eq!(Here::read(""), Here::default());
-        assert!(Here::read("dlss = file\n").dlss_file);
+        assert!(Here::read("dlss = file\n").dlss_file && !Here::read("dlss = file\n").dlss_failed);
+        let failed = Here { dlss: false, dlss_failed: true, ..h };
+        assert_eq!(Here::read(&failed.text()), failed);
     }
 
     /// What the game's side can't do yet nobody is shown, but it is read and kept.
@@ -843,8 +860,11 @@ pub mod tests {
         assert!(!is_offered("gpu", &here, &v) && is_offered("vsync", &here, &v));
         here.cards.push("Card Two".into());
         assert!(is_offered("gpu", &here, &v));
-        // Every RTX card has DLSS in its list, with NVIDIA's file for it or without.
+        // Every RTX card has DLSS in its list, with NVIDIA's file for it or without, and so has one it couldn't start on.
         let dlss = |h: &Here| values("upscaler", h, &Values::default()).iter().any(|e| e.0 == "dlss");
-        assert_eq!([dlss(&Here { dlss: true, ..Here::default() }), dlss(&Here { dlss_file: true, ..Here::default() }), dlss(&Here::default())], [true, true, false]);
+        let failed = Here { dlss_failed: true, ..Here::default() };
+        assert_eq!([dlss(&Here { dlss: true, ..Here::default() }), dlss(&Here { dlss_file: true, ..Here::default() }), dlss(&failed), dlss(&Here::default())], [true, true, true, false]);
+        let said = |h: &Here| help(def("upscaler").unwrap(), h, |t| t.to_string());
+        assert_eq!((said(&failed).as_str(), said(&Here::default()) == DLSS_FAILED), (DLSS_FAILED, false));
     }
 }

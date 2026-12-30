@@ -9,6 +9,8 @@
 //! An upscaler is made on a thread of its own: its library started and its context made take seconds the first time, and the game goes on
 //! with its own smoothing meanwhile. What it gets goes through a program of ours first (`upscale::INPUTS`): the motion in pixels, the depth
 //! the other way round, and no point that is no number.
+//!
+//! One that can't run or didn't start has another in its place, FSR where that runs: a picture drawn smaller would only be stretched otherwise.
 
 use super::layer::Layer;
 use super::view::View;
@@ -69,6 +71,9 @@ fn chosen() -> Method {
 /// Another one, from the settings: in use as soon as it is made. (One that failed before is tried again.)
 pub fn choose(v: &str) {
     let m = Method::parse(v.trim()).unwrap_or(Method::Off);
+    if m == Method::Dlss && failed(m) && super::opening::ready_for_dlss() {
+        super::opening::dlss_again();
+    }
     FAILED.fetch_and(!(1 << m as u8), Relaxed);
     CHOICE.store(m as u8, Relaxed);
 }
@@ -81,7 +86,18 @@ pub fn active() -> bool {
 fn fail(m: Method, why: &str) {
     if FAILED.fetch_or(1 << m as u8, Relaxed) & 1 << m as u8 == 0 {
         log(1, &format!("{} isn't used: {why}", m.vendor_name()));
+        if m == Method::Dlss {
+            super::opening::dlss_stopped();
+        }
     }
+}
+/// Whether one couldn't be used since it was chosen last.
+pub fn failed(m: Method) -> bool {
+    FAILED.load(Relaxed) & 1 << m as u8 != 0
+}
+/// Whether one works, or nothing is known that speaks against it.
+fn can(s: &State, m: Method) -> bool {
+    !failed(m) && (s.made.as_ref().is_some_and(|x| x.0 == m) || upscale::available(m).map_err(|e| fail(m, &e)).is_ok())
 }
 
 /// The scene's size as a share of the picture's: at start, by the upscaler's quality, or without one by the render scale (`table::scene_share`; `TLG_UPSCALING` for tests, a quality's name or a number of hundredths).
@@ -95,18 +111,21 @@ pub fn render_scale() -> f32 {
     })
 }
 
+/// Where this build keeps the player's things. (A look at this PC, and a first start's choice of settings, come before the settings are read.)
+pub fn paths() -> crate::config::Paths {
+    crate::config::try_paths().cloned().unwrap_or_else(crate::config::Paths::current)
+}
 /// Where the makers' libraries lie: `upscalers` beside the program, or beside it, and NVIDIA's for DLSS among the player's things, where every version finds it. (`TLG_UPSCALERS=<folder>` for tests.)
 pub fn library_folders() -> Vec<std::path::PathBuf> {
     let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).unwrap_or_default();
     match std::env::var_os("TLG_UPSCALERS") {
         Some(d) => vec![d.into()],
-        None => [beside.join("upscalers"), beside].into_iter().chain(crate::config::try_paths().map(|p| p.upscalers())).collect(),
+        None => vec![beside.join("upscalers"), beside, paths().upscalers()],
     }
 }
 pub fn find_libraries() {
     let folders = library_folders();
-    let files = crate::config::try_paths().map_or_else(std::env::temp_dir, |p| p.pipeline_cache().with_file_name("ngx"));
-    upscale::set_folders(folders, files);
+    upscale::set_folders(folders, paths().pipeline_cache().with_file_name("ngx"));
 }
 
 /// What samplers go by now (`numbered`): what was worked out with another one doesn't count.
@@ -224,13 +243,9 @@ pub fn next_frame(l: &mut Layer, hdr: bool) {
     let (render, output) = sizes();
     let k = Key { render, output, ldr: render != output, pq: hdr && render != output, masked: device().gpu.caps.storage_read_any };
     let mut m = chosen();
-    if m != Method::Off && FAILED.load(Relaxed) & 1 << m as u8 == 0 && l.upscaling.made.as_ref().is_none_or(|x| x.0 != m) {
-        if let Err(e) = upscale::available(m) {
-            fail(m, &e);
-        }
-    }
-    if FAILED.load(Relaxed) & 1 << m as u8 != 0 {
-        m = Method::Off;
+    let mut others = [Method::Fsr, Method::Xess].into_iter();
+    while m != Method::Off && !can(&l.upscaling, m) {
+        m = others.next().unwrap_or(Method::Off);
     }
     if m != Method::Off && !ready(&mut l.upscaling, m, k) {
         m = Method::Off;
@@ -286,7 +301,7 @@ fn ready(s: &mut State, m: Method, k: Key) -> bool {
         return true;
     }
     // (One after another: a second one is begun once the first is made, whoever wants it by then.)
-    if s.making.is_none() && FAILED.load(Relaxed) & 1 << m as u8 == 0 {
+    if s.making.is_none() && !failed(m) {
         let (send, receive) = mpsc::channel();
         let started = std::thread::Builder::new().name("upscaler".into()).spawn(move || {
             crate::log::set_thread_name("upscaler");

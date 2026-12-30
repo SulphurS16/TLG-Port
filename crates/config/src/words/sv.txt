@@ -281,10 +281,13 @@ The port is removed. Delete the rest by hand. {}	PC-porten har tagits bort. Rade
 There are no logs yet.	Det finns inga loggar än.
 Download	Ladda ner
 License	Licens
+Try Again	Försök igen
 Not Now	Inte nu
 DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	DLSS behöver en fil från NVIDIA. Vill du ladda ner den nu? Då godkänner du NVIDIAs licens.
 Downloading DLSS, {} %	Laddar ner DLSS, {} %
 DLSS is ready.	DLSS är klart.
+{} couldn't start. Try it again at the next start?	{} kunde inte starta. Försöka igen vid nästa start?
+DLSS couldn't start. Choose it again to try it once more.	DLSS kunde inte starta. Välj det igen för att försöka en gång till.
 The file can't be saved. {}	Filen kan inte sparas. {}
 
 # Updates

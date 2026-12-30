@@ -640,7 +640,7 @@ unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
 }
 
 /// The library an address is in: its file's name, where it begins.
-fn module_at(addr: u64) -> (String, u64) {
+pub fn module_at(addr: u64) -> (String, u64) {
     use windows_sys::Win32::System::LibraryLoader::{GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW, GetModuleHandleExW};
     // SAFETY: plain questions about an address.
     unsafe {

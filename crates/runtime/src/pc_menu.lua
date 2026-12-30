@@ -227,9 +227,10 @@ end
 function P.dead(row)
   return row.flags ~= nil and string.find(row.flags, "d", 1, true) ~= nil
 end
--- A question on the bottom row, its answers as far to the right as their words want.
+-- A question on the bottom row, its answers as far to the right as their words want. (DLSS's have their text in the help's place, and Yes is what whoever chose it wants.)
 function P.question(q, key, yes, no)
-  local c = { yes = key == "fetch_dlss", q = q, key = key, yes_l = yes or tr("Yes"), no_l = no or tr("No") }
+  local dlss = key == "fetch_dlss" or key == "retry_dlss"
+  local c = { yes = dlss, says = dlss, q = q, key = key, yes_l = yes or tr("Yes"), no_l = no or tr("No") }
   c.no_x, c.yes_x = L.no_x, L.yes_x
   if yes then
     c.no_x = L.val_x1 - text_w(c.no_l, L.row_px)
@@ -253,6 +254,10 @@ local function set_value(row, v)
     -- (DLSS without NVIDIA's file for it: whether to fetch that, its text in the help's place.)
     P.note = tr("DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.")
     P.confirm = P.question("NVIDIA DLSS", "fetch_dlss", tr("Download"), tr("Not Now"))
+  elseif r == "dlss_failed" then
+    -- (It couldn't start, and only the next start can try it again.)
+    P.note = tr("DLSS couldn't start. Try it again at the next start?")
+    P.confirm = P.question("NVIDIA DLSS", "retry_dlss", tr("Try Again"), tr("Not Now"))
   else
     P.log("set", row.key, v, "->", r)
   end
@@ -494,17 +499,17 @@ local function confirm_input(dirs, pressed, mx, my, mp, moved)
   end
   local click = has(mp, 1) and my > y - 30 and my < y + 30 and mx >= yes_x - 20 and mx < no_x + 120
   if has(pressed, CROSS) or click then
-    if c.key == "fetch_dlss" then P.note = nil end
+    if c.says then P.note = nil end
     -- (An action's question, or Reset's.)
     if c.yes and c.key then
       local r = call("act", c.key)
-      if r ~= "ok" then P.note = r end
+      if r == "start" then open_page(P.page.id, true, tr("Needs a game restart.")) elseif r ~= "ok" then P.note = r end
     elseif c.yes then
       call("reset", P.page.id); open_page(P.page.id, true)
     end
     P.confirm = nil
   elseif has(pressed, CIRCLE) or has(mp, 2) then
-    if c.key == "fetch_dlss" then P.note = nil end
+    if c.says then P.note = nil end
     P.confirm = nil
   end
 end

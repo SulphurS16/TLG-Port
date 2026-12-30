@@ -288,11 +288,11 @@ pub fn call(args: &[String]) -> Vec<String> {
         "tr" => vec![tr(a(1))],
         // page <id> -> title, rows (pc_settings::page_rows)
         "page" => crate::pc_settings::page_rows(a(1)),
-        // set <key> <value> -> ok | start | failed | dlss | an error
+        // set <key> <value> -> ok | start | failed | dlss | dlss_failed | an error
         "set" => vec![crate::pc_settings::set(a(1), a(2))],
         // dlss -> what there is to say of its file while that is fetched (nothing: nothing), and "1" once the page reads another way
         "dlss" => crate::fetch::says().map_or(vec![], |(t, done)| vec![tr(&t), if done { "1".into() } else { String::new() }]),
-        // act <key> -> ok | reload | a message
+        // act <key> -> ok | reload | start | a message
         "act" => vec![crate::pc_settings::act(a(1))],
         // bind_start <bind:name> -> ok, what the page says meanwhile;
         // bind_poll -> wait | done | cleared | cancel | a note (Keys and

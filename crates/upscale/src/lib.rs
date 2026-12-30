@@ -119,19 +119,28 @@ pub fn attach(g: &'static gpu::Gpu) {
     let _ = GPU.set(g);
 }
 
-/// What the libraries that are there want of the device before it is opened.
-pub struct Wishes;
+/// What the libraries that are there want of the device before it is opened, and what whoever opens it does about that.
+pub struct Wishes {
+    /// Around the call that makes the device; `with`: its extensions.
+    pub making: fn(with: &[&std::ffi::CStr], make: &mut dyn FnMut()),
+    /// It couldn't be made: whether one of them is left out from now on (`refuse`), so that another try is worth it.
+    pub less: fn(why: &str) -> bool,
+}
 impl gpu::Extras for Wishes {
     fn instance(&self, have: &[vk::ExtensionProperties]) -> Vec<CString> {
         // SAFETY: names as the system gave them.
         let there = |e: &CString| have.iter().any(|x| unsafe { std::ffi::CStr::from_ptr(x.extension_name.as_ptr()) } == e.as_c_str());
-        dlss_extensions().0.into_iter().chain(xess::instance_extensions()).filter(there).collect()
+        let xess = if refused(Method::Xess).is_none() { xess::instance_extensions() } else { Vec::new() };
+        dlss_extensions().0.into_iter().chain(xess).filter(there).collect()
     }
     fn device(&self, i: &ash::Instance, p: vk::PhysicalDevice) -> Vec<CString> {
-        dlss_extensions().1.into_iter().chain(xess::device_extensions(i.handle(), p)).collect()
+        // SAFETY: a plain question to the instance.
+        let name = unsafe { i.get_physical_device_properties(p) }.device_name_as_c_str().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let dlss = if dlss::never(&name) { Vec::new() } else { dlss_extensions().1 };
+        dlss.into_iter().chain(if refused(Method::Xess).is_none() { xess::device_extensions(i.handle(), p) } else { Vec::new() }).collect()
     }
     fn features(&self, i: &ash::Instance, p: vk::PhysicalDevice) -> Vec<(vk::StructureType, *const c_void)> {
-        let mut l = xess::device_features(i.handle(), p);
+        let mut l = if refused(Method::Xess).is_none() { xess::device_features(i.handle(), p) } else { Vec::new() };
         if is_there("amd_fidelityfx_upscaler_vk.dll") {
             l.extend(fsr::features());
         }
@@ -140,15 +149,33 @@ impl gpu::Extras for Wishes {
     fn opened(&self, raw: &gpu::Raw, _family: u32) {
         let _ = DEVICE.set(Device { instance: raw.instance.clone(), pdev: raw.physical, device: raw.device.clone() });
     }
+    fn making(&self, with: &[&std::ffi::CStr], make: &mut dyn FnMut()) {
+        (self.making)(with, make);
+    }
+    fn less(&self, why: &str) -> bool {
+        (self.less)(why)
+    }
 }
 
-/// Something else in this process sits where NVIDIA's driver would put what DLSS runs on: the device is made without it, or the program would end inside the driver.
-pub fn leave_out_dlss() {
-    NO_ROOM.store(true, std::sync::atomic::Ordering::Relaxed);
+/// Those the device is made without, and why.
+static REFUSED: std::sync::Mutex<Vec<(Method, String)>> = std::sync::Mutex::new(Vec::new());
+pub fn refuse(m: Method, why: &str) {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner()).push((m, why.to_string()));
 }
-static NO_ROOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn refused(m: Method) -> Option<String> {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.0 == m).map(|r| r.1.clone())
+}
+/// Whether `m` asks for something of a device that is opened now. (NVIDIA's driver says what DLSS needs whether NVIDIA's own file for it is there or not. AMD's library asks for nothing.)
+pub fn asks(m: Method) -> bool {
+    refused(m).is_none()
+        && match m {
+            Method::Dlss => !dlss::extensions().1.is_empty(),
+            Method::Xess => is_there("libxess.dll"),
+            _ => false,
+        }
+}
 fn dlss_extensions() -> (Vec<CString>, Vec<CString>) {
-    if NO_ROOM.load(std::sync::atomic::Ordering::Relaxed) { Default::default() } else { dlss::extensions() }
+    if refused(Method::Dlss).is_some() { Default::default() } else { dlss::extensions() }
 }
 
 /// Where the libraries lie, and a folder NVIDIA's may keep files in.
@@ -180,6 +207,9 @@ pub(crate) fn exe_dir() -> Option<std::path::PathBuf> {
 /// whose driver has NGX. Err: why not.
 pub fn available(m: Method) -> Result<(), String> {
     let has = is_there;
+    if let Some(why) = refused(m) {
+        return Err(format!("{} was left out as the graphics device was made: {why}", m.vendor_name()));
+    }
     match m {
         Method::Off => Ok(()),
         Method::Fsr => {
@@ -200,9 +230,6 @@ pub fn available(m: Method) -> Result<(), String> {
             let Some(c) = DEVICE.get() else { return Err("the graphics device is not started yet".into()) };
             if unsafe { c.instance.get_physical_device_properties(c.pdev) }.vendor_id != 0x10DE {
                 return Err("NVIDIA DLSS needs an NVIDIA RTX graphics card".into());
-            }
-            if NO_ROOM.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err("something else in this process holds the place in memory NVIDIA's driver needs for DLSS".into());
             }
             if !dlss::has_ngx() {
                 return Err("this NVIDIA driver has no NGX (DLSS needs an RTX card and a recent driver)".into());

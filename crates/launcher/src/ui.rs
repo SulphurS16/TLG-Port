@@ -117,6 +117,8 @@ pub struct Ui<'a> {
     pub off: Option<String>,
     /// Nothing on the page answers (something lies over it).
     pub deaf: bool,
+    /// The next list gives back its present entry too when that is chosen again.
+    pub again: bool,
 }
 
 fn at((x, y, w, h): Place) -> Rect {
@@ -137,7 +139,7 @@ impl<'a> Ui<'a> {
             stay.keys = false;
         }
         let clip = [0.0, 0.0, paper.width as f32 / k, paper.height as f32 / k];
-        let mut u = Ui { paper, words, k, input, stay, places: Vec::new(), clip, over: None, hint: None, off: None, deaf: false };
+        let mut u = Ui { paper, words, k, input, stay, places: Vec::new(), clip, over: None, hint: None, off: None, deaf: false, again: false };
         u.fill(clip, BACK);
         u
     }
@@ -374,7 +376,7 @@ impl<'a> Ui<'a> {
             match key {
                 Some(Key::Up) => o.lit = o.lit.saturating_sub(1),
                 Some(Key::Down) => o.lit = (o.lit + 1).min(n - 1),
-                Some(Key::Ok) => return (o.lit != now).then_some(o.lit),
+                Some(Key::Ok) => return (o.lit != now || self.again).then_some(o.lit),
                 Some(Key::Back) => return None,
                 _ => {}
             }
@@ -382,7 +384,7 @@ impl<'a> Ui<'a> {
                 o.first = o.first.clamp((o.lit + 1).saturating_sub(seen), o.lit);
             }
             if click {
-                return under.filter(|e| *e != now);
+                return under.filter(|e| *e != now || self.again);
             }
             self.over = Some((list, values.to_vec(), o.lit, o.first));
             self.stay.open = Some(o);

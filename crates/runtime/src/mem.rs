@@ -207,13 +207,16 @@ fn reserve(from: u64, to: u64) -> bool {
     from < to && !unsafe { VirtualAlloc(from as _, (to - from) as usize, MEM_RESERVE, PAGE_NOACCESS) }.is_null()
 }
 
-/// Where NVIDIA's driver puts what DLSS runs on as the device is made: a block of four gigabytes, at a place divisible by that. Below the game's range that is here or nowhere, and without one the program
-/// ends inside the driver without a word. What else this program asks for fills the places below from the bottom up, and a layer of an overlay's took these on a player's PC (the owner's Shadow of the
-/// Colossus port, from which all of this is). So what of them is free is kept from the start until then, with some room below for what the driver takes before that.
+/// Where NVIDIA's driver puts what DLSS runs on as the device is made: a block of four gigabytes or more, at a place divisible by four. Below the game's range that is here or nowhere, and without one the driver
+/// refuses the device, or the program ends inside it without a word. What else this program asks for fills the places below from the bottom up, and a layer of an overlay's took these on a player's PC (the owner's
+/// another port). So what of them is free is kept from the start, with some room below for what the driver takes before that, and given back **for that one call** (`with_room_for_dlss`): Vulkan's own
+/// start before it takes two gigabytes of addresses, and with something in the way below (RivaTuner's file lies at 6 GiB in every program it looks at) they came to lie here. An RTX 4090 makes do with what is left then,
+/// players' RTX 50 cards didn't, and had no DLSS or no game. (Theirs with another port 0.3.0, whose 0.3.1 mended it this way, `crates/runtime/src/mem.rs`, 11f11376.)
 const DLSS: (u64, u64) = (0x2_0000_0000, GUEST_BASE);
 const DLSS_BLOCK: u64 = 4 << 30;
 const DLSS_BESIDE: (u64, u64) = (0x1_8000_0000, 0x2_0000_0000);
-static KEPT_FREE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+/// Each piece that is kept, where and how large.
+static KEPT_FREE: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 fn keep_for_dlss() {
     let mut l = KEPT_FREE.lock();
     for (from, to) in [DLSS, DLSS_BESIDE] {
@@ -221,20 +224,69 @@ fn keep_for_dlss() {
         for (a, n) in held(from, to).into_iter().chain([(to, 0)]) {
             let end = align_down(a, 0x1_0000);
             if at < end && reserve(at, end) {
-                l.push(at);
+                l.push((at, end - at));
             }
             at = at.max(align_up(a + n, 0x1_0000));
         }
     }
+    drop(l);
+    // To try it out: `TLG_FILL=<GiB>` takes so many addresses from below then, as this program's own growth and what other programs put into it do on some PCs.
+    let n = std::env::var("TLG_FILL").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0).min(64);
+    for _ in 0..n * 16 {
+        // SAFETY: only addresses are taken, wherever the system has some.
+        unsafe { VirtualAlloc(std::ptr::null(), 64 << 20, MEM_RESERVE, PAGE_NOACCESS) };
+    }
 }
-/// The device is about to be made. Whether there is room for DLSS.
-pub fn let_dlss_in() -> bool {
-    for a in std::mem::take(&mut *KEPT_FREE.lock()) {
+/// Whether the driver will find its block there: one lies whole in a piece that is kept.
+pub fn room_for_dlss() -> bool {
+    KEPT_FREE.lock().iter().any(|&(a, n)| align_up(a.max(DLSS.0), DLSS_BLOCK) + DLSS_BLOCK <= a + n)
+}
+/// `make` is the call that makes the device with what DLSS asks for: the place is free from here on, and for nothing before it.
+pub fn with_room_for_dlss(make: &mut dyn FnMut()) {
+    give_up_dlss_room();
+    make();
+}
+/// The device is made, one way or the other: whoever wants the place may have it.
+pub fn give_up_dlss_room() {
+    for (a, _) in std::mem::take(&mut *KEPT_FREE.lock()) {
         // SAFETY: a place `keep_for_dlss` has taken, with nothing in it.
         unsafe { VirtualFree(a as _, 0, MEM_RELEASE) };
     }
-    let l = held(DLSS.0, DLSS.1);
-    (DLSS.0..DLSS.1).step_by(DLSS_BLOCK as usize).any(|b| l.iter().all(|&(a, n)| a >= b + DLSS_BLOCK || a + n <= b))
+}
+/// What lies at `at`: the whole of what was asked for there at once, from where to where; whether it is free, and whether it is a program's file.
+fn lies(at: u64) -> Option<(u64, u64, bool, bool)> {
+    let ask = |at: u64| {
+        // SAFETY: plain numbers for the system to fill.
+        let mut i: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a question about an address of this process.
+        (unsafe { VirtualQuery(at as _, &mut i, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } != 0).then_some(i)
+    };
+    let i = ask(at)?;
+    let mut end = i.BaseAddress as u64 + i.RegionSize as u64;
+    if i.State == MEM_FREE {
+        return Some((i.BaseAddress as u64, end, true, false));
+    }
+    while let Some(n) = ask(end).filter(|n| n.State != MEM_FREE && n.AllocationBase == i.AllocationBase) {
+        end = n.BaseAddress as u64 + n.RegionSize as u64;
+    }
+    Some((i.AllocationBase as u64, end, false, i.Type == MEM_IMAGE))
+}
+/// The driver's block, once the device is made: from where, how much.
+pub fn dlss_block() -> Option<(u64, u64)> {
+    (DLSS.0..DLSS.1).step_by(DLSS_BLOCK as usize).find_map(|b| lies(b).filter(|x| x.0 == b && !x.2 && x.1 - b >= DLSS_BLOCK).map(|x| (b, x.1 - b)))
+}
+/// What lies below the game's range, for the log of a player whose driver found no room: pieces of 32 MiB and more, in GiB, and every program's file there by its name.
+pub fn below() -> String {
+    let gib = |n: u64| n as f64 / (1u64 << 30) as f64;
+    let (mut at, mut l) = (0x1_0000u64, Vec::new());
+    while let Some((from, end, free, file)) = lies(at).filter(|_| at < GUEST_BASE) {
+        if end - from >= 32 << 20 || file {
+            let what = if free { "free".into() } else if file { crate::exception::module_at(from).0 } else { "taken".into() };
+            l.push(format!("{:.2}+{:.2} {what}", gib(from), gib(end - from)));
+        }
+        at = end.max(at + 0x1000);
+    }
+    l.join(", ")
 }
 
 /// Parts of the game's ranges that something else in this process held as it started; the game goes around them.

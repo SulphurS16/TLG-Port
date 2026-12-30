@@ -92,6 +92,15 @@ pub fn possible(root: &Path) -> bool {
 
 // ---- What GitHub says ------------------------------------------------------------------------------------------------------------------------------------
 
+/// Windows' curl asks whoever signed a server's certificate whether that still holds, and gives up where nobody answers: some lines and virus scanners let that question through to nobody. It isn't asked any more
+/// then. Whatever comes is checked by us, an update by its signature and NVIDIA's file by its sum.
+static UNASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether that was why a request failed, for the first time: then it is worth another try.
+fn unanswered(why: &str) -> bool {
+    // (Nobody can say, nobody answers. A certificate that was taken back has another number.)
+    ["0x80092012", "0x80092013"].iter().any(|c| why.contains(c)) && !UNASKED.swap(true, std::sync::atomic::Ordering::Relaxed)
+}
+
 fn curl(args: &[&str]) -> Command {
     // (Windows' own, by its whole path: never one that lies beside the program.)
     let mut c = Command::new(match std::env::var_os("SystemRoot").filter(|_| cfg!(windows)) {
@@ -101,6 +110,9 @@ fn curl(args: &[&str]) -> Command {
     // (The address comes last.)
     let web = if args.last().is_some_and(|u| here(u)) { "=http" } else { "=https" };
     c.args(["--silent", "--show-error", "--fail", "--location", "--proto", web, "--proto-redir", web, "--connect-timeout", "20", "--user-agent", "TLG-Port-launcher"]);
+    if UNASKED.load(std::sync::atomic::Ordering::Relaxed) {
+        c.arg("--ssl-no-revoke");
+    }
     c.args(args).stdin(Stdio::null()).stderr(Stdio::piped());
     quiet(&mut c);
     c
@@ -121,7 +133,8 @@ pub fn quiet(c: &mut Command) {
 fn get(url: &str, most: usize) -> Result<Vec<u8>, String> {
     let o = curl(&["--max-time", "60", "--max-filesize", &most.to_string(), "--", url]).stdout(Stdio::piped()).output().map_err(|e| format!("curl isn't there. {e}"))?;
     if !o.status.success() || o.stdout.len() > most {
-        return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+        let why = String::from_utf8_lossy(&o.stderr).trim().to_string();
+        return if unanswered(&why) { get(url, most) } else { Err(why) };
     }
     Ok(o.stdout)
 }
@@ -158,8 +171,8 @@ fn changes(body: &str) -> String {
 
 // ---- Fetched, checked, unpacked ------------------------------------------------------------------------------------------------------------------------
 
-/// Fetches a file of `size` bytes into `part`; what an earlier try left there is gone on with.
-pub fn download(from: &str, part: &Path, size: u64, far: &impl Fn(f32)) -> Result<(), String> {
+/// Fetches a file of `size` bytes into `part`; what an earlier try left there is gone on with. `accept`: what the server is asked to send it as.
+pub fn download(from: &str, accept: &str, part: &Path, size: u64, far: &impl Fn(f32)) -> Result<(), String> {
     let there = || std::fs::metadata(part).map_or(0, |m| m.len());
     if there() > size {
         let _ = std::fs::remove_file(part);
@@ -168,8 +181,8 @@ pub fn download(from: &str, part: &Path, size: u64, far: &impl Fn(f32)) -> Resul
         return Ok(());
     }
     let to = part.to_string_lossy().into_owned();
-    let most = size.to_string();
-    let mut c = curl(&["--continue-at", "-", "--speed-limit", "1000", "--speed-time", "60", "--max-filesize", &most, "--output", &to, "--", from]).stdout(Stdio::null()).spawn().map_err(|e| format!("curl isn't there. {e}"))?;
+    let (most, accept_it) = (size.to_string(), format!("Accept: {accept}"));
+    let mut c = curl(&["--header", &accept_it, "--continue-at", "-", "--speed-limit", "1000", "--speed-time", "60", "--max-filesize", &most, "--output", &to, "--", from]).stdout(Stdio::null()).spawn().map_err(|e| format!("curl isn't there. {e}"))?;
     let r = loop {
         if let Some(r) = c.try_wait().map_err(|e| e.to_string())? {
             break r;
@@ -181,6 +194,13 @@ pub fn download(from: &str, part: &Path, size: u64, far: &impl Fn(f32)) -> Resul
         let mut why = String::new();
         if let Some(mut e) = c.stderr.take() {
             let _ = std::io::Read::read_to_string(&mut e, &mut why);
+        }
+        // (Something else came in its place, a page to log in on perhaps, or this server can't go on from the middle: the next try begins anew.)
+        if r.success() || r.code() == Some(33) {
+            let _ = std::fs::remove_file(part);
+        }
+        if unanswered(&why) {
+            return download(from, accept, part, size, far);
         }
         return Err(format!("The download stopped. {}", why.trim()));
     }
@@ -197,7 +217,7 @@ pub fn fetch(root: &Path, o: &Offer, far: impl Fn(f32)) -> Result<Vec<String>, S
     for e in std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.path() != part && e.path().extension().is_some_and(|x| x == "part")) {
         let _ = std::fs::remove_file(e.path());
     }
-    download(&o.zip, &part, o.size, &far)?;
+    download(&o.zip, "application/octet-stream", &part, o.size, &far)?;
     far(1.0);
     let zip = std::fs::read(&part).map_err(|e| e.to_string())?;
     let fine = key().is_some_and(|k| signed(&k, &zip, &signature));
@@ -518,6 +538,17 @@ mod tests {
         assert!(offer(&r("v0.2.0", "", ".sig"), "0.2.0").is_none());
         assert!(offer(&r("v0.2.0", "", ".txt"), "0.1.0").is_none() && offer(&r("v0.2.0", r#","prerelease":true"#, ".sig"), "0.1.0").is_none());
         assert!(offer(&r("v0.2.0-test", "", ".sig"), "0.1.0").is_none() && offer(&r("v0.3.0", "", ".sig"), "0.1.0").is_none());
+    }
+
+    /// A certificate nobody can say anything about is no reason to go without (once), one that was taken back is.
+    #[test]
+    fn a_question_nobody_answers_is_not_asked_again() {
+        assert!(!unanswered("curl: (6) Could not resolve host") && !unanswered("curl: (35) schannel: CRYPT_E_REVOKED (0x80092010)"));
+        assert!(!curl(&["--", "https://x/y"]).get_args().any(|a| a == "--ssl-no-revoke"));
+        let why = "curl: (35) schannel: next InitializeSecurityContext failed: CRYPT_E_NO_REVOCATION_CHECK (0x80092012)";
+        assert!(unanswered(why) && !unanswered(why));
+        assert!(curl(&["--", "https://x/y"]).get_args().any(|a| a == "--ssl-no-revoke"));
+        UNASKED.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[test]

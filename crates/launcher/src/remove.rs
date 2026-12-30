@@ -8,7 +8,7 @@ use tlg_config::paths::{Layout, PORTABLE_MARKER, Paths};
 
 /// What the port made for the player and for itself: the settings' folder, and the one for what can be made again.
 const USER: &[&str] = &["settings.txt", "input.txt", "settings-backups", "trophy-key.txt", "settings.txt.bak", "input.txt.bak"];
-const CACHE: &[&str] = &["logs", "runtime", "this-pc.txt", "last-run.txt", "last-run-behind.txt", "running.txt", "pipeline-cache.bin", "pipeline-manifest.bin", "pipeline-manifest.built", "native-pipelines.bin", "native-pipelines.tmp", "programs", "driver.now", "driver.crashed", "ngx", "upscalers"];
+const CACHE: &[&str] = &["logs", "runtime", "this-pc.txt", "last-run.txt", "last-run-behind.txt", "running.txt", "pipeline-cache.bin", "pipeline-manifest.bin", "pipeline-manifest.built", "native-pipelines.bin", "native-pipelines.tmp", "programs", "driver.now", "driver.crashed", "ngx", "dlss", "upscalers"];
 const SAVES: &[&str] = &["saves", "save-backups"];
 
 /// Removes it all. Ok: nothing is left but what isn't the port's; else what couldn't go.

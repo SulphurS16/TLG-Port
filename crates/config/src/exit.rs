@@ -19,6 +19,11 @@ pub const MEMORY: u32 = 0xBB13;
 pub const PROCESSOR: u32 = 0xBB14;
 pub const CARD: u32 = 0xBB20;
 
+/// It was ended from outside: with the Task Manager, with its console, or as the PC was shut down. (The first is `START` as well, which no code tells apart.)
+pub fn outside(code: u32) -> bool {
+    matches!(code, 1 | 0xC000_013A | 0x4001_0004)
+}
+
 /// What a player is told about an end (None: a good one). (Worded as in another port.)
 pub fn said(code: u32) -> Option<&'static str> {
     Some(match code {

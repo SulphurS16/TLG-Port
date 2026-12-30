@@ -281,10 +281,13 @@ The port is removed. Delete the rest by hand. {}	Port kaldırıldı. Kalanları 
 There are no logs yet.	Henüz log yok.
 Download	İndir
 License	Lisans
+Try Again	Yeniden Dene
 Not Now	Şimdi Değil
 DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	DLSS için NVIDIA'dan bir dosya gerekiyor. İndirilsin mi? İndirerek NVIDIA lisansını kabul edersin.
 Downloading DLSS, {} %	DLSS indiriliyor, %{}
 DLSS is ready.	DLSS hazır.
+{} couldn't start. Try it again at the next start?	{} başlatılamadı. Oyunun bir sonraki açılışında yeniden denensin mi?
+DLSS couldn't start. Choose it again to try it once more.	DLSS başlatılamadı. Yeniden denemek için tekrar seç.
 The file can't be saved. {}	Dosya kaydedilemedi. {}
 
 # Updates

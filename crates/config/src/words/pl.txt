@@ -281,10 +281,13 @@ The port is removed. Delete the rest by hand. {}	Port został usunięty. Resztę
 There are no logs yet.	Nie ma jeszcze logów.
 Download	Pobierz
 License	Licencja
+Try Again	Spróbuj ponownie
 Not Now	Nie teraz
 DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	DLSS wymaga pliku od firmy NVIDIA. Pobrać go teraz? Pobierając, akceptujesz licencję NVIDIA.
 Downloading DLSS, {} %	Pobieranie DLSS, {} %
 DLSS is ready.	DLSS jest gotowy.
+{} couldn't start. Try it again at the next start?	Nie udało się uruchomić {}. Spróbować ponownie przy następnym starcie gry?
+DLSS couldn't start. Choose it again to try it once more.	Nie udało się uruchomić DLSS. Wybierz je ponownie, aby spróbować jeszcze raz.
 The file can't be saved. {}	Nie udało się zapisać pliku. {}
 
 # Updates

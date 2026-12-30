@@ -19,7 +19,7 @@ struct Pc {
     threads: usize,
     /// The screen's mode: width, height, refresh rate.
     screen: (u32, u32, u32),
-    /// NVIDIA's file for DLSS is there.
+    /// NVIDIA's file for DLSS is there, and it isn't known not to start.
     dlss: bool,
 }
 
@@ -41,7 +41,7 @@ impl Pc {
     fn look() -> Pc {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         let c = card_speed::look().unwrap_or(card_speed::Card { name: "unknown".into(), vendor: 0, discrete: false, vram: 0, step_ms: None });
-        let dlss = crate::native::upscaling::library_folders().iter().any(|d| d.join("nvngx_dlss.dll").is_file());
+        let dlss = crate::native::upscaling::library_folders().iter().any(|d| d.join("nvngx_dlss.dll").is_file()) && !crate::native::upscaling::paths().dlss_trials().failed();
         let screen = monitor_mode();
         Pc { name: c.name, vendor: c.vendor, discrete: c.discrete, vram: c.vram, step_ms: c.step_ms, threads, screen, dlss }
     }

@@ -281,10 +281,13 @@ The port is removed. Delete the rest by hand. {}	تمت إزالة نسخة ال
 There are no logs yet.	لا توجد سجلات بعد.
 Download	تنزيل
 License	الترخيص
+Try Again	إعادة المحاولة
 Not Now	ليس الآن
 DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	يحتاج DLSS إلى ملف من NVIDIA. هل تريد تنزيله الآن؟ بذلك تقبل ترخيص NVIDIA.
 Downloading DLSS, {} %	جار تنزيل DLSS، اكتمل {} %
 DLSS is ready.	أصبحت DLSS جاهزة.
+{} couldn't start. Try it again at the next start?	تعذر تشغيل {}. هل تريد المحاولة مجددا عند التشغيل القادم؟
+DLSS couldn't start. Choose it again to try it once more.	تعذر تشغيل DLSS. اختره مجددا لإعادة المحاولة.
 The file can't be saved. {}	يتعذر حفظ الملف. {}
 
 # Updates

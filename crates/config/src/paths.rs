@@ -180,6 +180,11 @@ impl Paths {
         self.cache.join("upscalers")
     }
 
+    /// What came of the last start with what DLSS asks of the graphics driver.
+    pub fn dlss_trials(&self) -> crate::trials::Trials {
+        crate::trials::Trials::at(self.cache.join("dlss"))
+    }
+
     /// The shortcuts the launcher made.
     pub fn shortcuts(&self) -> PathBuf {
         self.user.join("shortcuts.txt")

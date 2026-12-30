@@ -107,6 +107,17 @@ unsafe impl Sync for Ngx {}
 pub fn has_ngx() -> bool {
     core_dir().is_some_and(|d| d.join("_nvngx.dll").is_file())
 }
+/// What tells the driver that would run it from every other one: where it has its NGX core, and how that is. Empty: there is none.
+pub fn driver() -> String {
+    let Some(d) = core_dir() else { return String::new() };
+    let Ok(m) = std::fs::metadata(d.join("_nvngx.dll")) else { return String::new() };
+    let when = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_secs());
+    format!("{} {} {when}", d.file_name().unwrap_or_default().to_string_lossy(), m.len())
+}
+/// A card that can't run it whatever its driver has: GeForce cards from before the RTX. Nothing is asked for on those. (The driver has NGX for them as well.)
+pub fn never(card: &str) -> bool {
+    card.contains("GeForce") && !card.contains("RTX")
+}
 
 /// The NGX core's folder (NVIDIA's registry value).
 #[cfg(windows)]
@@ -386,5 +397,14 @@ impl Drop for Dlss {
                 (n.destroy_parameters)(self.params);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_cards_that_can_are_asked_for_it() {
+        assert!(["NVIDIA GeForce GTX 1080", "NVIDIA GeForce GTX 1660 SUPER", "NVIDIA GeForce MX450"].iter().all(|c| super::never(c)));
+        assert!(!["NVIDIA GeForce RTX 5080", "NVIDIA GeForce RTX 2070 with Max-Q Design", "NVIDIA RTX A4500", "NVIDIA TITAN RTX", "Tesla T4", "AMD Radeon RX 9070"].iter().any(|c| super::never(c)));
     }
 }

@@ -283,10 +283,13 @@ The port is removed. Delete the rest by hand. {}
 There are no logs yet.
 Download
 License
+Try Again
 Not Now
 DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.
 Downloading DLSS, {} %
 DLSS is ready.
+{} couldn't start. Try it again at the next start?
+DLSS couldn't start. Choose it again to try it once more.
 The file can't be saved. {}
 
 # Updates

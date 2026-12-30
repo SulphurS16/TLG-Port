@@ -261,16 +261,20 @@ impl App {
         if let Ok(Some(t)) = files::read(&f) {
             let (screens, languages) = (std::mem::take(&mut self.here.screens), std::mem::take(&mut self.here.languages));
             self.here = Here { screens, languages, ..Here::read(&t) };
-            if self.here.dlss || self.here.dlss_file {
-                let there = crate::dlss::is_there(&self.paths);
-                (self.here.dlss, self.here.dlss_file) = (there, !there);
-            }
+            self.about_dlss();
             self.first_picks();
         }
         // (Asked for where it isn't known, or another version of the game would say more.)
         if self.program.is_file() && when(&f) < when(&self.program) && !self.running && !self.measuring {
             self.measuring = true;
             self.work.this_pc(&self.program);
+        }
+    }
+    /// What is in DLSS's way on a card that can do it, by what lies there now: what the game found may be older than how the last start went, or an earlier version's word.
+    fn about_dlss(&mut self) {
+        if self.here.does_dlss() {
+            let (there, failed) = (crate::dlss::is_there(&self.paths), self.paths.dlss_trials().failed());
+            (self.here.dlss, self.here.dlss_file, self.here.dlss_failed) = (there && !failed, !there, there && failed);
         }
     }
     /// A first start's settings are still to be chosen for this PC.
@@ -298,7 +302,10 @@ impl App {
     /// Ends that; what is made by then is kept.
     fn leave_it(&mut self) {
         (self.preparing, self.pressed) = (None, None);
-        self.work.leave_it();
+        // (What it was at when it was ended by us isn't what ended it.)
+        if self.work.leave_it() {
+            self.paths.dlss_trials().stopped();
+        }
     }
     /// The settings and saves as their files have them.
     pub fn read_again(&mut self) {
@@ -320,6 +327,7 @@ impl App {
         }
         self.trophy_key = trophy::read_key(&self.paths.user).is_some();
         self.backups = saves::backups(&self.paths.save_backups());
+        self.about_dlss();
     }
     /// Before the game's first start: what it would pick for this PC is shown already, and written with the first change. What the player has set stays.
     fn first_picks(&mut self) {
@@ -391,7 +399,13 @@ impl App {
     pub fn choose(&mut self, key: &str, to: &str) {
         match to {
             // (NVIDIA's file for it isn't here: it is offered right away, and DLSS is chosen once it is.)
-            "dlss" if self.here.dlss_file && !self.here.dlss => self.pressed("dlss"),
+            "dlss" if self.here.dlss_file => self.pressed("dlss"),
+            // (It couldn't start: the next start tries it as if nothing had been.)
+            "dlss" if self.here.dlss_failed => {
+                self.paths.dlss_trials().again();
+                self.about_dlss();
+                self.set(key, to);
+            }
             _ => self.set(key, to),
         }
     }
@@ -432,6 +446,14 @@ impl App {
     // ---- What comes from outside -------------------------------------------------------------------------------------------------------------------------
 
     pub fn told(&mut self, t: Told) {
+        // (Each of these opened the graphics card as the game does.)
+        let opened = matches!(t, Told::ThisPc(_) | Told::There(_) | Told::Ready | Told::Prepared(_));
+        self.take(t);
+        if opened {
+            self.about_dlss();
+        }
+    }
+    fn take(&mut self, t: Told) {
         match t {
             Told::Picked(_, None) => {}
             Told::Picked(For::Game, Some(p)) => {
@@ -529,7 +551,8 @@ impl App {
                 match r {
                     // (Whoever fetched it had chosen it.)
                     Ok(()) => {
-                        (self.here.dlss, self.here.dlss_file) = (true, false);
+                        self.paths.dlss_trials().again();
+                        self.about_dlss();
                         crate::dlss::noted(&self.paths);
                         self.set("upscaler", "dlss");
                         self.say("DLSS is ready.");
@@ -549,6 +572,10 @@ impl App {
     fn ended(&mut self, code: u32) {
         (self.running, self.safe) = (false, false);
         self.acts.push(Act::Show);
+        // (Whatever it was at when somebody ended it isn't what ended it.)
+        if exit::outside(code) {
+            self.paths.dlss_trials().stopped();
+        }
         self.stamps = [None; 2];
         self.read_again();
         self.this_pc();
@@ -558,6 +585,10 @@ impl App {
         self.look_at_card();
         let Some(said) = exit::said(code) else {
             update::played(&self.paths.exe_dir);
+            // (Another upscaler worked in its place, which nobody was told.)
+            if self.here.dlss_failed && self.values.get("upscaler") == "dlss" {
+                self.say(table::DLSS_FAILED);
+            }
             return;
         };
         self.look_at_game();
@@ -623,7 +654,7 @@ impl App {
         self.pressed.is_some()
     }
     fn start(&mut self) {
-        (self.preparing, self.pressed) = (None, None);
+        self.leave_it();
         // (What a first start picks is written before it, so that it doesn't pick again.)
         if self.values.unwritten() {
             self.write();
@@ -988,7 +1019,11 @@ impl App {
         }
         let i = table::index(&v, &now);
         let names: Vec<String> = v.iter().map(|(_, n)| self.t(n)).collect();
-        if let Some(i) = ui.combo(id(key), (LIST.0, y, LIST.1, 26.0), &names, i, &help) {
+        // (DLSS that is chosen and can't be had as it is: chosen again it is offered, or tried, once more.)
+        ui.again = key == "upscaler" && now == "dlss" && (self.here.dlss_file || self.here.dlss_failed);
+        let picked = ui.combo(id(key), (LIST.0, y, LIST.1, 26.0), &names, i, &help);
+        ui.again = false;
+        if let Some(i) = picked {
             let to = v[i].0.clone();
             if to == OWN {
                 self.custom_rate = true;
@@ -1353,6 +1388,7 @@ mod tests {
                 for d in DEFS.iter().filter(|d| d.page != Page::None && d.shown != table::Shown::File && !d.key.ends_with("_dir")) {
                     most("name", &t(d.label), if d.kind == Kind::Toggle { 540.0 } else { LIST.0 - LEFT - 8.0 });
                     most("help", &table::help(d, &here, &t), WIDE * 1.9);
+                    most("help", &table::help(d, &Here { dlss_failed: true, ..here.clone() }, &t), WIDE * 1.9);
                     table::values(d.key, &here, &v).iter().for_each(|e| most("value", &t(&e.1), LIST.1 - 30.0));
                 }
                 CONTROLS.iter().for_each(|c| most("control", &t(c.label), 208.0));

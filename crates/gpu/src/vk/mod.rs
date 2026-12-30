@@ -114,6 +114,14 @@ pub trait Extras {
     fn device(&self, i: &ash::Instance, p: vk::PhysicalDevice) -> Vec<CString>;
     /// Structures of features by their type, alive as long as the library.
     fn features(&self, i: &ash::Instance, p: vk::PhysicalDevice) -> Vec<(vk::StructureType, *const std::ffi::c_void)>;
+    /// Around the one call that makes the device; `with`: the extensions it is made with, everybody's. (Some of them have the driver do more in it than make a device.)
+    fn making(&self, _with: &[&CStr], make: &mut dyn FnMut()) {
+        make();
+    }
+    /// The device couldn't be made with what they ask for. Whether they ask for less from now on: then the same card is tried once more.
+    fn less(&self, _why: &str) -> bool {
+        false
+    }
     /// The device is open: its family of queues that draws, with one queue.
     fn opened(&self, _raw: &Raw, _family: u32) {}
 }
@@ -255,8 +263,19 @@ impl Gpu {
         }
     }
     /// Opens a device: the one that is `wanted` (a part of its name or its number, empty for none), or else the best one. `cache`: the
-    /// pipeline cache kept from earlier runs.
+    /// pipeline cache kept from earlier runs. One that can't be made with all that `extras` ask for is made with less.
     pub fn new(cache: &[u8], validate: bool, wanted: &str, extras: Option<&dyn Extras>) -> Result<&'static Gpu, String> {
+        loop {
+            let mut asked = false;
+            match Self::open(cache, validate, wanted, extras, &mut asked) {
+                // (With an instance of its own again: that is how it went on players' PCs. The first one stays behind.)
+                Err(e) if asked && extras.is_some_and(|x| x.less(&e)) => {}
+                r => return r,
+            }
+        }
+    }
+    /// `asked`: it came as far as asking the driver for the device.
+    fn open(cache: &[u8], validate: bool, wanted: &str, extras: Option<&dyn Extras>, asked: &mut bool) -> Result<&'static Gpu, String> {
         // SAFETY: Vulkan's own rules, followed throughout this function.
         unsafe {
             let entry = ash::Entry::load().map_err(|e| format!("no Vulkan: {e}"))?;
@@ -687,7 +706,14 @@ impl Gpu {
                 info = info.push_next(&mut w_mutable);
             }
             let info = info.enabled_extension_names(&names);
-            let dev = instance.create_device(pdev, &info, None).map_err(|e| format!("device: {e}"))?;
+            *asked = true;
+            let mut made = None;
+            let mut make = || made = Some(instance.create_device(pdev, &info, None));
+            match extras {
+                Some(x) => x.making(&names.iter().map(|&p| CStr::from_ptr(p)).collect::<Vec<_>>(), &mut make),
+                None => make(),
+            }
+            let dev = made.ok_or("device: refused")?.map_err(|e| format!("device: {e}"))?;
             let queue = dev.get_device_queue(family, 0);
             let side = side.map(|f| side::Side::new(&dev, f)).transpose()?;
             let fault = fault::Fault::new(&instance, &dev, faults);

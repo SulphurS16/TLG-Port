@@ -281,10 +281,13 @@ The port is removed. Delete the rest by hand. {}	PC版をアンインストー�
 There are no logs yet.	ログはまだありません。
 Download	ダウンロード
 License	ライセンス
+Try Again	もう一度
 Not Now	今はしない
 DLSS needs a file from NVIDIA. Download it now? By doing so you accept NVIDIA's license.	DLSSにはNVIDIAのファイルが必要です。NVIDIAのライセンスに同意してダウンロードしますか？
 Downloading DLSS, {} %	DLSSをダウンロード中 ({} %)
 DLSS is ready.	DLSSの準備ができました。
+{} couldn't start. Try it again at the next start?	{}を開始できませんでした。次回の起動時にもう一度試しますか？
+DLSS couldn't start. Choose it again to try it once more.	DLSSを開始できませんでした。もう一度選ぶと再試行します。
 The file can't be saved. {}	ファイルを保存できません。{}
 
 # Updates

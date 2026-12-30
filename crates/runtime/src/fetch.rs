@@ -38,8 +38,7 @@ pub fn begin() {
         crate::info!("DLSS: {}", end.as_ref().err().map_or("NVIDIA's file is there", String::as_str));
         match end {
             Ok(()) => {
-                crate::pc_here::has_dlss();
-                let r = crate::pc_settings::set("upscaler", "dlss");
+                let r = crate::pc_settings::dlss();
                 crate::info!("DLSS: chosen, {r}");
                 say(if r == "start" { tlg_config::table::RESTART.into() } else { "DLSS is ready.".into() }, true);
             }
