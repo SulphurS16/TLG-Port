@@ -230,6 +230,8 @@ Documents
 Play
 Open Logs
 Join the Discord
+Reshelve Launcher
+One launcher for all of SulphurS16's ports.
 Uninstall
 Uninstall...
 Update

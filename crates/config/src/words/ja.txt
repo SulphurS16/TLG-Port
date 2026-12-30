@@ -228,6 +228,8 @@ Documents	ドキュメント
 Play	プレイ
 Open Logs	ログを開く
 Join the Discord	Discordに参加
+Reshelve Launcher	Reshelve Launcher
+One launcher for all of SulphurS16's ports.	SulphurS16のPC版をまとめて管理できるランチャーです。
 Uninstall	アンインストール
 Uninstall...	アンインストール...
 Update	アップデート

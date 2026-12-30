@@ -228,6 +228,8 @@ Documents	文档
 Play	开始游戏
 Open Logs	查看日志
 Join the Discord	加入 Discord
+Reshelve Launcher	Reshelve Launcher
+One launcher for all of SulphurS16's ports.	一个启动器，管理 SulphurS16 的所有移植版。
 Uninstall	卸载
 Uninstall...	卸载...
 Update	更新

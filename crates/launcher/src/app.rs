@@ -19,7 +19,10 @@ use tlg_config::settings::Language;
 use tlg_config::table::{self, DEFS, Def, Here, Kind, LANGUAGE, OWN, OWN_RATES, Page};
 use tlg_config::{Values, carry, exit, game, saves, time, trophy, values, words};
 
-const LINKS: [(&str, &str); 1] = [("Join the Discord", "https://discord.gg/rSr5JhxxtZ")];
+/// Where the launcher leads, and what the line above says of it while the pointer or the keys are on it.
+const LINKS: [(&str, &str, &str); 2] = [("Join the Discord", "https://discord.gg/rSr5JhxxtZ", ""), (RESHELVE, "https://github.com/SulphurS16/Reshelve-Launcher", "One launcher for all of SulphurS16's ports.")];
+/// The one launcher for all ports, called so in every language. Its button is there from the day it is out (`App::reshelve`).
+const RESHELVE: &str = "Reshelve Launcher";
 
 const TABS: [&str; 10] = ["Game", "Display", "Graphics", "Effects", "Audio", "Interface", "Controls", "Key Bindings", "Saves", "Extras"];
 /// Keys the game itself has a use for: its settings' page and the whole screen.
@@ -156,12 +159,16 @@ pub struct App {
     ask: Option<Ask>,
     backups: Vec<SaveInfo>,
     release: Release,
+    /// The Reshelve Launcher is out: GitHub said so now or at an earlier start.
+    reshelve: bool,
     /// How far NVIDIA's file for DLSS is, while it is fetched.
     dlss: Option<f32>,
     catching: Option<Catching>,
     /// What its texts are in (None: English), and whether that is a test's word.
     language: Option<&'static str>,
     told_so: bool,
+    /// For tests: what stood above the buttons in the last picture.
+    pub above: String,
     pub work: Work,
     pub acts: Vec<Act>,
 }
@@ -173,10 +180,11 @@ impl App {
         let mut a = App {
             paths, own, program: game, values: Values::default(), bindings: Bindings::default(), sony: false, stamps: [None; 2], unread: false, mine: BTreeSet::new(), here: Here::default(), pc, tab: 0, turned: false, game: None,
             newcomer: true, wrong: Vec::new(), apart: false, elsewhere: None, trophy_key: false, imported: String::new(), measuring: false, card: Card::Unknown, preparing: None, tries: 0, pressed: None, running: false, safe: false, custom_rate: false,
-            status: Default::default(), ask: None, backups: Vec::new(), release: Release::None, dlss: None, catching: None, language, told_so: language.is_some(), work, acts: Vec::new(),
+            status: Default::default(), ask: None, backups: Vec::new(), release: Release::None, reshelve: false, dlss: None, catching: None, language, told_so: language.is_some(), above: String::new(), work, acts: Vec::new(),
         };
         a.speak();
         a.take_over();
+        a.reshelve = a.paths.reshelve().is_file();
         a.here.screens = tlg_config::screens::list();
         a.read_again();
         a.newcomer = a.values.get("game_dir").is_empty();
@@ -191,6 +199,9 @@ impl App {
         }
         if a.values.on("check_updates") && update::possible(&a.paths.exe_dir) {
             a.work.release();
+            if !a.reshelve {
+                a.work.reshelve();
+            }
         }
         a.look_at_card();
         a
@@ -532,6 +543,13 @@ impl App {
                 }
             }
             Told::Release(_) => {}
+            Told::Reshelve => {
+                self.reshelve = true;
+                // (It isn't asked again. Where that can't be written the next start asks once more.)
+                let f = self.paths.reshelve();
+                let _ = f.parent().map(std::fs::create_dir_all);
+                let _ = std::fs::write(f, "The Reshelve Launcher is out.\n");
+            }
             Told::Far(f) => {
                 if let Release::Fetching(_, far) = &mut self.release {
                     *far = f;
@@ -787,12 +805,8 @@ impl App {
             _ => (self.status.0.clone(), if self.status.1 { BAD } else { TEXT }),
         }
     }
-    /// That, and the buttons every page has.
+    /// The buttons every page has, and that line above them. (The buttons come first: one of them has something to say there too.)
     fn bottom(&mut self, ui: &mut Ui) {
-        let (said, colour) = self.line(&ui.hint);
-        let said = self.t(&said);
-        // (One line; two where a language needs them.)
-        if ui.width(&said) <= WIDE { ui.label((LEFT, 518.0, WIDE, 20.0), &said, colour) } else { _ = ui.paragraph(LEFT, 511.0, WIDE, &said, colour) }
         let busy = matches!(self.release, Release::Fetching(..) | Release::Installing);
         let mut l: Vec<(&str, String, f32, bool)> = vec![("play", self.t("Play"), 120.0, self.can_play()), ("reset", self.t("Reset Settings..."), 130.0, !self.running), ("logs", self.t("Open Logs"), 100.0, true)];
         if self.package() {
@@ -804,25 +818,27 @@ impl App {
             _ => {}
         }
         // (At the row's right end.)
-        l.extend(LINKS.iter().map(|(n, _)| (*n, self.t(n), 150.0, true)));
-        // (Wider where a language's words are longer, narrower where they then don't fit in the row.)
-        let mut wide: Vec<f32> = l.iter().map(|(_, n, w, _)| w.max(ui.width(n) + 24.0)).collect();
-        let (room, all) = (WIDE - 8.0 * (l.len() - 1) as f32, wide.iter().sum::<f32>());
-        if all > room {
-            let words: Vec<f32> = l.iter().map(|(_, n, ..)| ui.width(n) + 12.0).collect();
-            let spare = (room - words.iter().sum::<f32>()).max(0.0) / l.len() as f32;
-            wide = words.iter().map(|w| w + spare).collect();
-        }
-        let mut x = LEFT;
-        let links = l.len() - LINKS.len();
-        for (i, ((k, n, _, works), w)) in l.iter().zip(&wide).enumerate() {
+        let links = l.len();
+        l.extend(LINKS.iter().filter(|k| k.0 != RESHELVE || self.reshelve).map(|(n, ..)| (*n, self.t(n), 150.0, true)));
+        let row = in_a_row(&l.iter().map(|(_, n, w, _)| (n.as_str(), *w)).collect::<Vec<_>>(), |t, main| if main { ui.width_main(t) } else { ui.width(t) });
+        let (mut x, mut pressed) = (LEFT, None);
+        for (i, ((k, _, _, works), (n, w))) in l.iter().zip(&row).enumerate() {
             if i == links {
-                x = x.max(LEFT + WIDE - wide[links..].iter().sum::<f32>() - 8.0 * (LINKS.len() - 1) as f32);
+                x = x.max(LEFT + WIDE - row[links..].iter().map(|b| b.1).sum::<f32>() - 8.0 * (l.len() - links - 1) as f32);
             }
-            if ui.button(id(k), (x, 548.0, *w, 36.0), n, i == 0, *works) {
-                self.pressed(k);
+            let what = LINKS.iter().find(|to| to.0 == *k).map_or(String::new(), |to| self.t(to.2));
+            if ui.button_for(id(k), (x, 548.0, *w, 36.0), n, i == 0, *works, &what) {
+                pressed = Some(*k);
             }
             x += w + 8.0;
+        }
+        let (said, colour) = self.line(&ui.hint);
+        let said = self.t(&said);
+        // (One line; two where a language needs them.)
+        if ui.width(&said) <= WIDE { ui.label((LEFT, 518.0, WIDE, 20.0), &said, colour) } else { _ = ui.paragraph(LEFT, 511.0, WIDE, &said, colour) }
+        self.above = said;
+        if let Some(k) = pressed {
+            self.pressed(k);
         }
     }
 
@@ -851,7 +867,7 @@ impl App {
                 Err(e) => self.fail(&e),
             },
             _ => {
-                if let Some((_, to)) = LINKS.iter().find(|(n, _)| *n == k) {
+                if let Some((_, to, _)) = LINKS.iter().find(|l| l.0 == k) {
                     self.acts.push(Act::Open(to.to_string()));
                 }
             }
@@ -1359,6 +1375,31 @@ impl App {
     }
 }
 
+/// The buttons of the bottom row, each by its words and how wide it usually is (wider where a language's words are longer): their words and widths so that all fit in the row. Where they don't as they are, they stand closer
+/// around their words, the longest words in two lines if they must, and what room is left goes to Play first. `wide`: how wide words are, in Play's letters or in the others'.
+fn in_a_row(l: &[(&str, f32)], wide: impl Fn(&str, bool) -> f32) -> Vec<(String, f32)> {
+    let room = WIDE - 8.0 * (l.len() - 1) as f32;
+    let of = |i: usize, t: &str| t.lines().map(|s| wide(s, i == 0)).fold(0.0, f32::max);
+    let mut words: Vec<String> = l.iter().map(|b| b.0.to_string()).collect();
+    let mut w: Vec<f32> = l.iter().enumerate().map(|(i, b)| b.1.max(of(i, b.0) + 24.0)).collect();
+    if w.iter().sum::<f32>() > room {
+        let around = |words: &[String]| words.iter().enumerate().map(|(i, t)| of(i, t) + 12.0).collect::<Vec<_>>();
+        w = around(&words);
+        while w.iter().sum::<f32>() > room {
+            // (Broken where the two lines are as long as each other, or nearly.)
+            let halves = |i: usize| words[i].match_indices(' ').map(|(at, _)| format!("{}\n{}", &words[i][..at], &words[i][at + 1..])).min_by(|a, b| of(i, a).total_cmp(&of(i, b)));
+            let Some((i, t)) = (0..l.len()).filter(|i| !words[*i].contains('\n')).filter_map(|i| Some((i, halves(i)?))).max_by(|a, b| w[a.0].total_cmp(&w[b.0])) else { break };
+            words[i] = t;
+            w = around(&words);
+        }
+        let spare = (room - w.iter().sum::<f32>()).max(0.0);
+        let plays = (l[0].1 - w[0]).clamp(0.0, spare / 2.0);
+        let others = (spare - plays) / (l.len() - 1) as f32;
+        w.iter_mut().enumerate().for_each(|(i, w)| *w += if i == 0 { plays } else { others });
+    }
+    words.into_iter().zip(w).collect()
+}
+
 /// A control's name by the button it is.
 fn label_of(button: &str) -> &'static str {
     CONTROLS.iter().find(|c| c.name == button).map_or("", |c| c.label)
@@ -1398,7 +1439,7 @@ mod tests {
                 (0..5).for_each(|b| most("mouse", &t(&input_label(Input::Mouse(b))), 168.0));
                 (0..=0xBB20).filter_map(exit::said).collect::<BTreeSet<_>>().into_iter().for_each(|s| most("end", &t(s), WIDE));
                 for s in ["Starts once in a window with default settings.", "Your PS4 trophy key, 32 digits. With it the game names its trophies.", "That is no trophy key. One has 32 digits from 0 to F.", "The game didn't close properly last time. Safe Mode may help.", "Settings chosen for your NVIDIA GeForce RTX 4090.",
-                    "Only used on an ultrawide screen.", "Turn on HDR in your system's display settings first.", "This graphics card has no ray tracing.", "The game already pauses in the background."] {
+                    LINKS[1].2, "Only used on an ultrawide screen.", "Turn on HDR in your system's display settings first.", "This graphics card has no ray tracing.", "The game already pauses in the background."] {
                     most("said", &t(s), WIDE);
                 }
                 most("trophy key", &t("PS4 Trophy Key (optional)"), LIST.0 - LEFT - 8.0);
@@ -1409,7 +1450,13 @@ mod tests {
                 // (As they stand side by side, each with the room around it.)
                 let row = |l: &[&str], around: f32, between: f32| l.iter().map(|s| wide(&t(s)) + around).sum::<f32>() + between * (l.len() - 1) as f32;
                 let mut rows = vec![("tabs", row(&TABS, 14.0, 0.0), 756.0)];
-                rows.push(("bottom", row(&["Play", "Reset Settings...", "Open Logs", "Uninstall...", "Undo Update", "Join the Discord"], 12.0, 8.0), WIDE));
+                // (The row of every page at its fullest, laid out as it is: no word is cut, and it ends where the page does.)
+                for third in ["Undo Update", "Update"] {
+                    let l = ["Play", "Reset Settings...", "Open Logs", "Uninstall...", third, "Join the Discord", RESHELVE].map(&t);
+                    let laid = in_a_row(&l.iter().map(|s| (s.as_str(), 120.0)).collect::<Vec<_>>(), |s, main| f.width(s, 1.0, main));
+                    rows.push(("bottom row", laid.iter().map(|b| b.1).sum::<f32>() + 8.0 * (laid.len() - 1) as f32, WIDE + 0.1));
+                    laid.iter().enumerate().flat_map(|(i, (s, w))| s.lines().map(move |s| (s, *w, i == 0))).for_each(|(s, w, main)| rows.push(("words of a button in the bottom row", f.width(s, 1.0, main), w - 8.0)));
+                }
                 rows.push(("keys", row(&["Change Key...", "Second Key", "Change Button...", "Clear", "Reset Bindings"], 12.0, 8.0) + wide("..."), WIDE));
                 rows.push(("saves", row(&["Restore", "Open", "Import PS4 Save"], 12.0, 8.0) + wide("..."), WIDE));
                 bad.extend(rows.into_iter().filter(|r| r.1 > r.2).map(|r| format!("{l} {which}: the {} are {:.0} wide, {:.0} fit", r.0, r.1, r.2)));

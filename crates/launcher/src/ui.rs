@@ -190,6 +190,10 @@ impl<'a> Ui<'a> {
     pub fn width(&self, t: &str) -> f32 {
         self.words.width(t, self.k, false) / self.k
     }
+    /// In the letters of a button that is `main`.
+    pub fn width_main(&self, t: &str) -> f32 {
+        self.words.width(t, self.k, true) / self.k
+    }
     /// A line of text in the middle of the place's height, cut with dots where it is too long.
     fn text(&mut self, r: Rect, t: &str, side: Side, c: Colour, bold: bool) {
         let k = self.k;
@@ -278,8 +282,12 @@ impl<'a> Ui<'a> {
 
     /// `main`: the one Enter is for, its words larger.
     pub fn button(&mut self, id: Id, r: Place, t: &str, main: bool, works: bool) -> bool {
+        self.button_for(id, r, t, main, works, "")
+    }
+    /// The same with what it is for. Its words may be two lines.
+    pub fn button_for(&mut self, id: Id, r: Place, t: &str, main: bool, works: bool, help: &str) -> bool {
         let r = at(r);
-        let (lit, pressed) = if works { self.place(id, r, "") } else { (false, false) };
+        let (lit, pressed) = if works { self.place(id, r, help) } else { (false, false) };
         // (The system draws it one smaller than its place.)
         let b = [r[0] + 1.0, r[1] + 1.0, r[2] - 1.0, r[3] - 1.0];
         let down = lit && self.input.held;
@@ -291,7 +299,11 @@ impl<'a> Ui<'a> {
             _ => (0xFDFDFD, 0xD0D0D0, 0xBABABA),
         };
         self.round(b, 4.0, hex(inside), hex(edge), hex(low));
-        self.text([r[0] + 4.0, r[1], r[2] - 4.0, r[3]], t, Side::Middle, if works { TEXT } else { OFF }, main);
+        let (lines, mid) = (t.lines().count().max(1) as f32, (r[1] + r[3]) / 2.0);
+        for (i, l) in t.lines().enumerate() {
+            let (y, high) = (mid + 15.0 * (i as f32 - lines / 2.0), 15.0);
+            self.text([r[0] + 4.0, y, r[2] - 4.0, y + high], l, Side::Middle, if works { TEXT } else { OFF }, main);
+        }
         self.mark(id, b);
         pressed
     }

@@ -185,6 +185,11 @@ impl Paths {
         crate::trials::Trials::at(self.cache.join("dlss"))
     }
 
+    /// That the Reshelve Launcher is out, from when the launcher was told so. (Beside what else the port makes for itself: whoever removes the port removes that folder.)
+    pub fn reshelve(&self) -> PathBuf {
+        self.runtime().join("reshelve.txt")
+    }
+
     /// The shortcuts the launcher made.
     pub fn shortcuts(&self) -> PathBuf {
         self.user.join("shortcuts.txt")

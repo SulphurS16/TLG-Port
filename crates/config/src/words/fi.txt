@@ -228,6 +228,8 @@ Documents	Tiedostot
 Play	Pelaa
 Open Logs	Avaa lokit
 Join the Discord	Liity Discordiin
+Reshelve Launcher	Reshelve Launcher
+One launcher for all of SulphurS16's ports.	Yksi käynnistysohjelma kaikille SulphurS16:n PC-versioille.
 Uninstall	Poista asennus
 Uninstall...	Poista asennus...
 Update	Päivitä

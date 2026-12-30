@@ -1,4 +1,4 @@
-//! Updates. At its start the launcher asks GitHub for the newest release (one request, which can be turned off); a newer one is offered, and nothing is downloaded or changed until
+//! Updates. At its start the launcher asks GitHub for the newest release (one request, which can be turned off, and with it a second one, `reshelve`, until that was answered); a newer one is offered, and nothing is downloaded or changed until
 //! the player says so. Then: the release's signature and its zip are fetched, the signature is checked against the key built in here, the files are unpacked beside the
 //! installed ones and must be of the version offered (the zip's README says it, so an old zip can't pass for a new one), the installed files go into a folder of their own
 //! and the new ones in their place, written down before the first and after the last so that a start after an interruption puts everything back. The new launcher then says
@@ -144,6 +144,15 @@ pub fn check() -> Result<Option<Offer>, String> {
     let url = test().map_or(LATEST.to_string(), |t| t.0);
     let v = serde_json::from_slice(&get(&url, 1 << 20)?).map_err(|e| e.to_string())?;
     Ok(offer(&v, env!("CARGO_PKG_VERSION")))
+}
+
+/// Whether the Reshelve Launcher is out, the one for all ports: its repository has a release from then on, and is not there before. (Anything else is a no, no answer too.)
+pub fn reshelve() -> bool {
+    let url = here_only("TLG_RESHELVE_URL").unwrap_or_else(|| "https://api.github.com/repos/SulphurS16/Reshelve-Launcher/releases/latest".into());
+    get(&url, 4 << 20).is_ok_and(|b| is_release(&b))
+}
+fn is_release(answer: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(answer).is_ok_and(|v| v["tag_name"].as_str().is_some_and(|t| !t.is_empty()))
 }
 
 fn offer(v: &serde_json::Value, now: &str) -> Option<Offer> {
@@ -527,6 +536,15 @@ mod tests {
         walk(root, root, &mut v);
         v.sort();
         v
+    }
+
+    #[test]
+    fn a_launcher_is_out_once_it_has_a_release() {
+        assert!(is_release(br#"{"url":"x","tag_name":"v1.0.0","draft":false}"#));
+        // (GitHub's words where there is none, a page to log in on, nothing.)
+        for no in [&br#"{"message":"Not Found","status":"404"}"#[..], br#"{"tag_name":""}"#, br#"{"tag_name":null}"#, b"[]", b"<html></html>", b""] {
+            assert!(!is_release(no), "{}", String::from_utf8_lossy(no));
+        }
     }
 
     #[test]

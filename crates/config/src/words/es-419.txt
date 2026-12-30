@@ -228,6 +228,8 @@ Documents	Documentos
 Play	Jugar
 Open Logs	Abrir registros
 Join the Discord	Unirse al Discord
+Reshelve Launcher	Reshelve Launcher
+One launcher for all of SulphurS16's ports.	Un solo launcher para todos los ports de SulphurS16.
 Uninstall	Desinstalar
 Uninstall...	Desinstalar...
 Update	Actualizar

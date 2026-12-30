@@ -32,6 +32,8 @@ pub enum Told {
     Ready,
     Prepared(u32),
     Release(Result<Option<Offer>, String>),
+    /// The Reshelve Launcher is out. (Nothing is told while it isn't.)
+    Reshelve,
     /// How far the download is.
     Far(f32),
     Fetched(Offer, Result<Vec<String>, String>),
@@ -191,6 +193,10 @@ impl Work {
     }
     pub fn release(&self) {
         self.on(|t| t.tell(Told::Release(update::check())));
+    }
+    /// Asks whether the Reshelve Launcher is out.
+    pub fn reshelve(&self) {
+        self.on(|t| if update::reshelve() { t.tell(Told::Reshelve) });
     }
     pub fn fetch(&self, root: &Path, o: &Offer) {
         let (root, o) = (root.to_path_buf(), o.clone());

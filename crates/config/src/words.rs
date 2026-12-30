@@ -201,7 +201,9 @@ mod tests {
                 let Some((from, to)) = l.split_once('\t') else { bad.push(format!("{language}: no tab: {l}")); continue };
                 if !known.contains(from) { bad.push(format!("{language}: not a text of the port's: {from}")); }
                 if !seen.insert(from) { bad.push(format!("{language}: twice: {from}")); }
-                if to.contains([':', ';', '\u{ff1a}', '\u{ff1b}', '\u{2236}', '\u{61b}', '\u{fe55}', '\u{fe54}', '\u{a789}']) { bad.push(format!("{language}: a colon or a semicolon: {to}")); }
+                // (Finnish puts one between a name and its ending: SulphurS16:n.)
+                let joins = |s: &str| s.char_indices().filter(|c| c.1 == ':').all(|(i, _)| s[..i].ends_with(char::is_alphanumeric) && s[i + 1..].starts_with(char::is_lowercase));
+                if to.contains([';', '\u{ff1a}', '\u{ff1b}', '\u{2236}', '\u{61b}', '\u{fe55}', '\u{fe54}', '\u{a789}']) || !joins(to) { bad.push(format!("{language}: a colon or a semicolon: {to}")); }
                 if from.matches("{}").count() != to.matches("{}").count() { bad.push(format!("{language}: other {{}}: {to}")); }
                 if to.trim().is_empty() || to.trim() != to { bad.push(format!("{language}: blanks: '{to}'")); }
                 // (A word cut short ends with a dot in some.)

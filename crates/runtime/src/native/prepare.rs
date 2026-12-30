@@ -27,6 +27,9 @@ use std::time::{Duration, Instant};
 use tlg_config::{Values, exit, game, paths::Paths};
 
 pub(super) const KNOWN: &str = include_str!("known.txt");
+/// The version of the port that last changed what is prepared: its own programs, the rules, how things are drawn with them. One that changes nothing of that leaves this as it is, and what a player prepared before the update
+/// counts on. (The packaging script refuses a release whose drawing has changed since.)
+const SINCE: &str = "0.9.0";
 
 /// The game's program names it by that.
 type Name = u64;
@@ -78,8 +81,7 @@ fn inside(b: &[u8]) -> Vec<usize> {
 /// Where it stands that everything was made for this card, its driver, this translator and this list.
 fn mark(folder: &Path) -> Option<PathBuf> {
     let by = device().kept_by()?;
-    // (The port's version as well: an update may bring other programs of its own.)
-    let list = KNOWN.bytes().chain(rules::VERSION.to_le_bytes()).chain(tlg_config::VERSION.bytes()).fold(by, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3));
+    let list = KNOWN.bytes().chain(rules::VERSION.to_le_bytes()).chain(SINCE.bytes()).fold(by, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3));
     let card = device().gpu.pieces_hold_for();
     // (What is prepared goes by what the card can do, too: another number where a driver can more now, or less.)
     let can = &device().gpu.caps;

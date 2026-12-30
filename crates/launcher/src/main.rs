@@ -471,7 +471,7 @@ fn picture(app: &mut App, paper: &mut Paper, fonts: &dyn Words, (w, h): (u32, u3
 }
 
 /// The same without a window, by a file's lines, for tests: `size W H SCALE`, `language CODE`, `pc LANGUAGE COUNTRY`, `at X Y`, `click X Y`, `wheel N`, `key NAME`, `text ...`, `page NAME`, `catch INPUT`
-/// (given to the control that waits; `none`: Escape), `choose KEY VALUE` (from its list), `picked game|update|saves|import PATH`, `wait MS [NAME...]` (what comes until then, or until one of these came), `ended CODE`, `value KEY`, `said`,
+/// (given to the control that waits; `none`: Escape), `choose KEY VALUE` (from its list), `picked game|update|saves|import PATH`, `wait MS [NAME...]` (what comes until then, or until one of these came), `ended CODE`, `value KEY`, `said`, `hint` (what stands above the buttons in the picture as it is),
 /// `wrong`, `saves` (how many backups, and what the save is), `shot FILE`. What it finds goes to `FILE.out`. Only on a folder of the test's own: never on the settings and saves of whoever uses the PC.
 fn script(own: PathBuf, file: &Path) {
     let text = files::read(file).ok().flatten().unwrap_or_default();
@@ -542,6 +542,7 @@ fn script(own: PathBuf, file: &Path) {
             }
             "value" => out += &format!("{rest} = {}\n", app.value(rest)),
             "said" => out += &format!("said: {}\n", app.said()),
+            "hint" => out += &format!("hint: {}\n", app.above),
             "wrong" => out += &format!("wrong: {}\n", app.wrong()),
             "saves" => out += &format!("saves: {}\n", app.saves_there()),
             "shot" => {
