@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.9.0
+
+This version has a renderer of its own, made for PC graphics cards. It draws the whole game and takes the place of the one that translated the PS4's commands. On the test PC it shows about four to six times as many frames as 0.8.3, more than half of them the game's own.
+
+**Speed**
+
+- The launcher prepares all of the game's shaders for your graphics card when you click Prepare Shaders, so nothing stutters when you see it for the first time.
+- Saving at a checkpoint no longer holds the game up, and the next part of a level comes in with a shorter pause.
+- Frames In Between shows two, three or four times the game's own frames, or as many as the graphics card has time for, from the game's own movement and not from guessing. It works with DLSS, FSR, XeSS and ray tracing. Under any limit the game keeps at least 30 frames of its own.
+- Frame rate limits of 165, 240, your screen's rate or any number.
+- Low Latency shows what you do sooner. NVIDIA Reflex and AMD Anti-Lag 2 are choices on cards that have them.
+- The picture after Continue goes as soon as the game has loaded, some four seconds sooner.
+- A third less of the PC's memory, faster loading, and video memory no longer fills up from area to area (#34).
+
+**The game at every frame rate**
+
+- Cloth, hair, plants, water, animals, the camera and the physics go by time at every frame rate, also while it changes.
+- Things that fall, roll or swing no longer stop too early, and the boy pulls levers, chains and carts as fast as on the PS4.
+- What is wet dries again above 70 frames a second.
+
+**Picture**
+
+- Ray-traced shadows of the sun and ray-traced ambient occlusion.
+- DLSS, FSR and XeSS can be changed while you play, and no longer take dust, sparks and spray for noise. Upscaling Quality goes from Native AA to Ultra Performance, and Render Scale from 33 to 200 % is for playing without them (#27).
+- DLSS is in the list on every RTX card. Choose it, and the port offers to download NVIDIA's file. Later versions find it again.
+- If DLSS can't start on a PC, the game starts without it and FSR takes its place. DLSS stays in the list, and choosing it again tries it once more.
+- One Resolution for the picture, the window and fullscreen.
+- Detail Distance, Field of View, Camera Distance and HDR Brightness.
+- HUD Size, HUD Width for wide screens and HUD Edge Distance.
+- Grass, leaves, cloth, hair and feathers seen from behind are lit right. Many blades of grass were nearly black.
+- Soft shading in corners is no longer grainy, and light shafts go when their light does (#24).
+- Motion blur no longer smears the whole picture when the mouse turns the camera quickly.
+
+**Controls**
+
+- Nintendo and many other controllers work, in whichever slot they sit (#32). Every button can be changed in the game, and there is a modern layout with jump on the lowest button.
+- The mouse turns the camera at once and evenly, and aims the mirror. In every menu it is your system's own pointer.
+- The Move Camera prompt goes away with the mouse too, and button prompts can be hidden (#30).
+- Keys keep their places on every keyboard, such as French and German ones.
+- Controllers do nothing in the game while another window is in front.
+
+**Launcher**
+
+- A new launcher with every setting, all keys and buttons, saves and their backups, a safe mode and a reset, in 21 languages. It says in plain words what is missing. The settings have the same pages and names in the game.
+- It measures how fast your graphics card is and picks settings to suit it.
+- It finds new versions and installs them.
+- V-Sync is off at first. If you update, it stays as you had it.
+- Every release of the game is taken, whatever its region, with the update merged into its folder or in one of its own (#29).
+
+**Fixed**
+
+- Rare crashes while an area loads, after a Game Over in the canyon, in the first second near Trico, and in the credits.
+- A graphics driver that crashes while it compiles one shader no longer ends the game.
+- The game also starts where an overlay or a recorder holds a part of the memory it needs.
+- The log no longer grows by hundreds of megabytes. When the port itself fails it says why.
+- The port's icon is sharp at every size.
+
 ## 0.8.3
 
 - Fixed: at the 60 fps limit or without one, Trico could miss the boy at

@@ -1,0 +1,45 @@
+name: Bug report
+description: Something doesn't work or looks wrong.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect? Where in the game was it?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can it be made to happen again? Leave it empty if you don't know.
+  - type: input
+    id: version
+    attributes:
+      label: Version of the port
+      description: It is in the launcher's title bar.
+      placeholder: "0.9.0"
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Release of the game
+      description: It is the name of the game's folder, or in the log.
+      placeholder: "CUSA03627"
+  - type: textarea
+    id: pc
+    attributes:
+      label: Your PC
+      description: Windows version, processor, graphics card with its driver version, and memory.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: In the launcher, click Open Logs, zip the newest folder and drag the zip here.
+  - type: markdown
+    attributes:
+      value: Please don't share game files, keys, decrypted files or download links.

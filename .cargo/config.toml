@@ -1,6 +1,0 @@
-[build]
-target = "x86_64-pc-windows-gnullvm"
-
-# Self-contained executables: libunwind linked statically (only system DLLs are imported).
-[target.x86_64-pc-windows-gnullvm]
-rustflags = ["-C", "target-feature=+crt-static"]
