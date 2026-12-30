@@ -34,8 +34,8 @@ pub fn key_text(key: &[u8; 16]) -> String {
 }
 
 /// 16 bytes from text holding 32 hex digits - in one word, or in groups
-/// split by spaces, dashes or colons ("Trophy key: 21F41A6B AD8A..."
-/// works) - or from a C# byte array (`0x21, 0xF4, ...`).
+/// split by spaces, dashes or colons ("Trophy key: 01234567 89AB..."
+/// works) - or from a C# byte array (`0x01, 0x23, ...`).
 pub fn parse_key(t: &str) -> Option<[u8; 16]> {
     if t.contains("0x") || t.contains("0X") {
         let bytes: Vec<u8> = t.split(|c: char| !c.is_ascii_alphanumeric()).filter_map(|w| w.strip_prefix("0x").or_else(|| w.strip_prefix("0X"))).filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
