@@ -8,7 +8,7 @@
   <a href="https://www.patreon.com/SulphurS16"><img src="https://img.shields.io/badge/Support-Patreon-FF424D?style=for-the-badge&logo=patreon&logoColor=white" alt="Support me on Patreon" height="48"></a>
 </p>
 
-<p align="center"><b><a href="https://discord.gg/rSr5JhxxtZ">Join the Discord</a></b> for news, help and more ports. <b><a href="https://github.com/SulphurS16/TLG-Port/releases/latest">Download the latest release</a></b> to play.</p>
+<p align="center"><b><a href="https://discord.gg/rSr5JhxxtZ">Join the Discord</a></b> for news, help and more ports. <b><a href="https://github.com/SulphurS16/TLG-Port/releases/latest">Download the latest release</a></b> to play. Get the <b><a href="https://github.com/SulphurS16/Reshelve-Launcher">Reshelve Launcher</a></b> to have all my ports in one launcher.</p>
 
 An unofficial native PC port of The Last Guardian (PS4) for Windows. The game's own code runs directly on your processor, and a renderer made for PC graphics cards draws it with Vulkan. There is no emulator in it.
 

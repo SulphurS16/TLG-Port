@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1
+
+A small update of the launcher. The game is the same as in 0.9.0, and shaders you prepared with it stay ready.
+
+- The launcher has a button to the Reshelve Launcher, one launcher for all my ports.
+
 ## 0.9.0
 
 This version has a renderer of its own, made for PC graphics cards. It draws the whole game and takes the place of the one that translated the PS4's commands. On the test PC it shows about four to six times as many frames as 0.8.3, more than half of them the game's own.
